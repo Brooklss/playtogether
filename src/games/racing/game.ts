@@ -85,6 +85,10 @@ export class RacingGame implements GameInstance {
   private interp = new Map<number, InterpEntry[]>();
   private lastEventId = 0;
   private correction = new THREE.Vector3();
+  /** Smoothed reconciliation error (shown in the F3 stats overlay). */
+  private predErr = 0;
+  /** Time of the last rendered frame (seconds), to detect resuming from a hidden tab. */
+  private lastRenderAt = 0;
   private lastSnapshotAt = 0;
 
   // Host-side smoothing between fixed steps
@@ -566,6 +570,8 @@ export class RacingGame implements GameInstance {
         for (const p of this.pending) stepCar(server, { ...p, useItem: false }, this.track!, 1 / 60);
       }
       const err = before.distanceTo(new THREE.Vector3(server.x, server.y, server.z));
+      this.predErr = this.predErr * 0.9 + err * 0.1;
+      this.ctx.render.stats.set('prediction', `${this.predErr.toFixed(2)} m avg correction`);
       if (err > 8 || server.respawnTime > 0 || mine.finishTime >= 0) this.correction.set(0, 0, 0);
       else this.correction.add(before.sub(new THREE.Vector3(server.x, server.y, server.z)));
       this.pred = server;
@@ -672,7 +678,8 @@ export class RacingGame implements GameInstance {
     this.resultsShown = true;
     this.phase = 'results';
     const rows = sim.standings().map((s) => ({
-      name: s.name, color: s.color, time: s.finishTime, best: s.bestLap, me: s.index === this.mySlot, bot: s.kind === 'bot', dnf: s.finishTime < 0,
+      name: s.name, color: s.color, time: sim.projectedFinish(s), best: s.bestLap, me: s.index === this.mySlot, bot: s.kind === 'bot',
+      dnf: sim.projectedFinish(s) < 0, estimate: s.finishTime < 0,
     }));
     this.hud.showResults(rows, this.net.isHost(), () => this.hostBeginRound(), () => this.ctx.returnToLobby());
   }
@@ -721,6 +728,13 @@ export class RacingGame implements GameInstance {
       return;
     }
     const now = performance.now() / 1000;
+    // Back from a hidden tab (the sim kept running without rendering): jump
+    // the camera to the car instead of flying across the map to catch up.
+    if (now - this.lastRenderAt > 0.4) {
+      this.cam.reset();
+      this.correction.set(0, 0, 0);
+    }
+    this.lastRenderAt = now;
     // Decay prediction correction smoothly.
     this.correction.multiplyScalar(Math.exp(-frameDt * 10));
 

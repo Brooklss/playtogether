@@ -136,6 +136,21 @@ describe('race + bots', () => {
   }
 });
 
+describe('results', () => {
+  it('projects finish times for cars still racing when the race ends', () => {
+    const sim = new RaceSim(testTrack, slots(1, 1), { laps: 2, mode: 'race', seed: 2, botSkill: 0.5 });
+    const [human, bot] = sim.slots;
+    const len = testTrack.main.length;
+    sim.raceTime = 100;
+    bot.progress = len; // half way after 100 s → about 200 s in total
+    expect(sim.projectedFinish(bot)).toBeCloseTo(200, 0);
+    human.finishTime = 150;
+    expect(sim.projectedFinish(human)).toBe(150);
+    bot.progress = 10; // barely started: shown as DNF
+    expect(sim.projectedFinish(bot)).toBe(-1);
+  });
+});
+
 describe('power-ups', () => {
   it('catch-up item never goes to the leader, but does go to last place', () => {
     const r = rng(1);

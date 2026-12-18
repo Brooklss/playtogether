@@ -80,6 +80,27 @@ export class App {
     addEventListener('beforeunload', () => void this.session?.leave());
 
     requestAnimationFrame(this.frame);
+    this.startBackgroundTicker();
+  }
+
+  /**
+   * Browsers stop requestAnimationFrame in hidden tabs. If the host alt-tabs,
+   * the game would freeze for everyone, so a tiny Web Worker (whose timers are
+   * not paused) keeps the simulation and networking running at ~30 Hz without
+   * rendering whenever animation frames stop arriving.
+   */
+  private startBackgroundTicker() {
+    try {
+      const src = 'setInterval(() => postMessage(0), 33);';
+      const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+      const worker = new Worker(url);
+      worker.onmessage = () => {
+        const now = performance.now();
+        if (now - this.lastRaf > 150) this.tick(now, false);
+      };
+    } catch {
+      // Workers unavailable: the game simply pauses while the tab is hidden.
+    }
   }
 
   /** Entry point: join from an invite link or show the menu. */
@@ -357,8 +378,16 @@ export class App {
 
   // ------------------------------------------------------------------ loop
 
+  private lastRaf = 0;
+
   private frame = (now: number) => {
     requestAnimationFrame(this.frame);
+    this.lastRaf = performance.now();
+    this.tick(now, true);
+  };
+
+  /** One loop iteration. `draw` is false for background ticks (tab hidden). */
+  private tick(now: number, draw: boolean) {
     const dt = Math.min(0.25, Math.max(0, (now - this.lastTime) / 1000));
     this.lastTime = now;
     this.input.update();
@@ -386,8 +415,8 @@ export class App {
           if (bytes) s.sendGame('__state', bytes);
         }
       }
-      game.render(dt, this.acc / FIXED_DT);
-      if (s) {
+      if (draw) game.render(dt, this.acc / FIXED_DT);
+      if (s && draw) {
         const st = s.transport.stats();
         this.core.stats.set('net', `${s.transport.kind} · ${s.isHost ? 'host' : `ping ${Math.round(s.rtt)} ms`} · ↑${(st.sent / 1024).toFixed(0)} KB ↓${(st.received / 1024).toFixed(0)} KB`);
       }
@@ -395,6 +424,6 @@ export class App {
       // Keep consuming presses so they don't fire later in-game.
       this.input.consume('pause');
     }
-    this.core.render(dt);
-  };
+    if (draw) this.core.render(dt);
+  }
 }

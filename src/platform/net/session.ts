@@ -309,7 +309,7 @@ export class RoomSession {
     if (this.state.players.some((p) => p.token === token)) token = `${token}~${id.slice(0, 4)}`;
     const back = this.departed.get(token);
     const joinOrder = back ? back.joinOrder : this.state.nextJoinOrder;
-    const player: PlayerInfo = { id, token, name: info.name, color: info.color, ready: false, joinOrder, isHost: false };
+    const player: PlayerInfo = { id, token, name: this.uniqueName(info.name, id), color: info.color, ready: false, joinOrder, isHost: false };
     this.state = {
       ...this.state,
       players: [...this.state.players, player],
@@ -321,8 +321,19 @@ export class RoomSession {
     this.broadcastLobby();
   }
 
+  /** Adds " 2", " 3"… when another player already uses this name. */
+  private uniqueName(name: string, id: string): string {
+    const taken = (n: string) => this.state.players.some((p) => p.id !== id && p.name === n);
+    if (!taken(name)) return name;
+    for (let i = 2; ; i++) {
+      const candidate = `${name.slice(0, 13)} ${i}`;
+      if (!taken(candidate)) return candidate;
+    }
+  }
+
   private hostUpdatePlayer(id: string, patch: Partial<PlayerInfo>) {
     if (!this.player(id)) return;
+    if (patch.name) patch = { ...patch, name: this.uniqueName(patch.name, id) };
     this.state = { ...this.state, players: this.state.players.map((p) => (p.id === id ? { ...p, ...patch } : p)) };
     this.broadcastLobby();
   }

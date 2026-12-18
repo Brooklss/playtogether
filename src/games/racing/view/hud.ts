@@ -274,7 +274,7 @@ export class RaceHud {
     this.root.appendChild(this.panel);
   }
 
-  showResults(rows: { name: string; color: string; time: number; best: number; me: boolean; bot: boolean; dnf: boolean }[], isHost: boolean, onRematch: () => void, onLobby: () => void) {
+  showResults(rows: { name: string; color: string; time: number; best: number; me: boolean; bot: boolean; dnf: boolean; estimate?: boolean }[], isHost: boolean, onRematch: () => void, onLobby: () => void) {
     this.hidePanel();
     this.panel = h('div', { class: 'panel rc-panel' },
       h('h2', { style: 'font-size:30px;margin:0' }, '🏁 Results'),
@@ -282,7 +282,7 @@ export class RaceHud {
         ...rows.map((r, i) => h('tr', { class: r.me ? 'me' : '' },
           h('td', { style: 'width:52px;font-weight:900;font-size:20px' }, `${i + 1}${ordinal(i + 1)}`),
           h('td', {}, h('span', { class: 'dot', style: `background:${r.color}` }), r.name, r.bot ? h('span', { class: 'muted' }, ' (bot)') : null),
-          h('td', { style: 'text-align:right;font-variant-numeric:tabular-nums' }, r.dnf ? 'DNF' : formatTime(r.time)),
+          h('td', { style: 'text-align:right;font-variant-numeric:tabular-nums' }, r.dnf ? 'DNF' : r.estimate ? `~${formatTime(r.time)}` : formatTime(r.time)),
           h('td', { class: 'muted', style: 'text-align:right;font-size:13px' }, r.best > 0 ? `best lap ${formatTime(r.best)}` : ''),
         ))),
       isHost

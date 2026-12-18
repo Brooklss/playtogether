@@ -62,6 +62,16 @@ describe('RoomSession', () => {
     expect(a.isHost).toBe(false);
   });
 
+  it('gives players with the same name a number suffix', async () => {
+    const hub = new MemoryHub();
+    const host = new RoomSession(new MemoryTransport(hub, 'host'), profile('Sam'), 'racing');
+    await host.create('ROOM02', 'racing', {});
+    const twin = new RoomSession(new MemoryTransport(hub, 'p1'), profile('Sam'), 'racing');
+    await twin.join('ROOM02', 2000);
+    await flush();
+    expect(host.state.players.map((p) => p.name).sort()).toEqual(['Sam', 'Sam 2']);
+  });
+
   it('syncs ready state, options and game start', async () => {
     const [host, a] = await room(2);
     let started = 0;

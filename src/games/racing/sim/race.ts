@@ -302,6 +302,22 @@ export class RaceSim {
     }
   }
 
+  /**
+   * Estimated finish time for a car that was still racing when the race ended:
+   * remaining distance divided by its average speed so far. Returns -1 for
+   * cars that left or barely moved (shown as DNF). Uses only synced fields,
+   * so host and clients compute the same value.
+   */
+  projectedFinish(s: Slot): number {
+    if (s.finishTime >= 0) return s.finishTime;
+    if (s.kind === 'human' && !s.connected) return -1;
+    const total = this.laps * this.track.main.length;
+    const done = Math.max(0, s.progress);
+    if (this.raceTime <= 1 || done < total * 0.25) return -1;
+    const avg = done / this.raceTime;
+    return this.raceTime + Math.max(0, total - done) / avg;
+  }
+
   /** Final standings (finished first by time, then by progress). */
   standings(): Slot[] {
     return [...this.slots].sort((a, b) => a.position - b.position);

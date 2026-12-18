@@ -284,10 +284,13 @@ export function stepCar(c: CarState, input: CarInput, track: Track, dt: number, 
         // Remove the velocity going into the wall and scrub some speed.
         const into = (c.vx * rx + c.vz * rz) * side;
         if (into > 0) {
+          // Bounce off a little; only real impacts (not scraping) cost speed.
           c.vx -= rx * into * side * 1.3;
           c.vz -= rz * into * side * 1.3;
-          c.vx *= 0.97;
-          c.vz *= 0.97;
+          if (into > 3) {
+            c.vx *= 0.92;
+            c.vz *= 0.92;
+          }
           if (into > 6) ev.bumped = into;
         }
       }
