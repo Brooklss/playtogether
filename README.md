@@ -12,6 +12,16 @@ The first game is **Turbo Trails**, a neon arcade racer:
 * four big maps: **Neon Bay** (a synthwave city at night), **Sunset Coast**,
   **Red Rock Canyon** and **Frostpeak Pass**, plus a small practice track
 
+The second game is **Kindred Skies**, a co-op adventure for two:
+
+* two heroes with different powers: **Rook** is heavy (ground pound, heavy
+  plates), **Wren** is light (double jump, glide, freeze time)
+* puzzles that need both of you, and every section plays differently: wind
+  vents, a gear garden, a crumbling tower, a flat paper-theatre stage
+* a boss fight against **the Rustback**, a clockwork crab
+* online (one hero each), **split-screen** on one computer, or solo
+  (swap heroes with Tab)
+
 **Play now: https://brooklss.github.io/playtogether/**
 
 ---
@@ -26,6 +36,19 @@ The first game is **Turbo Trails**, a neon arcade racer:
 4. Vote for a track. The race starts after the countdown.
 
 Or click **Play solo** to race against AI right away.
+
+**Kindred Skies keys** (split-screen):
+
+| Action | Player 1 | Player 2 |
+|---|---|---|
+| Move | WASD | Arrows |
+| Jump (hold: Wren glides) | Space | Enter |
+| Dash | Left Shift | Right Shift |
+| Power / lever | E | / |
+| Turn camera | Q / R or mouse | , / . |
+
+Solo: same as player 1, plus **Tab** to swap heroes. Gamepads and phone touch
+controls work too.
 
 | Action | Keyboard | Gamepad | Phone |
 |---|---|---|---|

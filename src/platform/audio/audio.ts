@@ -47,6 +47,16 @@ const SFX: Record<string, Layer[]> = {
   miniturbo: [{ wave: 'sawtooth', f0: 300, f1: 900, dur: 0.25, gain: 0.12 }, { wave: 'noise', f0: 2500, dur: 0.3, gain: 0.15, filter: 'highpass' }],
   join: [{ wave: 'sine', f0: 520, dur: 0.1, gain: 0.2 }, { wave: 'sine', f0: 780, dur: 0.15, gain: 0.2, delay: 0.1 }],
   leave: [{ wave: 'sine', f0: 780, dur: 0.1, gain: 0.2 }, { wave: 'sine', f0: 520, dur: 0.15, gain: 0.2, delay: 0.1 }],
+  // Kindred Skies
+  jump: [{ wave: 'square', f0: 260, f1: 520, dur: 0.12, gain: 0.12 }],
+  djump: [{ wave: 'triangle', f0: 420, f1: 980, dur: 0.16, gain: 0.2 }, { wave: 'noise', f0: 3000, dur: 0.1, gain: 0.06, filter: 'highpass' }],
+  dash: [{ wave: 'noise', f0: 900, f1: 3500, dur: 0.22, gain: 0.22, filter: 'bandpass', q: 1.2 }],
+  glide: [{ wave: 'noise', f0: 500, f1: 1200, dur: 0.4, gain: 0.08, filter: 'bandpass', q: 2 }],
+  pound: [{ wave: 'sine', f0: 140, f1: 40, dur: 0.35, gain: 0.6 }, { wave: 'noise', f0: 1500, f1: 120, dur: 0.35, gain: 0.35, filter: 'lowpass' }],
+  freeze: [{ wave: 'sine', f0: 1800, f1: 600, dur: 0.5, gain: 0.15 }, { wave: 'triangle', f0: 2400, f1: 3200, dur: 0.35, gain: 0.08, delay: 0.05 }, { wave: 'noise', f0: 6000, dur: 0.4, gain: 0.08, filter: 'highpass' }],
+  fall: [{ wave: 'triangle', f0: 700, f1: 150, dur: 0.5, gain: 0.25 }],
+  lever: [{ wave: 'square', f0: 220, dur: 0.05, gain: 0.15 }, { wave: 'square', f0: 330, dur: 0.06, gain: 0.15, delay: 0.07 }],
+  boing: [{ wave: 'sine', f0: 180, f1: 720, dur: 0.3, gain: 0.35 }, { wave: 'triangle', f0: 360, f1: 1440, dur: 0.25, gain: 0.12 }],
 };
 
 export class AudioManager {
@@ -241,6 +251,8 @@ const STYLES: Record<string, MusicStyle> = {
   canyon: { bpm: 118, root: 52, scale: [0, 1, 4, 5, 7, 8, 10], progression: [0, 0, 5, 6], lead: 'sawtooth', swing: 0.12, drums: 'K..HS.H.K.KHS..H' },
   snow: { bpm: 132, root: 62, scale: [0, 2, 3, 5, 7, 9, 10], progression: [0, 3, 4, 6], lead: 'triangle', swing: 0, drums: 'K.HHS.HHK.HHS.HK' },
   neon: { bpm: 108, root: 57, scale: [0, 2, 3, 5, 7, 8, 10], progression: [0, 5, 3, 6], lead: 'sawtooth', swing: 0, drums: 'K...S...K.K.S..H' },
+  skies: { bpm: 112, root: 62, scale: [0, 2, 4, 5, 7, 9, 11], progression: [0, 5, 3, 4], lead: 'triangle', swing: 0.18, drums: 'K..HS.H.K.HHS..H' },
+  boss: { bpm: 142, root: 50, scale: [0, 2, 3, 5, 7, 8, 11], progression: [0, 0, 5, 4], lead: 'square', swing: 0, drums: 'K.KHS.HKK.KHS.HS' },
   test: { bpm: 120, root: 55, scale: [0, 2, 4, 7, 9], progression: [0, 3, 4, 3], lead: 'square', swing: 0, drums: 'K.H.S.H.K.H.S.H.' },
 };
 

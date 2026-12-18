@@ -64,6 +64,8 @@ chat-like events, votes or one-off effects. Messages can be plain objects
 
 * `ctx.render`: the renderer. Use `ctx.render.material({...})` for materials
   that follow the quality setting, and `setView(scene, camera)` to show your scene.
+  For split-screen pass a list of cameras: `setView(scene, camera, [camA, camB])`
+  and read `render.splitRects()` to place each player's HUD (see `src/games/skies`).
 * `ctx.input`: unified keyboard/gamepad/touch. `axis('moveX')`, `held('primary')`,
   `consume('secondary')` (true once per press). `setTouchLayout(...)` picks the
   on-screen buttons on phones.

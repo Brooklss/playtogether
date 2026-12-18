@@ -10,6 +10,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { PRESETS, detectQuality, gpuName, lowerQuality, type QualityPreset } from './quality';
 import { SpeedBlurShader } from './speedBlurShader';
 import { StatsOverlay } from './stats';
@@ -50,6 +51,8 @@ export class RenderCore {
 
   private scene: THREE.Scene | null = null;
   private camera: THREE.PerspectiveCamera | null = null;
+  /** Split-screen: several cameras, each drawn into its own part of the screen. */
+  private split: THREE.PerspectiveCamera[] | null = null;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private blurPass: ShaderPass | null = null;
@@ -149,9 +152,10 @@ export class RenderCore {
     this.materialHook = hook;
   }
 
-  setView(scene: THREE.Scene | null, camera: THREE.PerspectiveCamera | null) {
+  setView(scene: THREE.Scene | null, camera: THREE.PerspectiveCamera | null, split: THREE.PerspectiveCamera[] | null = null) {
     this.scene = scene;
     this.camera = camera;
+    this.split = split && split.length > 1 ? split : null;
     this.buildComposer();
     this.resize();
   }
@@ -214,8 +218,9 @@ export class RenderCore {
       samples: p.msaa,
     });
     const composer = new EffectComposer(this.renderer, rt);
-    composer.addPass(new RenderPass(this.scene, this.camera));
-    if (p.ao) {
+    if (this.split) composer.addPass(new SplitRenderPass(this.scene, this.split, () => this.splitRects()));
+    else composer.addPass(new RenderPass(this.scene, this.camera));
+    if (p.ao && !this.split) {
       const ao = new GTAOPass(this.scene, this.camera, size.x, size.y);
       ao.blendIntensity = 0.8;
       composer.addPass(ao);
@@ -246,6 +251,31 @@ export class RenderCore {
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
     }
+    if (this.split) {
+      this.splitRects().forEach((r, i) => {
+        const cam = this.split![i];
+        cam.aspect = (r.w * w) / Math.max(1, r.h * h);
+        cam.updateProjectionMatrix();
+      });
+    }
+  }
+
+  /**
+   * Screen parts for split-screen, as fractions of the screen (y from the
+   * bottom). Side by side on wide screens, stacked on tall ones.
+   */
+  splitRects(): { x: number; y: number; w: number; h: number }[] {
+    const n = this.split?.length ?? 1;
+    if (n <= 1) return [{ x: 0, y: 0, w: 1, h: 1 }];
+    const wide = innerWidth >= innerHeight;
+    return Array.from({ length: n }, (_, i) => wide
+      ? { x: i / n, y: 0, w: 1 / n, h: 1 }
+      : { x: 0, y: 1 - (i + 1) / n, w: 1, h: 1 / n });
+  }
+
+  /** True when the screen is split side by side (false = stacked). */
+  get splitWide() {
+    return innerWidth >= innerHeight;
   }
 
   /** Draw one frame. `dt` in seconds is used for dynamic resolution. */
@@ -257,6 +287,7 @@ export class RenderCore {
     }
     if (this.bloomPass) this.bloomPass.strength = this.bloomStrength;
     if (this.composer) this.composer.render(dt);
+    else if (this.split) drawSplit(this.renderer, null, this.scene, this.split, this.splitRects());
     else this.renderer.render(this.scene, this.camera);
     this.trackPerformance(dt);
     const info = this.renderer.info.render;
@@ -314,5 +345,53 @@ export class RenderCore {
       this.scale = next;
       this.resize();
     }
+  }
+}
+
+type Rect = { x: number; y: number; w: number; h: number };
+
+/** Draw each camera into its own screen part (render target or screen). */
+function drawSplit(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget | null, scene: THREE.Scene, cams: THREE.PerspectiveCamera[], rects: Rect[]) {
+  renderer.setRenderTarget(target);
+  renderer.clear();
+  // Render targets use pixels; the screen uses CSS pixels.
+  const size = target ? new THREE.Vector2(target.width, target.height) : renderer.getSize(new THREE.Vector2());
+  const set = (x: number, y: number, w: number, h: number) => {
+    if (target) {
+      target.viewport.set(x, y, w, h);
+      target.scissor.set(x, y, w, h);
+      target.scissorTest = true;
+      renderer.setRenderTarget(target);
+    } else {
+      renderer.setViewport(x, y, w, h);
+      renderer.setScissor(x, y, w, h);
+      renderer.setScissorTest(true);
+    }
+  };
+  cams.forEach((cam, i) => {
+    const r = rects[i];
+    set(Math.round(r.x * size.x), Math.round(r.y * size.y), Math.round(r.w * size.x), Math.round(r.h * size.y));
+    renderer.render(scene, cam);
+  });
+  if (target) {
+    target.viewport.set(0, 0, size.x, size.y);
+    target.scissor.set(0, 0, size.x, size.y);
+    target.scissorTest = false;
+  } else {
+    renderer.setViewport(0, 0, size.x, size.y);
+    renderer.setScissor(0, 0, size.x, size.y);
+    renderer.setScissorTest(false);
+  }
+}
+
+/** Post-processing first pass that draws a split screen into the buffer. */
+class SplitRenderPass extends Pass {
+  constructor(private scene: THREE.Scene, private cams: THREE.PerspectiveCamera[], private rects: () => Rect[]) {
+    super();
+    this.needsSwap = false;
+  }
+
+  render(renderer: THREE.WebGLRenderer, _write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget) {
+    drawSplit(renderer, this.renderToScreen ? null : read, this.scene, this.cams, this.rects());
   }
 }

@@ -1,6 +1,6 @@
 # Progress log
 
-## Status: M1–M7 complete · live at https://brooklss.github.io/playtogether/
+## Status: M1–M7 complete, 2 games · live at https://brooklss.github.io/playtogether/
 
 | Milestone | State | Notes |
 |---|---|---|
@@ -13,14 +13,18 @@
 | M7 Template game, docs, deploy | ✅ | `_template` (Orb Rush), docs/, GitHub Actions workflow |
 | Visual upgrade (Dec 2026) | ✅ | Neon home page with game-card carousel; 4 procedural sports-car styles (lofted bodies, clear-coat paint, glowing lights, twin exhaust flames, underglow); textured asphalt + ground, cloudy skies; night map **Neon Bay** (arches, lit skyscrapers, neon signs, wet roads, ground grid, retro sun); neon HUD with drawn power-up icons and speed gauge |
 
+| Game 2: Kindred Skies (Dec 2026) | ✅ | Original 2-player co-op platformer. Asymmetric heroes (Rook: ground pound, heavy plates; Wren: glide, freeze pulse). 6 sections plus a 3-phase boss. Online (each player simulates their own hero, host runs puzzles and the boss), couch split-screen (`setView` with two cameras), or solo hero-swap. All art procedural |
+
 ## Verified
 
-* **33 automated tests pass** (`npm test`): binary codec, room codes, lobby
+* **44 automated tests pass** (`npm test`): binary codec, room codes, lobby
   sync, chat, host migration, reconnect order, duplicate names, lap counting
   (including reversing and cutting), every map builds sensibly and never
   crosses itself, scenery is deterministic and off the road, car physics, bots
   finish a lap on every map, power-up weighting, shields, item roulette, input
-  and snapshot encoding, projected finish times.
+  and snapshot encoding, projected finish times. Kindred Skies: every
+  checkpoint has ground, jump heights, plates, vents, freeze, moving-platform
+  carry, pound and launch pads, boss defeat, knockback, respawn, reset.
 * `npm run build`: no TypeScript errors or warnings. The first visit downloads
   ~0.35 MB (gzipped). Each map is ~1 KB more, loaded on demand.
 * **In the browser:**
