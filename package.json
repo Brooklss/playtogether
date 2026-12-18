@@ -1,0 +1,30 @@
+{
+  "name": "playtogether",
+  "version": "1.0.0",
+  "description": "Browser multiplayer game platform",
+  "scripts": {
+    "predev": "node scripts/copy-decoders.mjs",
+    "dev": "vite",
+    "prebuild": "node scripts/copy-decoders.mjs",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "three": "^0.187.0",
+    "trystero": "^0.27.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  },
+  "private": true
+}

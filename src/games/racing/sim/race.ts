@@ -1,0 +1,342 @@
+/**
+ * RaceSim: the complete race state and rules. Authoritative on the host.
+ * Clients keep a mirror filled from snapshots (see net/protocol.ts).
+ */
+import { CAR, NO_INPUT, newCar, stepCar, type CarInput, type CarState } from './car';
+import { botInput, newBotState, type BotState } from './bots';
+import { ENTITY_KINDS, updateEntities, useItem, type Entity } from './items';
+import { POWERUPS, pickPowerup } from '../config/powerups';
+import { rng } from './math';
+import type { Track } from './track';
+
+export type Phase = 'waiting' | 'countdown' | 'racing' | 'finished';
+export const PHASES: Phase[] = ['waiting', 'countdown', 'racing', 'finished'];
+
+export const COUNTDOWN = 3.5;
+/** After the first car finishes, others get this long before the race ends. */
+export const FINISH_GRACE = 30;
+export const ITEM_ROLL_TIME = 1.1;
+export const BOX_RESPAWN = 3;
+
+export interface SlotInfo {
+  index: number;
+  kind: 'human' | 'bot';
+  /** Player token (humans) so reconnecting players get their car back. */
+  token: string;
+  name: string;
+  color: string;
+}
+
+export interface Slot extends SlotInfo {
+  car: CarState;
+  input: CarInput;
+  /** Human slots: whether the player is connected (else a bot drives). */
+  connected: boolean;
+  lap: number;
+  sector: number;
+  lapStart: number;
+  lastLap: number;
+  bestLap: number;
+  finishTime: number;
+  position: number;
+  progress: number;
+  item: number;
+  itemUses: number;
+  itemRoll: number;
+  wrongWay: boolean;
+  wrongTime: number;
+  bot: BotState;
+  /** Last input sequence number processed (for client reconciliation). */
+  lastSeq: number;
+}
+
+export const EVENT_TYPES = [
+  'pickup', 'boost', 'surge', 'shield', 'missile', 'drop', 'shockwave', 'hit', 'blocked', 'explode',
+  'miniturbo', 'land', 'bump', 'respawn', 'lap', 'finish', 'pad',
+] as const;
+export type EventType = (typeof EVENT_TYPES)[number];
+
+export interface RaceEvent {
+  id: number;
+  type: EventType;
+  slot: number;
+  x: number;
+  y: number;
+  z: number;
+  v: number;
+  time: number;
+}
+
+export interface RaceOptions {
+  laps: number;
+  mode: 'race' | 'freeroam';
+  seed: number;
+  botSkill: number;
+}
+
+export class RaceSim {
+  slots: Slot[] = [];
+  entities: Entity[] = [];
+  /** Seconds until each item box is back (0 = active). */
+  boxes: number[];
+  phase: Phase = 'waiting';
+  /** Time spent in the current phase. */
+  phaseTime = 0;
+  raceTime = 0;
+  firstFinish = -1;
+  tick = 0;
+  events: RaceEvent[] = [];
+  nextEventId = 1;
+  nextEntityId = 1;
+  rand: () => number;
+
+  constructor(public track: Track, infos: SlotInfo[], public opts: RaceOptions) {
+    this.rand = rng(opts.seed);
+    this.boxes = track.itemBoxes.map(() => 0);
+    for (const info of infos) this.slots.push(this.makeSlot(info));
+    this.updatePositions();
+  }
+
+  private makeSlot(info: SlotInfo): Slot {
+    const pose = this.track.startPose(info.index);
+    const car = newCar(pose.x, pose.y, pose.z, pose.yaw, pose.i);
+    car.along = (pose.i / this.track.main.n) * this.track.main.length;
+    car.safeIdx = pose.i;
+    return {
+      ...info, car, input: { ...NO_INPUT }, connected: info.kind === 'human',
+      lap: 0, sector: this.track.sectors - 1, lapStart: 0, lastLap: 0, bestLap: 0, finishTime: -1,
+      position: info.index + 1, progress: 0, item: -1, itemUses: 0, itemRoll: 0, wrongWay: false, wrongTime: 0,
+      bot: newBotState(info.index * 31 + this.opts.seed), lastSeq: 0,
+    };
+  }
+
+  get laps() { return this.opts.laps; }
+
+  startCountdown() {
+    if (this.phase !== 'waiting') return;
+    this.phase = 'countdown';
+    this.phaseTime = 0;
+  }
+
+  emit(type: EventType, slot: number, at: { x: number; y: number; z: number }, v = 0) {
+    this.events.push({ id: this.nextEventId++, type, slot, x: at.x, y: at.y, z: at.z, v, time: this.tick });
+    // Keep about one second of history (snapshots carry recent events).
+    while (this.events.length && this.tick - this.events[0].time > 60) this.events.shift();
+  }
+
+  spawn(e: Omit<Entity, 'id' | 'age'>) {
+    this.entities.push({ ...e, id: this.nextEntityId++ & 0xffff, age: 0 });
+  }
+
+  slotAtPosition(pos: number): Slot | undefined {
+    return this.slots.find((s) => s.position === pos);
+  }
+
+  /** Whether a bot should drive this slot. */
+  isAiDriven(s: Slot) {
+    return s.kind === 'bot' || !s.connected || s.finishTime >= 0;
+  }
+
+  /** Advance the race by one tick. `inputFor` supplies human inputs. */
+  step(dt: number, inputFor: (s: Slot) => CarInput | null) {
+    this.tick++;
+    this.phaseTime += dt;
+    if (this.phase === 'waiting') return;
+    if (this.phase === 'countdown' && this.phaseTime >= COUNTDOWN) {
+      this.phase = 'racing';
+      this.phaseTime = 0;
+      for (const s of this.slots) s.lapStart = 0;
+    }
+    const moving = this.phase === 'racing' || this.phase === 'finished';
+    if (moving) this.raceTime += dt;
+
+    // Rubber banding reference: best human progress.
+    const humans = this.slots.filter((s) => s.kind === 'human' && s.connected);
+    const bestHuman = humans.length ? Math.max(...humans.map((s) => s.progress)) : null;
+
+    for (const s of this.slots) {
+      let input: CarInput;
+      let scale = 1;
+      if (this.isAiDriven(s)) {
+        const skill = s.kind === 'bot' ? this.opts.botSkill : 0.6;
+        input = botInput(this, s, dt, skill);
+        if (s.finishTime >= 0) input.throttle *= 0.7;
+        if (bestHuman !== null && s.kind === 'bot' && this.opts.mode === 'race') {
+          const gap = bestHuman - s.progress; // >0: bot is behind the best human
+          scale = 1 + Math.max(-0.08, Math.min(0.07, gap / 2500)) * (1.2 - this.opts.botSkill * 0.4);
+          scale *= 0.92 + this.opts.botSkill * 0.1;
+        }
+      } else {
+        input = inputFor(s) ?? s.input;
+      }
+      s.input = input;
+      if (!moving) continue;
+
+      if (input.useItem) useItem(this, s);
+      s.itemRoll = Math.max(0, s.itemRoll - dt);
+      const ev = stepCar(s.car, input, this.track, dt, scale);
+      if (ev.miniTurbo) this.emit('miniturbo', s.index, s.car, ev.miniTurbo);
+      if (ev.landed) this.emit('land', s.index, s.car, ev.landed);
+      if (ev.bumped) this.emit('bump', s.index, s.car, ev.bumped);
+      if (ev.respawned) this.emit('respawn', s.index, s.car);
+      if (ev.boostPad) this.emit('pad', s.index, s.car);
+      this.updateLap(s);
+      this.checkBoxes(s);
+      this.checkWrongWay(s, dt);
+    }
+    if (moving) {
+      this.collideCars();
+      updateEntities(this, dt);
+      for (let i = 0; i < this.boxes.length; i++) this.boxes[i] = Math.max(0, this.boxes[i] - dt);
+    }
+    this.updatePositions();
+    this.checkEnd();
+  }
+
+  /** Sector-based lap counting: robust against shortcuts and driving backwards. */
+  private updateLap(s: Slot) {
+    const r = lapProgress(s.lap, s.sector, s.car.along, this.track.main.length, this.track.sectors);
+    if (r.lap > s.lap && this.phase !== 'countdown') {
+      const lapTime = this.raceTime - s.lapStart;
+      if (s.lap >= 1) {
+        s.lastLap = lapTime;
+        s.bestLap = s.bestLap ? Math.min(s.bestLap, lapTime) : lapTime;
+      }
+      s.lapStart = this.raceTime;
+      if (this.opts.mode === 'race' && r.lap > this.laps && s.finishTime < 0) {
+        s.finishTime = this.raceTime;
+        if (this.firstFinish < 0) this.firstFinish = this.raceTime;
+        this.emit('finish', s.index, s.car, s.position);
+      } else if (r.lap > 1) {
+        this.emit('lap', s.index, s.car, r.lap);
+      }
+    }
+    s.lap = r.lap;
+    s.sector = r.sector;
+    s.progress = (s.lap - 1) * this.track.main.length + s.car.along;
+  }
+
+  private checkBoxes(s: Slot) {
+    if (s.car.respawnTime > 0) return;
+    const boxes = this.track.itemBoxes;
+    for (let i = 0; i < boxes.length; i++) {
+      if (this.boxes[i] > 0) continue;
+      const b = boxes[i];
+      if ((b.x - s.car.x) ** 2 + (b.z - s.car.z) ** 2 < 3.2 ** 2 && Math.abs(b.y - 1.2 - s.car.y) < 3) {
+        this.boxes[i] = BOX_RESPAWN;
+        if (s.item < 0) {
+          const n = this.slots.length;
+          const posFrac = n > 1 ? (s.position - 1) / (n - 1) : 0;
+          s.item = pickPowerup(posFrac, this.rand);
+          s.itemUses = POWERUPS[s.item].uses;
+          s.itemRoll = ITEM_ROLL_TIME;
+        }
+        this.emit('pickup', s.index, b);
+      }
+    }
+  }
+
+  private checkWrongWay(s: Slot, dt: number) {
+    const c = s.car;
+    const p = this.track.main;
+    const i = c.path === 0 ? c.hint : c.safeIdx;
+    const dot = Math.sin(c.yaw) * p.tx[i % p.n] + Math.cos(c.yaw) * p.tz[i % p.n];
+    const speed = Math.hypot(c.vx, c.vz);
+    if (dot < -0.3 && speed > 4) s.wrongTime += dt;
+    else s.wrongTime = Math.max(0, s.wrongTime - dt * 2);
+    s.wrongWay = s.wrongTime > 1.2;
+  }
+
+  private collideCars() {
+    const r = CAR.radius * 2;
+    for (let i = 0; i < this.slots.length; i++) {
+      const a = this.slots[i].car;
+      if (a.respawnTime > 0) continue;
+      for (let j = i + 1; j < this.slots.length; j++) {
+        const b = this.slots[j].car;
+        if (b.respawnTime > 0) continue;
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= r * r || d2 < 1e-6 || Math.abs(a.y - b.y) > 2) continue;
+        const d = Math.sqrt(d2);
+        const nx = dx / d;
+        const nz = dz / d;
+        const push = (r - d) / 2;
+        a.x -= nx * push; a.z -= nz * push;
+        b.x += nx * push; b.z += nz * push;
+        const rel = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
+        if (rel < 0) {
+          // Shielded/boosting cars bump harder.
+          const ka = a.shieldTime > 0 && a.boostTime > 0 ? 0.3 : 1;
+          const kb = b.shieldTime > 0 && b.boostTime > 0 ? 0.3 : 1;
+          const imp = -rel * 0.8;
+          a.vx -= nx * imp * ka; a.vz -= nz * imp * ka;
+          b.vx += nx * imp * kb; b.vz += nz * imp * kb;
+          if (imp > 5) this.emit('bump', this.slots[i].index, a, imp);
+        }
+      }
+    }
+  }
+
+  updatePositions() {
+    const sorted = [...this.slots].sort((a, b) => {
+      const fa = a.finishTime >= 0;
+      const fb = b.finishTime >= 0;
+      if (fa && fb) return a.finishTime - b.finishTime;
+      if (fa !== fb) return fa ? -1 : 1;
+      return b.progress - a.progress;
+    });
+    sorted.forEach((s, i) => (s.position = i + 1));
+  }
+
+  private checkEnd() {
+    if (this.phase !== 'racing' || this.opts.mode !== 'race') return;
+    const humans = this.slots.filter((s) => s.kind === 'human' && s.connected);
+    const allHumansDone = humans.length > 0 && humans.every((s) => s.finishTime >= 0);
+    const timeUp = this.firstFinish >= 0 && this.raceTime - this.firstFinish > FINISH_GRACE;
+    const noHumans = humans.length === 0;
+    if (allHumansDone || timeUp || noHumans) {
+      this.phase = 'finished';
+      this.phaseTime = 0;
+    }
+  }
+
+  /** Final standings (finished first by time, then by progress). */
+  standings(): Slot[] {
+    return [...this.slots].sort((a, b) => a.position - b.position);
+  }
+
+  // ---------------------------------------------------------------- players
+
+  findByToken(token: string) {
+    return this.slots.find((s) => s.kind === 'human' && s.token === token);
+  }
+
+  setConnected(token: string, connected: boolean) {
+    const s = this.findByToken(token);
+    if (s) s.connected = connected;
+    return s;
+  }
+}
+
+export const ENTITY_KIND_INDEX = (k: string) => ENTITY_KINDS.indexOf(k as never);
+
+/**
+ * Pure lap/sector logic (unit tested). Sectors must be passed in order, so
+ * cutting across or reversing over the line never counts as a lap.
+ */
+export function lapProgress(lap: number, sector: number, along: number, length: number, sectors: number) {
+  const now = Math.min(sectors - 1, Math.max(0, Math.floor((along / length) * sectors)));
+  if (now === sector) return { lap, sector };
+  const diff = (now - sector + sectors) % sectors;
+  if (diff >= 1 && diff <= 4) {
+    // Forward. Wrapping past the last sector = crossing the finish line.
+    return { lap: now < sector ? lap + 1 : lap, sector: now };
+  }
+  if (diff >= sectors - 4) {
+    // Backward. Wrapping back over the line undoes the lap.
+    return { lap: now > sector ? lap - 1 : lap, sector: now };
+  }
+  return { lap, sector }; // implausible jump: ignore
+}

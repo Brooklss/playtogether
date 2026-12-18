@@ -1,0 +1,38 @@
+{
+  "id": "test",
+  "name": "Practice Ring",
+  "description": "A short, friendly loop for learning to drift.",
+  "theme": "test",
+  "laps": 3,
+  "seed": 4242,
+  "music": "test",
+  "track": {
+    "width": 18,
+    "points": [
+      [0, 0, 2], [150, -20, 3], [280, 20, 6], [340, 140, 9], [300, 260, 7], [180, 300, 4],
+      [60, 250, 3], [-40, 300, 3], [-160, 260, 2], [-220, 140, 3], [-180, 30, 2], [-90, -10, 2]
+    ]
+  },
+  "jumps": [{ "at": 0.36, "length": 24, "height": 2.6 }],
+  "boostPads": [0.08, 0.62],
+  "itemRows": [0.18, 0.5, 0.82],
+  "barriers": [[0.27, 0.33]],
+  "world": {
+    "size": 900,
+    "terrain": { "kind": "hills", "amplitude": 14, "scale": 0.006, "base": 2, "walls": 120 }
+  },
+  "scenery": [
+    { "kind": "broadleaf", "density": 3, "minRoadDist": 8, "scale": [0.8, 1.4], "collide": true },
+    { "kind": "pine", "density": 4, "minRoadDist": 10, "scale": [0.8, 1.5], "collide": true },
+    { "kind": "rock", "density": 1.2, "minRoadDist": 6, "scale": [0.6, 1.4], "collide": true },
+    { "kind": "cone", "density": 3, "minRoadDist": 1.5, "maxRoadDist": 4, "scale": [1, 1], "collide": true }
+  ],
+  "sky": {
+    "top": "#3d7fe0", "horizon": "#bfe3ff", "ground": "#6b8f4e", "fog": "#cfe6f5",
+    "sunDir": [-0.5, -0.8, -0.35], "sunColor": "#fff2d6", "sunIntensity": 2.6, "ambient": 0.9
+  },
+  "colors": {
+    "road": "#4a4a55", "roadEdge": "#e8e8e8", "line": "#ffd23f",
+    "ground": ["#7fb24a", "#5f9a3a", "#8a8f5a"], "cliff": "#7d6b55", "water": "#3a8fd0"
+  }
+}

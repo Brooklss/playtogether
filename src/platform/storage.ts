@@ -1,0 +1,116 @@
+/**
+ * Persistent profile + settings (localStorage). Everything has a safe default
+ * so a corrupt or missing store never breaks the app.
+ */
+
+export type QualityName = 'low' | 'medium' | 'high' | 'ultra';
+export type QualitySetting = QualityName | 'auto';
+
+export interface Settings {
+  quality: QualitySetting;
+  /** Quality chosen by Auto detection on first launch (cached). */
+  autoDetected: QualityName | null;
+  targetFps: 30 | 60;
+  dynamicResolution: boolean;
+  masterVolume: number;
+  musicVolume: number;
+  sfxVolume: number;
+  showFps: boolean;
+  touchControls: 'auto' | 'on' | 'off';
+  /** Optional TURN relay for networks that block direct P2P. */
+  turnUrl: string;
+  turnUsername: string;
+  turnCredential: string;
+}
+
+export interface Profile {
+  name: string;
+  color: string;
+  /** Stable random id so a reconnecting player can reclaim their slot. */
+  token: string;
+}
+
+export const PLAYER_COLORS = [
+  '#ff4d4d', '#ff9f1c', '#ffd23f', '#3ddc84', '#2ec4b6', '#3a86ff', '#8338ec', '#ff5fa2',
+  '#f2f2f2', '#6b705c',
+];
+
+const DEFAULT_SETTINGS: Settings = {
+  quality: 'auto',
+  autoDetected: null,
+  targetFps: 60,
+  dynamicResolution: true,
+  masterVolume: 0.8,
+  musicVolume: 0.5,
+  sfxVolume: 0.8,
+  showFps: false,
+  touchControls: 'auto',
+  turnUrl: import.meta.env?.VITE_TURN_URL ?? '',
+  turnUsername: import.meta.env?.VITE_TURN_USERNAME ?? '',
+  turnCredential: import.meta.env?.VITE_TURN_CREDENTIAL ?? '',
+};
+
+const KEY_SETTINGS = 'pt.settings.v1';
+const KEY_PROFILE = 'pt.profile.v1';
+const KEY_TOKEN = 'pt.token.v1';
+
+function readJson<T>(key: string): Partial<T> {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as Partial<T>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeJson(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* private mode / quota: ignore */
+  }
+}
+
+export function randomId(len = 12): string {
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = new Uint8Array(len);
+  crypto.getRandomValues(bytes);
+  let s = '';
+  for (const b of bytes) s += chars[b % chars.length];
+  return s;
+}
+
+const ADJ = ['Turbo', 'Nitro', 'Pixel', 'Rapid', 'Cosmic', 'Lucky', 'Mighty', 'Swift', 'Wild', 'Neon'];
+const NOUN = ['Fox', 'Otter', 'Comet', 'Racer', 'Panda', 'Falcon', 'Badger', 'Gecko', 'Moose', 'Yeti'];
+
+export function loadProfile(): Profile {
+  const p = readJson<Profile>(KEY_PROFILE);
+  // The token lives in sessionStorage: it survives a page refresh (so you can
+  // rejoin a race you dropped out of) but every new tab is a distinct player.
+  let token = '';
+  try { token = sessionStorage.getItem(KEY_TOKEN) ?? ''; } catch { /* ignore */ }
+  if (token.length < 8) {
+    token = randomId(16);
+    try { sessionStorage.setItem(KEY_TOKEN, token); } catch { /* ignore */ }
+  }
+  const profile: Profile = {
+    name: typeof p.name === 'string' && p.name.trim() ? p.name.slice(0, 16)
+      : `${ADJ[Math.floor(Math.random() * ADJ.length)]}${NOUN[Math.floor(Math.random() * NOUN.length)]}`,
+    color: typeof p.color === 'string' ? p.color : PLAYER_COLORS[Math.floor(Math.random() * 8)],
+    token,
+  };
+  saveProfile(profile);
+  return profile;
+}
+
+export function saveProfile(p: Profile) {
+  writeJson(KEY_PROFILE, { name: p.name, color: p.color });
+}
+
+export function loadSettings(): Settings {
+  return { ...DEFAULT_SETTINGS, ...readJson<Settings>(KEY_SETTINGS) };
+}
+
+export function saveSettings(s: Settings) {
+  writeJson(KEY_SETTINGS, s);
+}

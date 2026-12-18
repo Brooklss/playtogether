@@ -1,0 +1,99 @@
+/**
+ * Map file format. Maps are plain JSON in `src/games/racing/maps/` — see
+ * docs/ADDING_A_MAP.md. Everything visual is generated from this data.
+ */
+
+/** [x, z, y] — horizontal position and road elevation in metres. */
+export type TrackPoint = [number, number, number];
+
+export type SceneryKind =
+  | 'pine' | 'snowPine' | 'palm' | 'broadleaf' | 'cactus' | 'deadTree'
+  | 'rock' | 'boulder' | 'mesa' | 'iceRock'
+  | 'building' | 'tower' | 'house' | 'lamp' | 'crate' | 'cone' | 'snowman';
+
+export interface SceneryRule {
+  kind: SceneryKind;
+  /** Instances per hectare (100 m × 100 m). */
+  density: number;
+  /** Keep at least this far from the road edge (m). */
+  minRoadDist: number;
+  /** Only place within this distance of the road (m). Omit = anywhere. */
+  maxRoadDist?: number;
+  minHeight?: number;
+  maxHeight?: number;
+  /** Size multiplier range. */
+  scale?: [number, number];
+  /** Cars bump into it (only applies near the road). */
+  collide?: boolean;
+  /** Rotate to face the road (buildings). */
+  faceRoad?: boolean;
+}
+
+export interface MapDef {
+  id: string;
+  name: string;
+  description: string;
+  theme: 'coastal' | 'canyon' | 'snow' | 'test';
+  laps: number;
+  seed: number;
+  /** Music style name (see platform audio). */
+  music: string;
+  track: {
+    width: number;
+    /** Closed loop of control points, driven in this order. */
+    points: TrackPoint[];
+  };
+  shortcuts?: { width: number; points: TrackPoint[] }[];
+  /** Ramps: `at` = fraction of the lap where the lip is. */
+  jumps?: { at: number; length: number; height: number }[];
+  /** Fractions of the lap with a boost pad in the middle of the road. */
+  boostPads?: number[];
+  /** Fractions of the lap with a row of item boxes. */
+  itemRows?: number[];
+  /** [from, to] fraction ranges with guard rails on both sides. */
+  barriers?: [number, number][];
+  world: {
+    /** Half-size of the world square in metres (terrain extends to ±size). */
+    size: number;
+    terrain: {
+      kind: 'hills' | 'canyon' | 'mountains';
+      amplitude: number;
+      /** Noise frequency (smaller = broader features). */
+      scale: number;
+      base: number;
+      /** Height of the walls/mountains that rise away from the road. */
+      walls?: number;
+      /** Linear tilt [x, z] in m per m (e.g. slope down to the sea). */
+      tilt?: [number, number];
+    };
+    /** Sea level; terrain below is water. */
+    water?: number;
+  };
+  scenery: SceneryRule[];
+  sky: {
+    top: string;
+    horizon: string;
+    ground: string;
+    fog: string;
+    /** Direction the sunlight travels (pointing downward). */
+    sunDir: [number, number, number];
+    sunColor: string;
+    sunIntensity: number;
+    ambient: number;
+    /** Falling snow / dust particles in the air. */
+    weather?: 'snow' | 'dust' | 'none';
+  };
+  colors: {
+    road: string;
+    roadEdge: string;
+    line: string;
+    /** Ground colour from low → high altitude. */
+    ground: [string, string, string];
+    /** Colour of steep slopes. */
+    cliff: string;
+    water: string;
+    /** Above this height the ground turns to `peak` colour (snow caps). */
+    peakHeight?: number;
+    peak?: string;
+  };
+}

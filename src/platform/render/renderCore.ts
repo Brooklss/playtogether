@@ -1,0 +1,292 @@
+/**
+ * RenderCore: owns the WebGL renderer, post-processing, quality presets,
+ * dynamic resolution and the stats overlay. Games give it a scene + camera
+ * with `setView()` and it does the rest every frame.
+ */
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { PRESETS, detectQuality, gpuName, lowerQuality, type QualityPreset } from './quality';
+import { SpeedBlurShader } from './speedBlurShader';
+import { StatsOverlay } from './stats';
+import type { QualityName, Settings } from '../storage';
+
+export interface MaterialOptions {
+  color?: THREE.ColorRepresentation;
+  vertexColors?: boolean;
+  flat?: boolean;
+  roughness?: number;
+  metalness?: number;
+  emissive?: THREE.ColorRepresentation;
+  emissiveIntensity?: number;
+  transparent?: boolean;
+  opacity?: number;
+  side?: THREE.Side;
+  depthWrite?: boolean;
+}
+
+/** Anything that needs to patch materials (e.g. cascaded shadow maps). */
+export interface MaterialHook {
+  setupMaterial(m: THREE.Material): void;
+}
+
+export class RenderCore {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly canvas: HTMLCanvasElement;
+  readonly stats: StatsOverlay;
+  readonly gpu: string;
+  preset: QualityPreset;
+  /** Current dynamic-resolution scale (0.5..1). */
+  scale = 1;
+  /** Speed effect strength 0..1 (set by games every frame). */
+  speedEffect = 0;
+  bloomStrength = 0.45;
+
+  private scene: THREE.Scene | null = null;
+  private camera: THREE.PerspectiveCamera | null = null;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private blurPass: ShaderPass | null = null;
+  private materialHook: MaterialHook | null = null;
+  private envCache = new Map<string, THREE.Texture>();
+  private pmrem: THREE.PMREMGenerator;
+
+  // Dynamic resolution bookkeeping
+  private frameTimes: number[] = [];
+  private lastAdjust = 0;
+  private lowStreak = 0;
+  private lastDecrease = -1e9;
+  private readonly listeners: ((p: QualityPreset) => void)[] = [];
+
+  constructor(container: HTMLElement, private settings: Settings) {
+    this.canvas = document.createElement('canvas');
+    this.canvas.id = 'game-canvas';
+    container.appendChild(this.canvas);
+
+    // Probe the GPU before choosing antialiasing (it can't change later).
+    const probe = document.createElement('canvas').getContext('webgl2');
+    this.gpu = gpuName(probe);
+    probe?.getExtension('WEBGL_lose_context')?.loseContext();
+    if (!settings.autoDetected) settings.autoDetected = detectQuality(this.gpu);
+    this.preset = PRESETS[this.resolveQualityName()];
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: this.preset.name !== 'low' && this.preset.msaa === 0,
+      powerPreference: 'high-performance',
+      stencil: false,
+    });
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+
+    this.stats = new StatsOverlay(container);
+    this.stats.visible = settings.showFps;
+
+    addEventListener('resize', () => this.resize());
+    this.applyPreset();
+  }
+
+  resolveQualityName(): QualityName {
+    return this.settings.quality === 'auto' ? (this.settings.autoDetected ?? 'medium') : this.settings.quality;
+  }
+
+  onPresetChange(fn: (p: QualityPreset) => void) {
+    this.listeners.push(fn);
+  }
+
+  /** Re-read settings (quality/fps) and rebuild what depends on them. */
+  applySettings() {
+    const name = this.resolveQualityName();
+    if (name !== this.preset.name) {
+      this.preset = PRESETS[name];
+      this.scale = 1;
+      this.applyPreset();
+      for (const l of this.listeners) l(this.preset);
+    }
+    this.stats.visible = this.settings.showFps;
+  }
+
+  private applyPreset() {
+    this.renderer.shadowMap.enabled = this.preset.shadows !== 'none';
+    this.buildComposer();
+    this.resize();
+  }
+
+  /** Material factory: Lambert on Low (cheap), Standard PBR otherwise. */
+  material(o: MaterialOptions = {}): THREE.Material {
+    const common = {
+      color: o.color ?? 0xffffff,
+      vertexColors: !!o.vertexColors,
+      flatShading: o.flat ?? true,
+      transparent: o.transparent ?? false,
+      opacity: o.opacity ?? 1,
+      side: o.side ?? THREE.FrontSide,
+      depthWrite: o.depthWrite ?? true,
+      emissive: o.emissive ?? 0x000000,
+      emissiveIntensity: o.emissiveIntensity ?? 1,
+    };
+    const m = this.preset.pbr
+      ? new THREE.MeshStandardMaterial({ ...common, roughness: o.roughness ?? 0.85, metalness: o.metalness ?? 0 })
+      : new THREE.MeshLambertMaterial(common);
+    this.materialHook?.setupMaterial(m);
+    return m;
+  }
+
+  /** Lighting systems that patch shaders (CSM) register here. */
+  setMaterialHook(hook: MaterialHook | null) {
+    this.materialHook = hook;
+  }
+
+  setView(scene: THREE.Scene | null, camera: THREE.PerspectiveCamera | null) {
+    this.scene = scene;
+    this.camera = camera;
+    this.buildComposer();
+    this.resize();
+  }
+
+  /**
+   * Image-based lighting from a simple sky gradient, cached per colour pair.
+   * Gives cheap, believable reflections on car paint.
+   */
+  skyEnvironment(top: string, horizon: string, ground: string): THREE.Texture | null {
+    if (!this.preset.envReflections) return null;
+    const key = `${top}|${horizon}|${ground}`;
+    const cached = this.envCache.get(key);
+    if (cached) return cached;
+    const scene = new THREE.Scene();
+    const geo = new THREE.SphereGeometry(10, 32, 16);
+    const mat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      uniforms: { top: { value: new THREE.Color(top) }, horizon: { value: new THREE.Color(horizon) }, ground: { value: new THREE.Color(ground) } },
+      vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+      fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 ground; varying vec3 vP;
+        void main(){ float h = normalize(vP).y; vec3 c = h > 0.0 ? mix(horizon, top, pow(h, 0.6)) : mix(horizon, ground, pow(-h, 0.4));
+        gl_FragColor = vec4(c, 1.0); }`,
+    });
+    scene.add(new THREE.Mesh(geo, mat));
+    const tex = this.pmrem.fromScene(scene, 0.02).texture;
+    geo.dispose();
+    mat.dispose();
+    this.envCache.set(key, tex);
+    return tex;
+  }
+
+  private buildComposer() {
+    this.composer?.dispose();
+    this.composer = null;
+    this.bloomPass = null;
+    this.blurPass = null;
+    const p = this.preset;
+    const usePost = p.bloom || p.ao || p.speedBlur || p.msaa > 0;
+    if (!usePost || !this.scene || !this.camera) return;
+
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const rt = new THREE.WebGLRenderTarget(Math.max(1, size.x), Math.max(1, size.y), {
+      type: THREE.HalfFloatType,
+      samples: p.msaa,
+    });
+    const composer = new EffectComposer(this.renderer, rt);
+    composer.addPass(new RenderPass(this.scene, this.camera));
+    if (p.ao) {
+      const ao = new GTAOPass(this.scene, this.camera, size.x, size.y);
+      ao.blendIntensity = 0.8;
+      composer.addPass(ao);
+    }
+    if (p.bloom) {
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), this.bloomStrength, 0.5, 0.85);
+      composer.addPass(this.bloomPass);
+    }
+    if (p.speedBlur) {
+      this.blurPass = new ShaderPass(SpeedBlurShader);
+      composer.addPass(this.blurPass);
+    }
+    composer.addPass(new OutputPass());
+    this.composer = composer;
+  }
+
+  resize() {
+    const w = Math.max(1, innerWidth);
+    const h = Math.max(1, innerHeight);
+    const dpr = Math.min(devicePixelRatio || 1, this.preset.maxPixelRatio) * this.scale;
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h, true);
+    if (this.composer) {
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(w, h);
+    }
+    if (this.camera) {
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  /** Draw one frame. `dt` in seconds is used for dynamic resolution. */
+  render(dt: number) {
+    if (!this.scene || !this.camera) return;
+    if (this.blurPass) {
+      this.blurPass.uniforms.strength.value = this.speedEffect;
+      this.blurPass.enabled = this.speedEffect > 0.02;
+    }
+    if (this.bloomPass) this.bloomPass.strength = this.bloomStrength;
+    if (this.composer) this.composer.render(dt);
+    else this.renderer.render(this.scene, this.camera);
+    this.trackPerformance(dt);
+    const info = this.renderer.info.render;
+    this.stats.frame(dt, {
+      'draw calls': info.calls,
+      triangles: info.triangles,
+      quality: `${this.preset.name}${this.settings.quality === 'auto' ? ' (auto)' : ''}`,
+      'res scale': this.scale.toFixed(2),
+      gpu: this.gpu.slice(0, 40),
+    });
+  }
+
+  /**
+   * Dynamic resolution: lower the render scale if we miss the target frame
+   * rate, raise it slowly when there is headroom. If even the minimum scale is
+   * too slow and quality is on Auto, drop to the next lower preset.
+   */
+  private trackPerformance(dt: number) {
+    if (dt <= 0 || dt > 0.5) return; // tab switch etc.
+    this.frameTimes.push(dt);
+    const now = performance.now();
+    if (now - this.lastAdjust < 1000) return;
+    this.lastAdjust = now;
+    const times = this.frameTimes.splice(0);
+    if (times.length < 10 || !this.settings.dynamicResolution) return;
+    times.sort((a, b) => a - b);
+    // Use the 75th percentile frame time so a single hitch doesn't react.
+    const fps = 1 / times[Math.floor(times.length * 0.75)];
+    const target = this.settings.targetFps;
+    let next = this.scale;
+    if (fps < target * 0.9) {
+      next = Math.max(this.preset.minScale, this.scale - (fps < target * 0.7 ? 0.15 : 0.08));
+      this.lastDecrease = now;
+      if (next === this.scale && fps < target * 0.75) this.lowStreak++;
+    } else {
+      this.lowStreak = 0;
+      if (fps >= target * 0.97 && now - this.lastDecrease > 6000) next = Math.min(1, this.scale + 0.05);
+    }
+    if (this.lowStreak >= 4 && this.settings.quality === 'auto') {
+      const lower = lowerQuality(this.preset.name);
+      this.lowStreak = 0;
+      if (lower) {
+        this.settings.autoDetected = lower;
+        console.info(`[render] auto quality → ${lower}`);
+        this.applySettings();
+        return;
+      }
+    }
+    if (Math.abs(next - this.scale) > 0.001) {
+      this.scale = next;
+      this.resize();
+    }
+  }
+}

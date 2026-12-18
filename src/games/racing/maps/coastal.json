@@ -1,0 +1,367 @@
+{
+ "id": "coastal",
+ "name": "Sunset Coast",
+ "description": "Seaside boulevards, palm-lined beaches and a sneaky shortcut through the old town.",
+ "theme": "coastal",
+ "laps": 2,
+ "seed": 1337,
+ "music": "coastal",
+ "track": {
+  "width": 20,
+  "points": [
+   [
+    717,
+    0,
+    7.5
+   ],
+   [
+    735,
+    86,
+    9.7
+   ],
+   [
+    631,
+    153,
+    10.8
+   ],
+   [
+    517,
+    200,
+    11.1
+   ],
+   [
+    425,
+    242,
+    10.8
+   ],
+   [
+    315,
+    260,
+    10.4
+   ],
+   [
+    205,
+    257,
+    10.3
+   ],
+   [
+    128,
+    281,
+    10.7
+   ],
+   [
+    50,
+    339,
+    11.7
+   ],
+   [
+    -55,
+    371,
+    13.1
+   ],
+   [
+    -158,
+    346,
+    14.4
+   ],
+   [
+    -239,
+    299,
+    15.2
+   ],
+   [
+    -317,
+    262,
+    15.1
+   ],
+   [
+    -409,
+    233,
+    13.9
+   ],
+   [
+    -507,
+    196,
+    11.6
+   ],
+   [
+    -563,
+    136,
+    8.6
+   ],
+   [
+    -526,
+    62,
+    5.4
+   ],
+   [
+    -446,
+    0,
+    2.5
+   ],
+   [
+    -442,
+    -52,
+    2.0
+   ],
+   [
+    -508,
+    -122,
+    2.4
+   ],
+   [
+    -530,
+    -205,
+    3.6
+   ],
+   [
+    -482,
+    -274,
+    5.2
+   ],
+   [
+    -413,
+    -341,
+    6.8
+   ],
+   [
+    -319,
+    -400,
+    7.8
+   ],
+   [
+    -183,
+    -402,
+    8.0
+   ],
+   [
+    -50,
+    -342,
+    7.2
+   ],
+   [
+    42,
+    -286,
+    5.9
+   ],
+   [
+    123,
+    -271,
+    4.2
+   ],
+   [
+    212,
+    -266,
+    2.8
+   ],
+   [
+    291,
+    -241,
+    2.1
+   ],
+   [
+    346,
+    -197,
+    2.2
+   ],
+   [
+    383,
+    -148,
+    3.2
+   ],
+   [
+    446,
+    -108,
+    4.7
+   ],
+   [
+    579,
+    -67,
+    6.3
+   ]
+  ]
+ },
+ "shortcuts": [
+  {
+   "width": 11,
+   "points": [
+    [
+     537,
+     -82,
+     0.0
+    ],
+    [
+     438,
+     22,
+     3.0
+    ],
+    [
+     369,
+     150,
+     3.0
+    ],
+    [
+     270,
+     259,
+     0.0
+    ]
+   ]
+  }
+ ],
+ "jumps": [
+  {
+   "at": 0.71,
+   "length": 26,
+   "height": 2.8
+  }
+ ],
+ "boostPads": [
+  0.04,
+  0.33,
+  0.58,
+  0.86
+ ],
+ "itemRows": [
+  0.12,
+  0.3,
+  0.48,
+  0.66,
+  0.84
+ ],
+ "barriers": [
+  [
+   0.55,
+   0.62
+  ],
+  [
+   0.92,
+   0.97
+  ]
+ ],
+ "world": {
+  "size": 1700,
+  "terrain": {
+   "kind": "hills",
+   "amplitude": 12,
+   "scale": 0.004,
+   "base": 7,
+   "walls": 180,
+   "tilt": [
+    0,
+    0.013
+   ]
+  },
+  "water": 0
+ },
+ "scenery": [
+  {
+   "kind": "palm",
+   "density": 4,
+   "minRoadDist": 5,
+   "maxRoadDist": 120,
+   "maxHeight": 9,
+   "scale": [
+    0.8,
+    1.3
+   ],
+   "collide": true
+  },
+  {
+   "kind": "building",
+   "density": 1.6,
+   "minRoadDist": 16,
+   "maxRoadDist": 220,
+   "minHeight": 7,
+   "scale": [
+    0.7,
+    1.5
+   ],
+   "collide": true,
+   "faceRoad": true
+  },
+  {
+   "kind": "tower",
+   "density": 0.35,
+   "minRoadDist": 40,
+   "maxRoadDist": 500,
+   "minHeight": 9,
+   "scale": [
+    0.8,
+    1.6
+   ],
+   "collide": true
+  },
+  {
+   "kind": "house",
+   "density": 0.9,
+   "minRoadDist": 14,
+   "maxRoadDist": 400,
+   "minHeight": 4,
+   "scale": [
+    0.8,
+    1.2
+   ],
+   "collide": true,
+   "faceRoad": true
+  },
+  {
+   "kind": "lamp",
+   "density": 5,
+   "minRoadDist": 1.5,
+   "maxRoadDist": 3.5,
+   "scale": [
+    1,
+    1
+   ],
+   "collide": true
+  },
+  {
+   "kind": "broadleaf",
+   "density": 3,
+   "minRoadDist": 20,
+   "minHeight": 10,
+   "scale": [
+    0.8,
+    1.5
+   ]
+  },
+  {
+   "kind": "rock",
+   "density": 0.8,
+   "minRoadDist": 8,
+   "maxHeight": 4,
+   "scale": [
+    0.6,
+    1.8
+   ],
+   "collide": true
+  }
+ ],
+ "sky": {
+  "top": "#4a6fd8",
+  "horizon": "#ffc49a",
+  "ground": "#d9a07a",
+  "fog": "#f3c9a8",
+  "sunDir": [
+   0.55,
+   -0.42,
+   0.7
+  ],
+  "sunColor": "#ffd9a8",
+  "sunIntensity": 2.8,
+  "ambient": 0.85,
+  "weather": "none"
+ },
+ "colors": {
+  "road": "#45434f",
+  "roadEdge": "#f2f2f2",
+  "line": "#ffffff",
+  "ground": [
+   "#e8d39a",
+   "#6faa4b",
+   "#5b8f3d"
+  ],
+  "cliff": "#a08060",
+  "water": "#1e8bc3"
+ }
+}

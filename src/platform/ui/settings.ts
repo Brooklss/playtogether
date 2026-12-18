@@ -1,0 +1,86 @@
+/** Settings dialog: graphics, audio, controls and network (TURN relay). */
+import { h } from './dom';
+import { saveSettings, type QualitySetting, type Settings } from '../storage';
+import { checkNatTraversal } from '../net/trysteroTransport';
+
+export interface SettingsDeps {
+  settings: Settings;
+  gpu: string;
+  detected: string;
+  onChange(): void;
+}
+
+function seg<T extends string | number>(values: [T, string][], current: T, set: (v: T) => void) {
+  const wrap = h('div', { class: 'seg' });
+  const render = (cur: T) => {
+    wrap.replaceChildren(...values.map(([v, label]) => h('button', { class: v === cur ? 'on' : '', onclick: () => { set(v); render(v); } }, label)));
+  };
+  render(current);
+  return wrap;
+}
+
+function slider(value: number, set: (v: number) => void) {
+  return h('input', { type: 'range', min: 0, max: 1, step: 0.05, value, oninput: (e: Event) => set(Number((e.target as HTMLInputElement).value)) });
+}
+
+function setting(label: string, control: HTMLElement, note?: string) {
+  return h('div', {}, h('div', { class: 'setting' }, h('label', {}, label), control), note ? h('div', { class: 'note' }, note) : null);
+}
+
+export function openSettings(root: HTMLElement, d: SettingsDeps) {
+  const s = d.settings;
+  const commit = () => { saveSettings(s); d.onChange(); };
+  const back = h('div', { class: 'modal-back' });
+  const close = () => back.remove();
+
+  const netResult = h('div', { class: 'note' });
+  const turnUrl = h('input', { type: 'text', placeholder: 'turn:relay.example.com:443', value: s.turnUrl });
+  const turnUser = h('input', { type: 'text', placeholder: 'username', value: s.turnUsername });
+  const turnCred = h('input', { type: 'text', placeholder: 'credential', value: s.turnCredential });
+  const saveTurn = () => {
+    s.turnUrl = turnUrl.value.trim();
+    s.turnUsername = turnUser.value.trim();
+    s.turnCredential = turnCred.value.trim();
+    commit();
+  };
+  for (const i of [turnUrl, turnUser, turnCred]) i.addEventListener('change', saveTurn);
+
+  const box = h('div', { class: 'panel modal' },
+    h('h2', {}, 'Settings'),
+    h('h3', {}, 'Graphics'),
+    setting('Quality', seg<QualitySetting>([['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], s.quality, (v) => { s.quality = v; commit(); }),
+      `Auto picked "${d.detected}" for your GPU (${d.gpu.slice(0, 60)}). Shadows and detail changes apply from the next race.`),
+    setting('Target FPS', seg<number>([[30, '30'], [60, '60']], s.targetFps, (v) => { s.targetFps = v as 30 | 60; commit(); })),
+    setting('Dynamic resolution', seg<string>([['on', 'On'], ['off', 'Off']], s.dynamicResolution ? 'on' : 'off', (v) => { s.dynamicResolution = v === 'on'; commit(); }),
+      'Lowers the render resolution a little when the frame rate drops.'),
+    setting('FPS overlay', seg<string>([['on', 'Show'], ['off', 'Hide']], s.showFps ? 'on' : 'off', (v) => { s.showFps = v === 'on'; commit(); }), 'Toggle any time with F3.'),
+    h('h3', {}, 'Audio'),
+    setting('Master', slider(s.masterVolume, (v) => { s.masterVolume = v; commit(); })),
+    setting('Music', slider(s.musicVolume, (v) => { s.musicVolume = v; commit(); })),
+    setting('Effects', slider(s.sfxVolume, (v) => { s.sfxVolume = v; commit(); })),
+    h('h3', {}, 'Controls'),
+    setting('Touch buttons', seg<string>([['auto', 'Auto'], ['on', 'On'], ['off', 'Off']], s.touchControls, (v) => { s.touchControls = v as Settings['touchControls']; commit(); })),
+    h('div', { class: 'note' }, 'Keyboard: WASD / arrows to drive · Space or Shift = drift · E = use item · C = look back · R = respawn · Esc = menu. Gamepads work too (RT/LT, A = drift, B = item).'),
+    h('h3', {}, 'Network'),
+    h('div', { class: 'row' },
+      h('button', { class: 'small', onclick: async () => {
+        netResult.textContent = 'Testing…';
+        const r = await checkNatTraversal();
+        netResult.textContent = r === 'ok'
+          ? '✅ Your network allows direct peer-to-peer connections.'
+          : r === 'blocked'
+            ? '⚠️ Your network seems to block direct connections (common on school/office Wi-Fi). Online play may fail unless you or your friends add a TURN relay below, or use another network.'
+            : '❌ This browser does not support WebRTC.';
+      } }, 'Test my network'),
+    ),
+    netResult,
+    h('div', { class: 'note' }, 'Optional TURN relay (only needed if direct connections fail). See the README for free options. Only the player who cannot connect needs this.'),
+    setting('TURN URL', turnUrl),
+    setting('Username', turnUser),
+    setting('Credential', turnCred),
+    h('button', { class: 'primary', onclick: () => { saveTurn(); close(); } }, 'Done'),
+  );
+  back.appendChild(box);
+  back.addEventListener('click', (e) => { if (e.target === back) { saveTurn(); close(); } });
+  root.appendChild(back);
+}

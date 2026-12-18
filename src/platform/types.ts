@@ -1,0 +1,117 @@
+/**
+ * Core contracts between the platform and game modules.
+ *
+ * A game is a `GameModule` (cheap metadata, always loaded) whose `load()`
+ * lazily imports the heavy game code and returns a factory that creates a
+ * `GameInstance` for one session. The platform owns the main loop, networking,
+ * rendering, input and audio; the game only uses them through `GameContext`.
+ */
+import type { RenderCore } from './render/renderCore';
+import type { Input } from './input/input';
+import type { AudioManager } from './audio/audio';
+import type { AssetLoader } from './assets/loader';
+import type { Settings } from './storage';
+
+/** A human player in the room (bots are a game-level concept). */
+export interface PlayerInfo {
+  /** Network peer id. Changes if the player reconnects. */
+  id: string;
+  /** Stable per-browser token. Survives reconnects, so games can reclaim a slot. */
+  token: string;
+  name: string;
+  color: string;
+  ready: boolean;
+  /** Order players joined the room in; used to pick the next host. */
+  joinOrder: number;
+  isHost: boolean;
+}
+
+/** A lobby option the host can change (e.g. number of bots, laps). */
+export type GameOptionDef =
+  | { key: string; label: string; type: 'select'; choices: { value: string; label: string }[]; default: string }
+  | { key: string; label: string; type: 'number'; min: number; max: number; step?: number; default: number }
+  | { key: string; label: string; type: 'toggle'; default: boolean };
+
+export type GameOptions = Record<string, string | number | boolean>;
+
+/** Registry entry. Keep this light: heavy code goes behind `load()`. */
+export interface GameModule {
+  id: string;
+  name: string;
+  tagline: string;
+  /** CSS background for the game card (gradient or data URL). */
+  thumbnail: string;
+  minPlayers: number;
+  maxPlayers: number;
+  /** Lobby options shown to the host. */
+  options: GameOptionDef[];
+  /** How often (Hz) the host broadcasts `serializeState()`; 0 = game handles sync itself. */
+  stateRate: number;
+  load(): Promise<GameFactory>;
+}
+
+export type GameFactory = (ctx: GameContext) => GameInstance;
+
+/** One running game session. All methods are called by the platform. */
+export interface GameInstance {
+  /** Load assets, build scenes. The platform shows a loading screen meanwhile. */
+  init(): Promise<void>;
+  /** Fixed-timestep simulation update (dt is always FIXED_DT seconds). */
+  update(dt: number): void;
+  /** Called once per animation frame. `alpha` = fraction between fixed steps. */
+  render(frameDt: number, alpha: number): void;
+  onPlayerJoin(player: PlayerInfo): void;
+  onPlayerLeave(player: PlayerInfo): void;
+  /** The host changed (host migration). `ctx.net.isHost()` already reflects it. */
+  onHostChanged(newHostId: string): void;
+  /** Host only: compact snapshot of the authoritative state. Return null to skip. */
+  serializeState(): Uint8Array | null;
+  /** Clients: apply a snapshot received from the host. */
+  applyState(state: Uint8Array): void;
+  /** Free GPU memory, remove DOM, stop sounds. */
+  dispose(): void;
+}
+
+export type NetPayload = Uint8Array | object | string | number | boolean | null;
+
+/** The networking API a game sees. Message routing to the active game only. */
+export interface GameNet {
+  readonly selfId: string;
+  isHost(): boolean;
+  hostId(): string;
+  players(): PlayerInfo[];
+  self(): PlayerInfo;
+  /** Send a game message. target: peer id(s), or undefined = everyone else. */
+  send(type: string, data: NetPayload, target?: string | string[]): void;
+  /** Convenience: send to the host (or handle locally if we are the host). */
+  sendToHost(type: string, data: NetPayload): void;
+  on(type: string, handler: (data: any, fromId: string) => void): void;
+  /** Round-trip time to the host in ms (0 for the host itself). */
+  ping(): number;
+}
+
+export interface LoadingApi {
+  show(title: string): void;
+  progress(fraction: number, detail?: string): void;
+  hide(): void;
+}
+
+export interface GameContext {
+  /** DOM layer above the canvas for the game's HUD. Cleared on dispose. */
+  hud: HTMLElement;
+  render: RenderCore;
+  input: Input;
+  audio: AudioManager;
+  assets: AssetLoader;
+  net: GameNet;
+  settings: Settings;
+  options: GameOptions;
+  /** Random seed agreed by all peers for this session. */
+  seed: number;
+  loading: LoadingApi;
+  toast(message: string, kind?: 'info' | 'warn' | 'error'): void;
+  /** Host only: end the session and return everyone to the lobby. */
+  returnToLobby(): void;
+}
+
+export const FIXED_DT = 1 / 60;
