@@ -91,7 +91,14 @@ export class ChaseCamera {
 
     // FOV + speed effect strength.
     const frac = Math.min(1.3, speed / CAR.maxSpeed);
-    const fov = 68 + frac * 12 + boost * 8;
+    let fov = 68 + frac * 12 + boost * 8;
+    // Narrow / portrait screens (phones): widen the vertical FOV so the
+    // horizontal view matches a landscape screen of aspect 1.3.
+    const aspect = this.camera.aspect;
+    if (aspect < 1.3) {
+      const t = Math.tan(THREE.MathUtils.degToRad(fov / 2)) * (1.3 / aspect);
+      fov = Math.min(105, THREE.MathUtils.radToDeg(2 * Math.atan(t)));
+    }
     this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 4);
     this.camera.updateProjectionMatrix();
     const fx = Math.max(0, frac - 0.55) * 1.4 + boost * 0.6;

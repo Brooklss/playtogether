@@ -150,7 +150,9 @@ function makeTag(name: string, color: string): THREE.Sprite {
   g.fillText(name, 128, 33, 230);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: true, transparent: true, sizeAttenuation: true }));
-  s.scale.set(4, 1, 1);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: true, transparent: true, sizeAttenuation: false }));
+  // Constant on-screen size (fraction of screen height), so tags stay readable
+  // far away and don't fill the screen up close.
+  s.scale.set(0.2, 0.05, 1);
   return s;
 }

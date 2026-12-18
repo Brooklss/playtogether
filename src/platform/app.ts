@@ -76,7 +76,8 @@ export class App {
     };
     this.input.onGlobalKey('F3', toggleStats);
     this.input.onGlobalKey('Backquote', toggleStats);
-    this.core.onPresetChange((p) => this.toast(`Graphics quality set to ${p.name}`, 'info'));
+    this.core.onPresetChange((p) =>
+      this.toast(`Graphics quality set to ${p.name}${this.game ? ' (fully applies from the next race)' : ''}`, 'info'));
     addEventListener('beforeunload', () => void this.session?.leave());
 
     requestAnimationFrame(this.frame);
