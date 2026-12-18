@@ -1,5 +1,6 @@
 /** Lobby screen: room code/link, players, game + options, chat, ready/start. */
 import { h, copyText } from './dom';
+import { neonBackground } from './background';
 import type { ChatMessage, LobbyState, RoomSession } from '../net/session';
 import type { GameModule, GameOptionDef, GameOptions } from '../types';
 
@@ -23,7 +24,8 @@ export class LobbyScreen {
     const sendChat = () => { session.chat(chatInput.value); chatInput.value = ''; };
     chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChat(); });
 
-    this.el = h('div', { class: 'screen menu-bg' },
+    this.el = h('div', { class: 'screen lobby-screen' },
+      neonBackground(),
       h('div', { class: 'lobby' },
         h('div', { class: 'panel lobby-head' },
           solo ? h('b', { style: 'font-size:22px' }, 'Solo practice') : h('div', {}, h('div', { class: 'muted', style: 'font-size:12px' }, 'ROOM CODE'), h('div', { class: 'room-code' }, session.code)),
@@ -71,8 +73,10 @@ export class LobbyScreen {
     const gameSelect = h('select', { disabled: !isHost, onchange: () => ses.configure(gameSelect.value, defaultsFor(this.games.find((g) => g.id === gameSelect.value)!)) },
       ...this.games.map((g) => h('option', { value: g.id, selected: g.id === game.id }, g.name)));
     const opts = { ...defaultsFor(game), ...s.options };
+    const thumb = h('div', { class: 'game-thumb', style: `background:${game.thumbnail}` });
+    if (game.art) thumb.innerHTML = game.art;
     this.gameEl.replaceChildren(
-      h('div', { class: 'game-thumb', style: `background:${game.thumbnail};border-radius:10px;height:110px` }),
+      thumb,
       h('div', { class: 'row' }, h('h2', { class: 'grow', style: 'margin:0' }, game.name), gameSelect),
       h('div', { class: 'muted' }, game.tagline),
       h('div', { class: 'options' }, ...game.options.map((o) => optionControl(o, opts, isHost, (v) => ses.configure(game.id, { ...opts, [o.key]: v })))),

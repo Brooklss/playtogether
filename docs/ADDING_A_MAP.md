@@ -46,6 +46,9 @@ These use a **fraction of the lap**: `0` is the start line, `0.5` is half way.
 * `boostPads`: `[0.08, 0.62]`.
 * `itemRows`: `[0.18, 0.5, 0.82]` (4 item boxes across the road at each spot).
 * `barriers`: `[[0.27, 0.33]]`, guard rails on both sides between 27 % and 33 %.
+* `arches` (optional): `{ "every": 70, "colors": ["#ff3d9a", "#22d3ee"] }`,
+  glowing neon arches over the road every 70 m, colours taking turns. They
+  also leave a coloured "wet road" reflection on the asphalt.
 
 ### `shortcuts` (optional)
 
@@ -73,7 +76,11 @@ Each rule scatters one kind of object:
 
 Available kinds: `pine`, `snowPine`, `palm`, `broadleaf`, `cactus`, `deadTree`,
 `rock`, `boulder`, `mesa`, `iceRock`, `building`, `tower`, `house`, `lamp`,
-`crate`, `cone`, `snowman`.
+`crate`, `cone`, `snowman`, `skyscraper`, `neonSign`.
+
+On night maps, `building`, `tower` and `skyscraper` get lit windows and neon
+roof lines, `lamp` bulbs glow, and `neonSign` shows a glowing sign (use
+`faceRoad` so it faces the drivers).
 
 * `density`: how many per hectare (100 m × 100 m).
 * `minRoadDist` / `maxRoadDist`: how close to or far from the road edge.
@@ -87,8 +94,24 @@ Placement is random but the same for every player, based on `"seed"`.
 
 Colours for the sky gradient, fog, sun and the ground bands from low to high.
 For snowy peaks, set `peakHeight` and `peak`. `weather` can be `snow`, `dust`
-or `none`. `music` picks a built-in music style: `coastal`, `canyon`, `snow`,
-`test` or `menu`.
+or `none`. `music` picks a built-in music style: `neon`, `coastal`, `canyon`,
+`snow`, `test` or `menu`.
+
+More sky options:
+
+* `sky.clouds`: cloud cover from `0` (clear) to `1` (overcast). Default `0.35`.
+* `sky.night: true`: stars, glowing windows and signs, wet reflective roads and
+  a strong neon glow under every car.
+* `sky.retroSun: true`: a big striped synthwave sun on the horizon, in the
+  direction the light comes from (`sunDir`).
+
+More colour options (great for night maps):
+
+* `colors.neon`: `["#ff3d9a", "#22d3ee"]`, glowing strips along the left and
+  right road edges (and on top of guard rails).
+* `colors.grid`: `"#ff2fd0"`, a glowing synthwave grid on the ground.
+
+`neon.json` (Neon Bay) uses all of these.
 
 ## Using real 3D models (optional)
 

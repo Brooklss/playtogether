@@ -31,6 +31,10 @@ import { POWERUPS } from './config/powerups';
 import { PLAYER_COLORS } from '../../platform/storage';
 import type { EngineVoice } from '../../platform/audio/audio';
 import { wrapAngle } from './sim/math';
+import { botInput } from './sim/bots';
+
+/** Dev-only: `?autopilot` lets the AI drive your car (for testing visuals and performance). */
+const AUTOPILOT = import.meta.env.DEV && sessionStorage.getItem('rc-autopilot') === '1';
 
 type GamePhase = 'idle' | 'vote' | 'loading' | 'race' | 'results';
 
@@ -316,7 +320,7 @@ export class RacingGame implements GameInstance {
       const myToken = this.net.self().token;
       this.mySlot = this.sim.slots.find((s) => s.kind === 'human' && s.token === myToken)?.index ?? -1;
       for (const s of this.sim.slots) {
-        this.carViews.push(new CarView(this.ctx.render, this.scene, s.color, s.index === this.mySlot ? null : s.name, track));
+        this.carViews.push(new CarView(this.ctx.render, this.scene, s.color, s.index === this.mySlot ? null : s.name, track, s.index));
       }
       this.resetNetState();
       this.cam!.reset();
@@ -427,6 +431,8 @@ export class RacingGame implements GameInstance {
   private readInput(): CarInput {
     const i = this.ctx.input;
     this.lookBack = i.held('tertiary');
+    const mine = this.sim?.slots[this.mySlot];
+    if (AUTOPILOT && mine && this.phase === 'race') return botInput(this.sim!, mine, 1 / 60, 1);
     return {
       throttle: i.axis('throttle'),
       brake: i.axis('brake'),

@@ -27,6 +27,8 @@ export interface MaterialOptions {
   opacity?: number;
   side?: THREE.Side;
   depthWrite?: boolean;
+  /** Glossy car-paint layer (MeshPhysicalMaterial on High/Ultra). */
+  clearcoat?: number;
 }
 
 /** Anything that needs to patch materials (e.g. cascaded shadow maps). */
@@ -132,9 +134,12 @@ export class RenderCore {
       emissive: o.emissive ?? 0x000000,
       emissiveIntensity: o.emissiveIntensity ?? 1,
     };
-    const m = this.preset.pbr
-      ? new THREE.MeshStandardMaterial({ ...common, roughness: o.roughness ?? 0.85, metalness: o.metalness ?? 0 })
-      : new THREE.MeshLambertMaterial(common);
+    const pbr = { ...common, roughness: o.roughness ?? 0.85, metalness: o.metalness ?? 0 };
+    const m = !this.preset.pbr
+      ? new THREE.MeshLambertMaterial(common)
+      : o.clearcoat && this.preset.bloom
+        ? new THREE.MeshPhysicalMaterial({ ...pbr, clearcoat: o.clearcoat, clearcoatRoughness: 0.08 })
+        : new THREE.MeshStandardMaterial(pbr);
     this.materialHook?.setupMaterial(m);
     return m;
   }
@@ -155,9 +160,9 @@ export class RenderCore {
    * Image-based lighting from a simple sky gradient, cached per colour pair.
    * Gives cheap, believable reflections on car paint.
    */
-  skyEnvironment(top: string, horizon: string, ground: string): THREE.Texture | null {
+  skyEnvironment(top: string, horizon: string, ground: string, accents?: string[]): THREE.Texture | null {
     if (!this.preset.envReflections) return null;
-    const key = `${top}|${horizon}|${ground}`;
+    const key = `${top}|${horizon}|${ground}|${accents?.join(',') ?? ''}`;
     const cached = this.envCache.get(key);
     if (cached) return cached;
     const scene = new THREE.Scene();
@@ -171,9 +176,25 @@ export class RenderCore {
         gl_FragColor = vec4(c, 1.0); }`,
     });
     scene.add(new THREE.Mesh(geo, mat));
+    // Bright light panels (e.g. neon signs) that show up as reflections on car paint.
+    const extra: THREE.Mesh[] = [];
+    accents?.forEach((c, i) => {
+      for (let k = 0; k < 3; k++) {
+        const a = (i * 3 + k) * 2.4;
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.7 + (k % 2) * 0.8), new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(3), side: THREE.DoubleSide }));
+        m.position.set(Math.cos(a) * 8, 0.6 + k * 1.1, Math.sin(a) * 8);
+        m.lookAt(0, m.position.y, 0);
+        scene.add(m);
+        extra.push(m);
+      }
+    });
     const tex = this.pmrem.fromScene(scene, 0.02).texture;
     geo.dispose();
     mat.dispose();
+    for (const m of extra) {
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
     this.envCache.set(key, tex);
     return tex;
   }
@@ -254,7 +275,12 @@ export class RenderCore {
    * too slow and quality is on Auto, drop to the next lower preset.
    */
   private trackPerformance(dt: number) {
-    if (dt <= 0 || dt > 0.5) return; // tab switch etc.
+    // Ignore background/throttled tabs and hitches: browsers slow down pages
+    // you can't see, and that must not lower the quality for when you come back.
+    if (dt <= 0 || dt > 0.2 || document.hidden) {
+      if (dt > 0.2) this.frameTimes.length = 0;
+      return;
+    }
     this.frameTimes.push(dt);
     const now = performance.now();
     if (now - this.lastAdjust < 1000) return;

@@ -1,0 +1,307 @@
+{
+ "id": "neon",
+ "name": "Neon Bay",
+ "description": "A rain-soaked synthwave city at night: neon arches, glowing towers and a sky-high bridge.",
+ "theme": "night city",
+ "laps": 2,
+ "seed": 8088,
+ "music": "neon",
+ "track": {
+  "width": 20,
+  "points": [
+   [
+    669,
+    0,
+    8.8
+   ],
+   [
+    683,
+    114,
+    10.3
+   ],
+   [
+    642,
+    224,
+    11.0
+   ],
+   [
+    560,
+    319,
+    10.8
+   ],
+   [
+    454,
+    394,
+    9.8
+   ],
+   [
+    333,
+    452,
+    10.2
+   ],
+   [
+    203,
+    490,
+    11.0
+   ],
+   [
+    68,
+    503,
+    11.6
+   ],
+   [
+    -65,
+    485,
+    12.2
+   ],
+   [
+    -180,
+    434,
+    13.0
+   ],
+   [
+    -265,
+    359,
+    14.0
+   ],
+   [
+    -316,
+    275,
+    15.4
+   ],
+   [
+    -348,
+    198,
+    16.9
+   ],
+   [
+    -384,
+    134,
+    18.4
+   ],
+   [
+    -443,
+    74,
+    19.4
+   ],
+   [
+    -527,
+    0,
+    19.8
+   ],
+   [
+    -615,
+    -102,
+    19.2
+   ],
+   [
+    -669,
+    -233,
+    17.4
+   ],
+   [
+    -655,
+    -372,
+    14.6
+   ],
+   [
+    -561,
+    -487,
+    10.7
+   ],
+   [
+    -404,
+    -548,
+    8.2
+   ],
+   [
+    -225,
+    -541,
+    6.1
+   ],
+   [
+    -64,
+    -480,
+    4.1
+   ],
+   [
+    53,
+    -394,
+    2.4
+   ],
+   [
+    131,
+    -315,
+    1.3
+   ],
+   [
+    194,
+    -263,
+    1.0
+   ],
+   [
+    270,
+    -235,
+    1.6
+   ],
+   [
+    372,
+    -211,
+    2.9
+   ],
+   [
+    490,
+    -171,
+    4.8
+   ],
+   [
+    599,
+    -100,
+    6.9
+   ]
+  ]
+ },
+ "jumps": [
+  {
+   "at": 0.44,
+   "length": 26,
+   "height": 2.8
+  }
+ ],
+ "boostPads": [
+  0.06,
+  0.27,
+  0.52,
+  0.79
+ ],
+ "itemRows": [
+  0.14,
+  0.34,
+  0.6,
+  0.86
+ ],
+ "barriers": [
+  [
+   0.1,
+   0.34
+  ],
+  [
+   0.62,
+   0.7
+  ]
+ ],
+ "arches": {
+  "every": 70,
+  "colors": [
+   "#ff3d9a",
+   "#22d3ee",
+   "#8b5cf6",
+   "#ff3d9a",
+   "#ffd23f",
+   "#22d3ee"
+  ]
+ },
+ "world": {
+  "size": 1300,
+  "terrain": {
+   "kind": "hills",
+   "amplitude": 5,
+   "scale": 0.004,
+   "base": 2,
+   "walls": 70
+  }
+ },
+ "scenery": [
+  {
+   "kind": "skyscraper",
+   "density": 0.9,
+   "minRoadDist": 45,
+   "maxRoadDist": 700,
+   "scale": [
+    0.7,
+    1.5
+   ],
+   "collide": true
+  },
+  {
+   "kind": "building",
+   "density": 1.6,
+   "minRoadDist": 18,
+   "maxRoadDist": 160,
+   "scale": [
+    0.8,
+    1.4
+   ],
+   "collide": true,
+   "faceRoad": true
+  },
+  {
+   "kind": "neonSign",
+   "density": 1.4,
+   "minRoadDist": 4,
+   "maxRoadDist": 12,
+   "scale": [
+    0.9,
+    1.2
+   ],
+   "collide": true,
+   "faceRoad": true
+  },
+  {
+   "kind": "palm",
+   "density": 5,
+   "minRoadDist": 2.5,
+   "maxRoadDist": 14,
+   "scale": [
+    0.9,
+    1.3
+   ],
+   "collide": true
+  },
+  {
+   "kind": "lamp",
+   "density": 4,
+   "minRoadDist": 1.5,
+   "maxRoadDist": 3.5,
+   "scale": [
+    1,
+    1
+   ],
+   "collide": true
+  }
+ ],
+ "sky": {
+  "top": "#0a0420",
+  "horizon": "#6a1a7a",
+  "ground": "#1a0a2e",
+  "fog": "#2a0c46",
+  "sunDir": [
+   -0.62,
+   -0.32,
+   -0.72
+  ],
+  "sunColor": "#ff7ac8",
+  "sunIntensity": 1.6,
+  "ambient": 0.9,
+  "weather": "none",
+  "night": true,
+  "retroSun": true
+ },
+ "colors": {
+  "road": "#2a2838",
+  "roadEdge": "#3a3550",
+  "line": "#ffd23f",
+  "ground": [
+   "#2a1a40",
+   "#1c1233",
+   "#241640"
+  ],
+  "cliff": "#2e2148",
+  "water": "#1a1a50",
+  "neon": [
+   "#ff3d9a",
+   "#22d3ee"
+  ],
+  "grid": "#ff2fd0"
+ }
+}

@@ -11,10 +11,11 @@
 | M5 Big maps + streaming | ✅ | 3 themed maps of 3.3–3.6 km plus practice ring; chunked terrain with LOD, instanced scenery, far-terrain horizon, fog |
 | M6 Graphics presets + audio | ✅ | Low/Medium/High/Ultra/Auto, dynamic resolution, CSM shadows, bloom, GTAO, speed blur; synthesized SFX, engine and music |
 | M7 Template game, docs, deploy | ✅ | `_template` (Orb Rush), docs/, GitHub Actions workflow |
+| Visual upgrade (Dec 2026) | ✅ | Neon home page with game-card carousel; 4 procedural sports-car styles (lofted bodies, clear-coat paint, glowing lights, twin exhaust flames, underglow); textured asphalt + ground, cloudy skies; night map **Neon Bay** (arches, lit skyscrapers, neon signs, wet roads, ground grid, retro sun); neon HUD with drawn power-up icons and speed gauge |
 
 ## Verified
 
-* **31 automated tests pass** (`npm test`): binary codec, room codes, lobby
+* **33 automated tests pass** (`npm test`): binary codec, room codes, lobby
   sync, chat, host migration, reconnect order, duplicate names, lap counting
   (including reversing and cutting), every map builds sensibly and never
   crosses itself, scenery is deterministic and off the road, car physics, bots

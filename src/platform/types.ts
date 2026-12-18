@@ -41,6 +41,12 @@ export interface GameModule {
   tagline: string;
   /** CSS background for the game card (gradient or data URL). */
   thumbnail: string;
+  /** Optional SVG markup drawn on the home-page card (over `thumbnail`). */
+  art?: string;
+  /** Optional neon accent colour for the card glow. */
+  accent?: string;
+  /** Optional short tags shown on the card, e.g. ['Racing', 'Drift']. */
+  tags?: string[];
   minPlayers: number;
   maxPlayers: number;
   /** Lobby options shown to the host. */

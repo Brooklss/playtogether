@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import type { RenderCore } from '../../../platform/render/renderCore';
-import { buildCar, type CarModel } from './models';
+import { accentFor, buildCar, buildCarGeometry, type CarModel } from './carModels';
 import type { CarState } from '../sim/car';
 import type { Track } from '../sim/track';
 import { emptyHit } from '../sim/track';
@@ -14,6 +14,7 @@ const DRIFT_COLORS = ['#ffffff', '#4fc3ff', '#ff9f1c', '#c86bff'];
 
 export class CarView {
   readonly model: CarModel;
+  private geo: ReturnType<typeof buildCarGeometry>;
   private wheelSpin = 0;
   private pitch = 0;
   private roll = 0;
@@ -21,20 +22,26 @@ export class CarView {
   private hit = emptyHit();
   private emitAcc = 0;
 
-  constructor(core: RenderCore, scene: THREE.Scene, color: string, name: string | null, private track: Track) {
-    const bodyMat = core.material({ color, vertexColors: true, flat: true, roughness: 0.35, metalness: 0.15 });
-    const env = core.skyEnvironment(track.def.sky.top, track.def.sky.horizon, track.def.sky.fog);
-    if (env && bodyMat instanceof THREE.MeshStandardMaterial) {
-      bodyMat.envMap = env;
-      bodyMat.envMapIntensity = 0.9;
+  constructor(core: RenderCore, scene: THREE.Scene, color: string, name: string | null, private track: Track, style: number) {
+    const sky = track.def.sky;
+    const env = core.skyEnvironment(sky.top, sky.horizon, sky.fog, sky.night ? ['#ff3d9a', '#22d3ee', '#8b5cf6'] : undefined);
+    const paint = core.material({ vertexColors: true, flat: false, roughness: 0.3, metalness: 0.3, clearcoat: 1 });
+    const trim = core.material({ vertexColors: true, flat: false, roughness: 0.55, metalness: 0.2 });
+    for (const m of [paint, trim]) {
+      if (env && m instanceof THREE.MeshStandardMaterial) {
+        m.envMap = env;
+        m.envMapIntensity = m === paint ? (sky.night ? 1.6 : 1.0) : 0.6;
+      }
     }
-    const detailMat = core.material({ vertexColors: true, flat: true, roughness: 0.6 });
-    this.model = buildCar(bodyMat, detailMat, core.preset.shadows !== 'none');
+    const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
+    glow.color.setScalar(2.4);
+    this.geo = buildCarGeometry(style, color, accentFor(color));
+    this.model = buildCar(this.geo, { paint, trim, glow }, color, core.preset.shadows !== 'none', sky.night ? 1.5 : 0.55);
     this.model.blob.visible = core.preset.shadows === 'none';
     scene.add(this.model.root);
     if (name) {
       this.tag = makeTag(name, color);
-      this.tag.position.y = 3.3;
+      this.tag.position.y = 3.1;
       this.model.root.add(this.tag);
     }
   }
@@ -78,8 +85,8 @@ export class CarView {
     if (m.shield.visible) m.shield.rotation.y += dt;
     m.flame.visible = c.boostTime > 0;
     if (m.flame.visible) {
-      const f = 0.8 + Math.random() * 0.5;
-      m.flame.scale.set(f, f * (1 + c.boostTime * 0.3), f);
+      const f = 0.8 + Math.random() * 0.45;
+      m.flame.scale.set(f, f, f * (1 + Math.min(1.5, c.boostTime) * 0.5));
     }
     m.blob.position.y = 0.05 + (c.grounded ? 0 : -Math.min(6, c.airTime * 4));
     if (this.tag) this.tag.visible = showTag;
@@ -105,7 +112,7 @@ export class CarView {
       }
       if (c.boostTime > 0) {
         fx.glow.emit({
-          x: c.x - s * 2.8, y: c.y + 0.65, z: c.z - co * 2.8,
+          x: c.x - s * 3.2, y: c.y + 0.4, z: c.z - co * 3.2,
           vx: -s * 10 + (Math.random() - 0.5) * 2, vy: Math.random() * 1.5, vz: -co * 10 + (Math.random() - 0.5) * 2,
           life: 0.25, size: 1.6, color: Math.random() < 0.5 ? '#ffb040' : '#ff5a2a', drag: 3,
         });
@@ -122,6 +129,7 @@ export class CarView {
 
   dispose() {
     this.model.root.removeFromParent();
+    for (const g of [this.geo.paint, this.geo.trim, this.geo.glow, this.geo.wheel]) g.dispose();
     this.model.root.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (mesh.material && !Array.isArray(mesh.material)) mesh.material.dispose();

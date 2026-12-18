@@ -13,12 +13,16 @@
  * src/games/registry.ts, and start editing game.ts.
  */
 import type { GameModule } from '../../platform/types';
+import { TEMPLATE_ART } from './cover';
 
 const template: GameModule = {
   id: 'orb-rush',
   name: 'Orb Rush (template)',
   tagline: 'Tiny example game: roll around and grab the most gems. Copy it to make your own!',
   thumbnail: 'linear-gradient(135deg, #2ec4b6, #8338ec)',
+  art: TEMPLATE_ART,
+  accent: '#2ef2dd',
+  tags: ['Party', 'Example'],
   minPlayers: 1,
   maxPlayers: 8,
   stateRate: 20,

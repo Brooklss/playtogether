@@ -9,7 +9,8 @@ export type TrackPoint = [number, number, number];
 export type SceneryKind =
   | 'pine' | 'snowPine' | 'palm' | 'broadleaf' | 'cactus' | 'deadTree'
   | 'rock' | 'boulder' | 'mesa' | 'iceRock'
-  | 'building' | 'tower' | 'house' | 'lamp' | 'crate' | 'cone' | 'snowman';
+  | 'building' | 'tower' | 'house' | 'lamp' | 'crate' | 'cone' | 'snowman'
+  | 'skyscraper' | 'neonSign';
 
 export interface SceneryRule {
   kind: SceneryKind;
@@ -53,6 +54,8 @@ export interface MapDef {
   itemRows?: number[];
   /** [from, to] fraction ranges with guard rails on both sides. */
   barriers?: [number, number][];
+  /** Glowing neon arches over the road every `every` metres (colours cycle). */
+  arches?: { every: number; colors: string[] };
   world: {
     /** Half-size of the world square in metres (terrain extends to ±size). */
     size: number;
@@ -83,6 +86,12 @@ export interface MapDef {
     ambient: number;
     /** Falling snow / dust particles in the air. */
     weather?: 'snow' | 'dust' | 'none';
+    /** Night look: stars, glowing windows, neon reflections, strong underglow. */
+    night?: boolean;
+    /** Big striped synthwave sun on the horizon (night maps). */
+    retroSun?: boolean;
+    /** Cloud cover 0..1 (day maps). Default 0.35. */
+    clouds?: number;
   };
   colors: {
     road: string;
@@ -96,5 +105,9 @@ export interface MapDef {
     /** Above this height the ground turns to `peak` colour (snow caps). */
     peakHeight?: number;
     peak?: string;
+    /** Glowing strips along the left/right road edges (night maps). */
+    neon?: [string, string];
+    /** Glowing synthwave grid drawn on the ground. */
+    grid?: string;
   };
 }

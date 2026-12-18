@@ -185,6 +185,24 @@ export function sceneryGeometry(kind: SceneryKind): [THREE.BufferGeometry, THREE
       ]);
       return [hi, merge([part(new Cone(0.3, 0.9, 4), '#ff6a1c', [0, 0.45, 0])])];
     }
+    case 'skyscraper': {
+      const hi = merge([
+        part(new B(18, 70, 18), '#2a2742', [0, 35, 0]),
+        part(new B(19, 1.2, 19), '#1c1a2c', [0, 70.6, 0]),
+        part(new B(13, 16, 13), '#302c4c', [0, 79, 0]),
+        part(new B(13.6, 0.8, 13.6), '#1c1a2c', [0, 87.4, 0]),
+        part(new C(0.3, 0.4, 14, 4), '#55506e', [2, 94, 2]),
+      ]);
+      return [hi, merge([part(new B(18, 86, 18), '#2a2742', [0, 43, 0])])];
+    }
+    case 'neonSign': {
+      const hi = merge([
+        part(new C(0.22, 0.28, 8, 5), '#2a2838', [-3.6, 4, 0]),
+        part(new C(0.22, 0.28, 8, 5), '#2a2838', [3.6, 4, 0]),
+        part(new B(10.4, 4.8, 0.5), '#16141f', [0, 9.6, 0]),
+      ]);
+      return [hi, merge([part(new B(10.4, 4.8, 0.5), '#16141f', [0, 9.6, 0]), part(new B(0.4, 8, 0.4), '#2a2838', [0, 4, 0])])];
+    }
     case 'snowman': {
       const hi = merge([
         part(new THREE.IcosahedronGeometry(0.9, 1), '#f8fbff', [0, 0.8, 0]),
@@ -200,128 +218,158 @@ export function sceneryGeometry(kind: SceneryKind): [THREE.BufferGeometry, THREE
 }
 
 /** Kinds visible from very far away (kept up to the full view distance). */
-export const BIG_KINDS = new Set<SceneryKind>(['mesa', 'tower', 'building']);
+export const BIG_KINDS = new Set<SceneryKind>(['mesa', 'tower', 'building', 'skyscraper']);
 
-// ------------------------------------------------------------------ cars
+// ------------------------------------------------------------------ night glow
 
-export interface CarModel {
-  root: THREE.Group;
-  body: THREE.Mesh;
-  /** Pivot groups for the wheels: [FL, FR, RL, RR]. */
-  wheels: THREE.Object3D[];
-  frontPivots: THREE.Object3D[];
-  shield: THREE.Mesh;
-  flame: THREE.Mesh;
-  blob: THREE.Mesh;
-  /** Things that tilt with the chassis (body + driver). */
-  chassis: THREE.Group;
+/** Glowing parts drawn on top of scenery at night (additive, tinted per instance). */
+export interface GlowPart {
+  geo: THREE.BufferGeometry;
+  /** Texture to use: lit windows, a neon sign, or none (solid glow). */
+  map: 'windows' | 'sign';
 }
 
-let carGeos: { body: THREE.BufferGeometry; detail: THREE.BufferGeometry; wheel: THREE.BufferGeometry } | null = null;
-
-function carGeometries() {
-  if (carGeos) return carGeos;
-  // White parts get tinted with the player's colour by the material.
-  const body = merge([
-    part(new B(1.7, 0.45, 3.2), '#ffffff', [0, 0.55, 0]),
-    part(new B(1.3, 0.35, 1.2), '#ffffff', [0, 0.6, 1.9], [0.15, 0, 0]),
-    part(new B(2.3, 0.35, 1.0), '#ffffff', [0, 0.5, -0.2]),
-    part(new B(1.9, 0.08, 0.6), '#ffffff', [0, 1.35, -1.75]),
-    part(new B(0.5, 0.36, 0.25), '#ffffff', [0, 0.9, 2.25]),
-  ]);
-  const detail = merge([
-    // seat + driver
-    part(new B(0.9, 0.6, 0.3), '#222428', [0, 1.0, -0.55], [-0.2, 0, 0]),
-    part(new C(0.38, 0.45, 0.6, 7), '#2a2d36', [0, 1.15, -0.25]),
-    part(new THREE.IcosahedronGeometry(0.36, 1), '#f4f4f4', [0, 1.7, -0.2]),
-    part(new B(0.5, 0.16, 0.1), '#1a2233', [0, 1.72, 0.12]),
-    // steering wheel
-    part(new THREE.TorusGeometry(0.2, 0.04, 4, 8), '#111111', [0, 1.15, 0.35], [-0.9, 0, 0]),
-    // wing struts, exhausts, front bumper
-    part(new B(0.08, 0.5, 0.08), '#333333', [0.6, 1.1, -1.7]),
-    part(new B(0.08, 0.5, 0.08), '#333333', [-0.6, 1.1, -1.7]),
-    part(new C(0.12, 0.14, 0.5, 6), '#9a9aa0', [0.35, 0.65, -1.75], [Math.PI / 2, 0, 0]),
-    part(new C(0.12, 0.14, 0.5, 6), '#9a9aa0', [-0.35, 0.65, -1.75], [Math.PI / 2, 0, 0]),
-    part(new B(2.0, 0.2, 0.3), '#2a2a2a', [0, 0.35, 2.45]),
-    part(new B(0.8, 0.12, 0.02), '#ffef9a', [0, 0.62, 2.53]),
-  ]);
-  const wheel = merge([
-    part(new C(0.42, 0.42, 0.45, 10), '#1c1c1f', [0, 0, 0], [0, 0, Math.PI / 2]),
-    part(new C(0.22, 0.22, 0.47, 6), '#b8bcc4', [0, 0, 0], [0, 0, Math.PI / 2]),
-  ]);
-  carGeos = { body, detail, wheel };
-  return carGeos;
+/** A vertical rectangle facing +z (before `rot`), with UVs scaled by `rep`. */
+function glowPlane(w: number, hgt: number, pos: V3, rotY: number, rep: [number, number] = [1, 1]) {
+  const g = new THREE.PlaneGeometry(w, hgt);
+  const uv = g.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * rep[0], uv.getY(i) * rep[1]);
+  g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(...pos), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rotY, 0)), new THREE.Vector3(1, 1, 1)));
+  return g.toNonIndexed();
 }
 
-export function buildCar(bodyMat: THREE.Material, detailMat: THREE.Material, castShadow: boolean): CarModel {
-  const g = carGeometries();
-  const root = new THREE.Group();
-  const chassis = new THREE.Group();
-  root.add(chassis);
-  const body = new THREE.Mesh(g.body, bodyMat);
-  const detail = new THREE.Mesh(g.detail, detailMat);
-  chassis.add(body, detail);
-  body.castShadow = detail.castShadow = castShadow;
-  const wheels: THREE.Object3D[] = [];
-  const frontPivots: THREE.Object3D[] = [];
-  const positions: V3[] = [[0.98, 0.42, 1.25], [-0.98, 0.42, 1.25], [1.0, 0.42, -1.2], [-1.0, 0.42, -1.2]];
-  positions.forEach((p, i) => {
-    const pivot = new THREE.Object3D();
-    pivot.position.set(...p);
-    const w = new THREE.Mesh(g.wheel, detailMat);
-    w.castShadow = castShadow;
-    if (i >= 2) w.scale.set(1.15, 1.08, 1.08);
-    pivot.add(w);
-    chassis.add(pivot);
-    wheels.push(w);
-    if (i < 2) frontPivots.push(pivot);
-  });
+/** Four facades around a box (windows), centred at y. */
+function facades(w: number, d: number, hgt: number, y: number, rep: [number, number]) {
+  const e = 0.08;
+  return [
+    glowPlane(w, hgt, [0, y, d / 2 + e], 0, rep),
+    glowPlane(w, hgt, [0, y, -d / 2 - e], Math.PI, rep),
+    glowPlane(d, hgt, [w / 2 + e, y, 0], Math.PI / 2, rep),
+    glowPlane(d, hgt, [-w / 2 - e, y, 0], -Math.PI / 2, rep),
+  ];
+}
 
-  const shield = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(2.4, 2),
-    new THREE.MeshBasicMaterial({ color: 0x66aaff, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending }),
-  );
-  shield.position.y = 0.9;
-  shield.visible = false;
-  root.add(shield);
+/** Thin glowing outline around the top edge of a box. */
+function roofOutline(w: number, d: number, y: number, t = 0.35) {
+  return [
+    new THREE.BoxGeometry(w + t, t, t).translate(0, y, d / 2),
+    new THREE.BoxGeometry(w + t, t, t).translate(0, y, -d / 2),
+    new THREE.BoxGeometry(t, t, d + t).translate(w / 2, y, 0),
+    new THREE.BoxGeometry(t, t, d + t).translate(-w / 2, y, 0),
+  ].map((g) => g.toNonIndexed());
+}
 
-  const flame = new THREE.Mesh(
-    new THREE.ConeGeometry(0.28, 1.6, 8, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }),
-  );
-  flame.rotation.x = -Math.PI / 2;
-  flame.position.set(0, 0.65, -2.6);
-  flame.visible = false;
-  chassis.add(flame);
+/**
+ * Merge glow pieces into one geometry. Window facades keep their UVs and a
+ * white vertex colour; solid pieces (roof outlines, bulbs) get a colour and
+ * UVs pointing at the always-white corner of the window texture, so both
+ * draw with a single material and one draw call.
+ */
+function glowMerge(windows: THREE.BufferGeometry[], solid: THREE.BufferGeometry[] = [], solidColor = '#ffffff') {
+  const white = new THREE.Color('#ffffff');
+  const sc = new THREE.Color(solidColor);
+  const prep = (p: THREE.BufferGeometry, c: THREE.Color, fixUv: boolean) => {
+    const n = p.attributes.position.count;
+    if (fixUv || !p.attributes.uv) {
+      const uv = new Float32Array(n * 2);
+      for (let i = 0; i < n; i++) { uv[i * 2] = 0.03; uv[i * 2 + 1] = 0.97; }
+      p.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    }
+    const col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
+    p.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    p.deleteAttribute('normal');
+    return p;
+  };
+  const g = mergeGeometries([...windows.map((p) => prep(p, white, false)), ...solid.map((p) => prep(p, sc, true))], false)!;
+  g.computeBoundingSphere();
+  return g;
+}
 
-  // Blob shadow (used when real-time shadows are off).
-  const blob = new THREE.Mesh(new THREE.CircleGeometry(1.9, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false }));
-  blob.rotation.x = -Math.PI / 2;
-  blob.scale.set(1, 1.5, 1);
-  blob.renderOrder = 1;
-  root.add(blob);
-  return { root, body, wheels, frontPivots, shield, flame, blob, chassis };
+/** Night-only glowing geometry for a scenery kind (null = nothing glows). */
+export function sceneryGlow(kind: SceneryKind): GlowPart[] | null {
+  switch (kind) {
+    case 'skyscraper':
+      return [{
+        geo: glowMerge([...facades(18, 18, 66, 35, [1.1, 2.2]), ...facades(13, 13, 14, 79, [0.8, 0.5])],
+          [...roofOutline(18.6, 18.6, 71.3), ...roofOutline(13.4, 13.4, 87.9), new THREE.BoxGeometry(0.7, 0.7, 0.7).translate(2, 101, 2).toNonIndexed()], '#ff3d9a'),
+        map: 'windows',
+      }];
+    case 'tower':
+      return [{ geo: glowMerge(facades(16, 16, 56, 30, [1, 2]), roofOutline(16.4, 16.4, 60.2), '#22d3ee'), map: 'windows' }];
+    case 'building':
+      return [{ geo: glowMerge(facades(14, 12, 16, 9, [0.9, 0.6]), roofOutline(14.6, 12.6, 18.9, 0.3), '#b18cff'), map: 'windows' }];
+    case 'neonSign':
+      return [{ geo: glowMerge([glowPlane(9.8, 4.2, [0, 9.6, 0.3], 0), glowPlane(9.8, 4.2, [0, 9.6, -0.3], Math.PI)]), map: 'sign' }];
+    case 'lamp':
+      return [{ geo: glowMerge([], [new THREE.BoxGeometry(0.55, 0.2, 0.85).translate(0, 5.78, -1.4).toNonIndexed()], '#ffcf8a'), map: 'windows' }];
+    default:
+      return null;
+  }
+}
+
+let signTex: THREE.Texture | null = null;
+/** Neon sign face: glowing border + chevrons + "TURBO" lettering (tinted per sign). */
+export function signTexture(): THREE.Texture {
+  if (signTex) return signTex;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 110;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, 256, 110);
+  g.shadowColor = '#fff';
+  g.shadowBlur = 10;
+  g.strokeStyle = '#fff';
+  g.lineWidth = 5;
+  g.strokeRect(8, 8, 240, 94);
+  g.font = 'italic 900 50px sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineWidth = 3;
+  g.strokeText('TURBO', 150, 57);
+  g.fillStyle = 'rgba(255,255,255,0.35)';
+  g.fillText('TURBO', 150, 57);
+  g.lineWidth = 5;
+  for (let k = 0; k < 2; k++) {
+    g.beginPath();
+    g.moveTo(26 + k * 18, 30);
+    g.lineTo(44 + k * 18, 55);
+    g.lineTo(26 + k * 18, 80);
+    g.stroke();
+  }
+  signTex = new THREE.CanvasTexture(c);
+  signTex.colorSpace = THREE.SRGBColorSpace;
+  return signTex;
 }
 
 // ------------------------------------------------------------------ items
 
 export function itemBoxTexture(): THREE.CanvasTexture {
+  // Neon glass cube face: dark tinted glass, glowing gradient frame, "?" glyph.
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d')!;
-  const grad = g.createLinearGradient(0, 0, 128, 128);
-  grad.addColorStop(0, '#ff5fa2');
-  grad.addColorStop(0.5, '#ffd23f');
-  grad.addColorStop(1, '#3a86ff');
-  g.fillStyle = grad;
+  const bg = g.createLinearGradient(0, 0, 128, 128);
+  bg.addColorStop(0, '#2a0f4a');
+  bg.addColorStop(1, '#0a1f3f');
+  g.fillStyle = bg;
   g.fillRect(0, 0, 128, 128);
-  g.strokeStyle = 'rgba(255,255,255,0.9)';
-  g.lineWidth = 10;
-  g.strokeRect(5, 5, 118, 118);
+  const frame = g.createLinearGradient(0, 0, 128, 128);
+  frame.addColorStop(0, '#ff3d9a');
+  frame.addColorStop(0.5, '#ffd23f');
+  frame.addColorStop(1, '#22d3ee');
+  g.shadowColor = '#fff';
+  g.shadowBlur = 8;
+  g.strokeStyle = frame;
+  g.lineWidth = 9;
+  g.strokeRect(7, 7, 114, 114);
   g.fillStyle = '#ffffff';
-  g.font = 'bold 84px sans-serif';
+  g.font = '900 78px sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
+  g.shadowColor = '#22d3ee';
+  g.shadowBlur = 14;
   g.fillText('?', 64, 70);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;

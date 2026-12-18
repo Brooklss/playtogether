@@ -4,12 +4,22 @@
  */
 import type { GameModule } from '../../platform/types';
 import { MAPS } from './maps';
+import { RACING_ART } from './cover';
+
+// Dev-only test switch (see game.ts). Captured here because the menu clears the URL.
+if (import.meta.env.DEV) {
+  const q = new URLSearchParams(location.search);
+  if (q.has('autopilot')) sessionStorage.setItem('rc-autopilot', q.get('autopilot') === '0' ? '0' : '1');
+}
 
 const racing: GameModule = {
   id: 'racing',
   name: 'Turbo Trails',
-  tagline: 'Arcade kart racing with drifts, jumps and power-ups across huge maps.',
+  tagline: 'Neon arcade racing. Drift, boost and blast your friends across huge maps.',
   thumbnail: 'linear-gradient(135deg, #ff9a5a 0%, #ff5fa2 40%, #3a86ff 100%)',
+  art: RACING_ART,
+  accent: '#ff3d9a',
+  tags: ['Racing', 'Drift', 'Power-ups'],
   minPlayers: 1,
   maxPlayers: 8,
   stateRate: 20,

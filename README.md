@@ -3,13 +3,14 @@
 Free multiplayer games that run in the browser. No downloads, no accounts.
 Create a room, send the link to friends, and play together.
 
-The first game is **Turbo Trails**, an arcade kart racer:
+The first game is **Turbo Trails**, a neon arcade racer:
 
 * drifting with mini-turbos, boost pads, jumps
 * 7 power-ups
 * AI racers
-* three big maps: **Sunset Coast**, **Red Rock Canyon** and **Frostpeak Pass**,
-  plus a small practice track
+* four retro sports-car styles with two-tone paint, glowing lights and underglow
+* four big maps: **Neon Bay** (a synthwave city at night), **Sunset Coast**,
+  **Red Rock Canyon** and **Frostpeak Pass**, plus a small practice track
 
 **Play now: https://brooklss.github.io/playtogether/**
 

@@ -71,6 +71,7 @@ export interface PadDef { x: number; y: number; z: number; yaw: number; path: nu
 const COLLIDE_RADIUS: Partial<Record<SceneryKind, number>> = {
   pine: 0.9, snowPine: 0.9, palm: 0.6, broadleaf: 1.1, cactus: 0.7, deadTree: 0.6,
   rock: 1.6, boulder: 3, iceRock: 2.2, lamp: 0.35, crate: 1, cone: 0.35, snowman: 0.9, house: 6, building: 9, tower: 8,
+  skyscraper: 12, neonSign: 0.5,
 };
 
 export class Track {

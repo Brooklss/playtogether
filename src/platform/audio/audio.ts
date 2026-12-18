@@ -240,6 +240,7 @@ const STYLES: Record<string, MusicStyle> = {
   coastal: { bpm: 126, root: 60, scale: [0, 2, 4, 5, 7, 9, 11], progression: [0, 4, 5, 3], lead: 'square', swing: 0.05, drums: 'K.H.S.H.K.HKS.H.' },
   canyon: { bpm: 118, root: 52, scale: [0, 1, 4, 5, 7, 8, 10], progression: [0, 0, 5, 6], lead: 'sawtooth', swing: 0.12, drums: 'K..HS.H.K.KHS..H' },
   snow: { bpm: 132, root: 62, scale: [0, 2, 3, 5, 7, 9, 10], progression: [0, 3, 4, 6], lead: 'triangle', swing: 0, drums: 'K.HHS.HHK.HHS.HK' },
+  neon: { bpm: 108, root: 57, scale: [0, 2, 3, 5, 7, 8, 10], progression: [0, 5, 3, 6], lead: 'sawtooth', swing: 0, drums: 'K...S...K.K.S..H' },
   test: { bpm: 120, root: 55, scale: [0, 2, 4, 7, 9], progression: [0, 3, 4, 3], lead: 'square', swing: 0, drums: 'K.H.S.H.K.H.S.H.' },
 };
 
