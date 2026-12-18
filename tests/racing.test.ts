@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { Track } from '../src/games/racing/sim/track';
 import { RaceSim, lapProgress, type SlotInfo } from '../src/games/racing/sim/race';
 import { NO_INPUT, forwardSpeed, newCar, stepCar } from '../src/games/racing/sim/car';
@@ -10,7 +10,8 @@ import { rng } from '../src/games/racing/sim/math';
 import type { MapDef } from '../src/games/racing/sim/mapTypes';
 
 const loadMap = (id: string) => JSON.parse(readFileSync(`src/games/racing/maps/${id}.json`, 'utf8')) as MapDef;
-const MAP_IDS = ['test', 'coastal', 'canyon', 'snow'];
+// Every map file in the folder is tested automatically.
+const MAP_IDS = readdirSync('src/games/racing/maps').filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
 const tracks = new Map(MAP_IDS.map((id) => [id, new Track(loadMap(id))]));
 const testTrack = tracks.get('test')!;
 
@@ -57,6 +58,16 @@ describe('maps', () => {
       // Shortcuts start and end on the main road.
       for (const s of t.paths.slice(1)) {
         expect(s.exitAlong).not.toBe(s.entryAlong);
+      }
+      // The road never crosses or touches itself (except near the same spot).
+      const step = 10;
+      for (let i = 0; i < p.n; i += step) {
+        for (let j = i + step; j < p.n; j += step) {
+          const gap = Math.min(j - i, p.n - (j - i)) * 2; // metres along the road
+          if (gap < p.width * 4) continue;
+          const d = Math.hypot(p.x[i] - p.x[j], p.z[i] - p.z[j]);
+          expect(d, `road passes itself near ${Math.round(i * 2)} m and ${Math.round(j * 2)} m`).toBeGreaterThan(p.width * 1.5);
+        }
       }
       // Start grid is on the road and not in water.
       for (let k = 0; k < 8; k++) {

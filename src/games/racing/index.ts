@@ -3,6 +3,7 @@
  * the actual game is loaded on demand by `load()`.
  */
 import type { GameModule } from '../../platform/types';
+import { MAPS } from './maps';
 
 const racing: GameModule = {
   id: 'racing',
@@ -15,13 +16,8 @@ const racing: GameModule = {
   options: [
     {
       key: 'map', label: 'Track', type: 'select', default: 'vote',
-      choices: [
-        { value: 'vote', label: 'Players vote' },
-        { value: 'coastal', label: 'Sunset Coast' },
-        { value: 'canyon', label: 'Red Rock Canyon' },
-        { value: 'snow', label: 'Frostpeak Pass' },
-        { value: 'test', label: 'Practice Ring' },
-      ],
+      // Built from the map list, so a new map shows up here automatically.
+      choices: [{ value: 'vote', label: 'Players vote' }, ...MAPS.map((m) => ({ value: m.id, label: m.name }))],
     },
     { key: 'mode', label: 'Mode', type: 'select', default: 'race', choices: [{ value: 'race', label: 'Race' }, { value: 'freeroam', label: 'Free roam' }] },
     { key: 'laps', label: 'Laps', type: 'number', min: 1, max: 5, default: 2 },

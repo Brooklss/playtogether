@@ -33,7 +33,8 @@ export interface MapDef {
   id: string;
   name: string;
   description: string;
-  theme: 'coastal' | 'canyon' | 'snow' | 'test';
+  /** Free-form label (e.g. 'coastal'); purely descriptive. */
+  theme: string;
   laps: number;
   seed: number;
   /** Music style name (see platform audio). */

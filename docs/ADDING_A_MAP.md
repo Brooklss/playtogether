@@ -1,0 +1,102 @@
+# Adding a racing map
+
+A map is **one JSON file** in `src/games/racing/maps/`. Everything you see is
+generated from that file when the race loads: road, terrain, scenery, sky,
+fog, item boxes and ramps. There are no 3D model files to make. Each map loads
+on demand, so new maps don't slow down the first page load.
+
+## Steps
+
+1. Copy `src/games/racing/maps/test.json` to e.g. `my-map.json`.
+2. Change `"id"` (e.g. `"my-map"`), `"name"` and `"description"`.
+3. Add one line to the `MAPS` list in `src/games/racing/maps/index.ts`:
+
+   ```ts
+   { id: 'my-map', name: 'My Map', description: 'Short blurb.', thumb: 'linear-gradient(160deg,#9cf,#36c)', load: () => json(import('./my-map.json')) },
+   ```
+
+   It then appears in the lobby's Track list and in the map vote.
+4. Run `npm test`. The tests build every map and check that the road doesn't
+   cross itself, that scenery never blocks the road, and that bots can finish
+   a lap.
+
+## The important fields
+
+### `track.points`: the road
+
+A closed loop of points `[x, z, height]` in metres, listed in driving order.
+The last point connects back to the first. The road is a smooth curve through
+the points.
+
+* Space points roughly 100–400 m apart.
+* Keep corners gentle (a radius above about 30 m) so karts can drift around
+  them.
+* `height` is the road's elevation. Change it gradually, by at most 1 m of
+  height per 8 m of road.
+* `track.width` is the road width (16–22 m works well).
+* A loop of 3–4 km makes a big map. The Practice Ring is about 1.5 km.
+
+Tip: sketch the loop on squared paper, with 1 square = 50 m.
+
+### Things placed along the lap
+
+These use a **fraction of the lap**: `0` is the start line, `0.5` is half way.
+
+* `jumps`: `{ "at": 0.36, "length": 24, "height": 2.6 }`, a ramp whose lip is at 36 %.
+* `boostPads`: `[0.08, 0.62]`.
+* `itemRows`: `[0.18, 0.5, 0.82]` (4 item boxes across the road at each spot).
+* `barriers`: `[[0.27, 0.33]]`, guard rails on both sides between 27 % and 33 %.
+
+### `shortcuts` (optional)
+
+Extra road pieces: `{ "width": 12, "points": [[x, z, y], ...] }`. The first and
+last points should sit on the main road. Their `y` is a height offset from the
+main road. Look at `coastal.json` for an example.
+
+### `world`: the land
+
+* `size`: half the width of the world square (e.g. `1600` makes a 3.2 km square).
+* `terrain.kind`: `hills`, `canyon` (terraced red-rock walls) or `mountains`
+  (sharp ridges).
+* `terrain.amplitude`, `scale`, `base`, `walls`: hill height, feature size,
+  base height, and how high the land rises away from the road.
+* `terrain.tilt`: e.g. `[0, -0.02]` slopes the land towards the sea.
+* `water`: sea level. Ground below it becomes water.
+
+### `scenery`: trees, rocks, buildings…
+
+Each rule scatters one kind of object:
+
+```json
+{ "kind": "pine", "density": 4, "minRoadDist": 10, "scale": [0.8, 1.5], "collide": true }
+```
+
+Available kinds: `pine`, `snowPine`, `palm`, `broadleaf`, `cactus`, `deadTree`,
+`rock`, `boulder`, `mesa`, `iceRock`, `building`, `tower`, `house`, `lamp`,
+`crate`, `cone`, `snowman`.
+
+* `density`: how many per hectare (100 m × 100 m).
+* `minRoadDist` / `maxRoadDist`: how close to or far from the road edge.
+* `minHeight` / `maxHeight`: only at certain altitudes.
+* `collide`: karts bump into it.
+* `faceRoad`: turn it to face the road (good for buildings).
+
+Placement is random but the same for every player, based on `"seed"`.
+
+### `sky` and `colors`
+
+Colours for the sky gradient, fog, sun and the ground bands from low to high.
+For snowy peaks, set `peakHeight` and `peak`. `weather` can be `snow`, `dust`
+or `none`. `music` picks a built-in music style: `coastal`, `canyon`, `snow`,
+`test` or `menu`.
+
+## Using real 3D models (optional)
+
+The built-in maps are fully procedural. To use CC0 models (Kenney, Quaternius,
+Poly Haven):
+
+1. Put the `.glb` files in `public/models/`.
+2. Load them with `ctx.assets.gltf('models/thing.glb')`.
+
+The loader understands Draco, Meshopt and KTX2 compression. Credit the source
+in `CREDITS.md`.
