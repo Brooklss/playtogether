@@ -1,6 +1,6 @@
 # Progress log
 
-## Status: M1–M7 complete, waiting on deploy (needs your GitHub account, see README)
+## Status: M1–M7 complete · live at https://brooklss.github.io/playtogether/
 
 | Milestone | State | Notes |
 |---|---|---|

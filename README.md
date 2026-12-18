@@ -11,8 +11,7 @@ The first game is **Turbo Trails**, an arcade kart racer:
 * three big maps: **Sunset Coast**, **Red Rock Canyon** and **Frostpeak Pass**,
   plus a small practice track
 
-**Play:** `https://<your-github-name>.github.io/<repo-name>/`. This link works
-once you finish the setup in *"Things you need to do"* below.
+**Play now: https://brooklss.github.io/playtogether/**
 
 ---
 
@@ -104,42 +103,13 @@ How multiplayer works, and what to do if friends can't connect:
 
 ---
 
-## Things you need to do (one time, about 10 minutes)
+## One-time setup (already done)
 
-I can't create accounts or click buttons on websites for you, so these steps
-are yours. Everything is free.
+The GitHub repository (https://github.com/Brooklss/playtogether) exists and
+GitHub Pages is set to **GitHub Actions**. Every `git push` publishes a new
+version automatically.
 
-### 1. Create a GitHub account
-Go to https://github.com/signup and sign up. The free plan is enough.
-
-### 2. Create an empty repository
-1. Go to https://github.com/new.
-2. **Repository name:** e.g. `playtogether`. This becomes part of your link.
-3. Choose **Public**. GitHub Pages is free for public repositories.
-4. Do **not** tick "Add a README" or anything else. Click **Create repository**.
-
-### 3. Upload the code
-In a terminal inside this folder, run these, replacing `YOUR-NAME`. Git may
-open a browser window asking you to sign in to GitHub the first time.
-
-```powershell
-git remote add origin https://github.com/YOUR-NAME/playtogether.git
-```
-
-```powershell
-git push -u origin main
-```
-
-### 4. Turn on GitHub Pages
-1. In your repository on github.com, click **Settings** (top bar).
-2. In the left menu, click **Pages**.
-3. Under **Build and deployment → Source**, choose **GitHub Actions**.
-4. Click the **Actions** tab and wait for "Deploy to GitHub Pages" to show a
-   green ✓. If it ran before you changed the setting and failed, click it,
-   then **Re-run all jobs**.
-5. Your game is live at `https://YOUR-NAME.github.io/playtogether/`. 🎉
-
-### 5. (Optional) A relay for friends on strict networks
+### Optional: a relay for friends on strict networks
 Most people connect fine. If a friend on school/office Wi-Fi can't join, follow
 "Adding a TURN relay" in [docs/NETWORKING.md](docs/NETWORKING.md). It's free,
 with a hard monthly cap, so there's no risk of a bill.
