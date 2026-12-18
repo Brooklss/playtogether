@@ -25,12 +25,12 @@ export class CarView {
   constructor(core: RenderCore, scene: THREE.Scene, color: string, name: string | null, private track: Track, style: number) {
     const sky = track.def.sky;
     const env = core.skyEnvironment(sky.top, sky.horizon, sky.fog, sky.night ? ['#ff3d9a', '#22d3ee', '#8b5cf6'] : undefined);
-    const paint = core.material({ vertexColors: true, flat: false, roughness: 0.3, metalness: 0.3, clearcoat: 1 });
+    const paint = core.material({ vertexColors: true, flat: false, roughness: 0.3, metalness: sky.night ? 0.3 : 0.08, clearcoat: sky.night ? 1 : 0.6 });
     const trim = core.material({ vertexColors: true, flat: false, roughness: 0.55, metalness: 0.2 });
     for (const m of [paint, trim]) {
       if (env && m instanceof THREE.MeshStandardMaterial) {
         m.envMap = env;
-        m.envMapIntensity = m === paint ? (sky.night ? 1.6 : 1.0) : 0.6;
+        m.envMapIntensity = m === paint ? (sky.night ? 1.6 : 0.65) : 0.6;
       }
     }
     const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
