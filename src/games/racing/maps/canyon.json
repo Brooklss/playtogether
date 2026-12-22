@@ -254,6 +254,7 @@
    0.47
   ]
  ],
+ "cones": true,
  "world": {
   "size": 1700,
   "terrain": {
@@ -313,17 +314,6 @@
     0.8,
     2.2
    ]
-  },
-  {
-   "kind": "cone",
-   "density": 2,
-   "minRoadDist": 1.2,
-   "maxRoadDist": 3,
-   "scale": [
-    1,
-    1
-   ],
-   "collide": true
   }
  ],
  "sky": {

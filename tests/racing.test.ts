@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
-import { Track } from '../src/games/racing/sim/track';
+import { Track, type SceneryInstance } from '../src/games/racing/sim/track';
 import { RaceSim, lapProgress, type SlotInfo } from '../src/games/racing/sim/race';
-import { NO_INPUT, forwardSpeed, newCar, stepCar } from '../src/games/racing/sim/car';
+import { NO_INPUT, forwardSpeed, newCar, speedOf, stepCar, type CarInput, type CarState } from '../src/games/racing/sim/car';
 import { POWERUPS, pickPowerup } from '../src/games/racing/config/powerups';
 import { hitCar, useItem } from '../src/games/racing/sim/items';
 import { applySnapshot, decodeInputs, encodeInputs, encodeSnapshot } from '../src/games/racing/net/protocol';
@@ -126,6 +126,78 @@ describe('car physics', () => {
   });
 });
 
+describe('collisions', () => {
+  const drive = (c: CarState, tr: Track, ticks: number, input: CarInput = { ...NO_INPUT, throttle: 1 }) => {
+    let worst = 0;
+    for (let i = 0; i < ticks; i++) worst = Math.max(worst, stepCar(c, input, tr, 1 / 60).hit?.v ?? 0);
+    return worst;
+  };
+  /** Open ground with only this obstacle on it. */
+  const with1 = (kind: SceneryInstance['kind'], rot = 0) => {
+    const tr = new Track(loadMap('coastal'));
+    const s: SceneryInstance = { kind, x: 0, y: 10, z: 0, rot, scale: 1, r: kind === 'building' ? 9 : 1.1, keep: 0 };
+    tr.collidersNear = () => [s];
+    tr.terrainHeight = () => 10;
+    tr.nearestRoad = (_x, _z, _r, hit) => { Object.assign(hit, { path: 0, i: 0, lateral: 30, halfWidth: 9, y: 10 }); return true; };
+    tr.projectLocal = () => Infinity;
+    return tr;
+  };
+  const at = (x: number, z: number, yaw: number, v: number) => {
+    const c = newCar(x, 10, z, yaw, 0);
+    c.vx = Math.sin(yaw) * v; c.vz = Math.cos(yaw) * v;
+    return c;
+  };
+
+  it('a head-on tree stops the car dead without spinning it', () => {
+    const c = at(0, -8, 0, 25);
+    expect(drive(c, with1('broadleaf'), 30, NO_INPUT)).toBeGreaterThan(15);
+    expect(speedOf(c)).toBeLessThan(10);
+    expect(Math.abs(c.yaw)).toBeLessThan(0.15);
+  });
+
+  it('clipping a tree with one corner turns the car and costs less speed', () => {
+    const c = at(1.75, -8, 0, 25);
+    expect(drive(c, with1('broadleaf'), 30, NO_INPUT)).toBeGreaterThan(5);
+    expect(speedOf(c)).toBeGreaterThan(8);
+    expect(Math.abs(c.yaw)).toBeGreaterThan(0.1);
+  });
+
+  it('house walls are flat and solid from every side', () => {
+    for (const rot of [0, 0.5, 1.9]) for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      const c = at(-Math.sin(a) * 26, -Math.cos(a) * 26, a, 40);
+      const tr = with1('building', rot);
+      let worst = 0;
+      for (let i = 0; i < 60; i++) {
+        worst = Math.max(worst, stepCar(c, { ...NO_INPUT, throttle: 1 }, tr, 1 / 60).hit?.v ?? 0);
+        // The middle of the car never gets inside.
+        const lx = c.x * Math.cos(rot) - c.z * Math.sin(rot), lz = c.x * Math.sin(rot) + c.z * Math.cos(rot);
+        expect(Math.abs(lx) < 8.5 && Math.abs(lz) < 6.5).toBe(false);
+      }
+      expect(worst).toBeGreaterThan(10);
+    }
+  });
+
+  it('scraping along a guard rail keeps most of the speed; hitting it square does not', () => {
+    const tr = new Track(loadMap('coastal'));
+    const p = tr.main;
+    const i = p.barrier.findIndex((b, k) => !!b && !!p.barrier[(k + 8) % p.n] && Math.abs(tr.curvature(k, 5)) < 0.004);
+    expect(i).toBeGreaterThanOrEqual(0);
+    const run = (angle: number) => {
+      const yaw = Math.atan2(p.tx[i], p.tz[i]) - angle; // turned to the right
+      const lat = p.width / 2 - 3.2;
+      const c = newCar(p.x[i] - p.tz[i] * lat, p.y[i], p.z[i] + p.tx[i] * lat, yaw, i);
+      c.vx = Math.sin(yaw) * 30; c.vz = Math.cos(yaw) * 30;
+      const v = drive(c, tr, 24, NO_INPUT);
+      return { v, left: speedOf(c) };
+    };
+    const glancing = run(0.12), square = run(1.35);
+    expect(glancing.left).toBeGreaterThan(22);
+    expect(square.v).toBeGreaterThan(20);
+    expect(square.left).toBeLessThan(12);
+  });
+});
+
 describe('race + bots', () => {
   for (const id of MAP_IDS) {
     it(`${id}: bots finish a full lap`, () => {
@@ -242,5 +314,8 @@ describe('racing protocol', () => {
     expect(mirror.slots[3].position).toBe(host.slots[3].position);
     expect(mirror.entities.length).toBe(host.entities.length);
     expect(events.length).toBeGreaterThan(0);
+    // Preserves event/entity counters so host migration keeps IDs strictly increasing.
+    expect(mirror.nextEventId).toBeGreaterThan(1);
+    if (host.entities.length > 0) expect(mirror.nextEntityId).toBeGreaterThan(host.entities[host.entities.length - 1].id);
   });
 });

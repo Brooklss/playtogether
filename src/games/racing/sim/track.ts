@@ -68,10 +68,19 @@ export interface SceneryInstance {
 export interface ItemBoxDef { id: number; x: number; y: number; z: number }
 export interface PadDef { x: number; y: number; z: number; yaw: number; path: number; i: number }
 
+/** Solid things. Cones, crates and snowmen are light: cars knock them over (view/knock.ts). */
 const COLLIDE_RADIUS: Partial<Record<SceneryKind, number>> = {
   pine: 0.9, snowPine: 0.9, palm: 0.6, broadleaf: 1.1, cactus: 0.7, deadTree: 0.6,
-  rock: 1.6, boulder: 3, iceRock: 2.2, lamp: 0.35, crate: 1, cone: 0.35, snowman: 0.9, house: 6, building: 9, tower: 8,
-  skyscraper: 12, neonSign: 0.5,
+  rock: 1.6, boulder: 3, iceRock: 2.2, lamp: 0.35, house: 6, building: 9, tower: 8,
+  skyscraper: 12, neonSign: 0.5, mesa: 50,
+};
+
+/** Cars are put back on the road before they get further out than this. */
+const SOLID_WITHIN = 90;
+
+/** Buildings are blocks: half width and half depth of their walls (see view/structures.ts). */
+export const FOOTPRINT: Partial<Record<SceneryKind, [number, number]>> = {
+  building: [8.5, 6.5], house: [5.25, 4.2], tower: [9, 9], skyscraper: [13, 13],
 };
 
 export class Track {
@@ -83,6 +92,10 @@ export class Track {
   readonly waterLevel: number;
   readonly itemBoxes: ItemBoxDef[] = [];
   readonly boostPads: PadDef[] = [];
+  /** Street lights standing along the main road, in driving order. */
+  readonly cones: SceneryInstance[] = [];
+  readonly lamps: (SceneryInstance & { along: number; side: number })[] = [];
+  private frontage: SceneryInstance[] = [];
   readonly sectors = 16;
   private grid = new Map<number, number[]>();
   private field!: Float32Array;
@@ -104,6 +117,9 @@ export class Track {
     for (const p of this.paths) this.indexPath(p);
     this.buildDistanceField();
     this.placeItems();
+    this.placeLamps();
+    this.placeFrontage();
+    this.placeCones();
   }
 
   // ------------------------------------------------------------------ building
@@ -296,6 +312,71 @@ export class Track {
     }
   }
 
+  /** Regular street lighting; skipped where a shortcut joins the road. */
+  private placeLamps() {
+    const o = this.def.lamps;
+    if (!o) return;
+    const count = Math.round(this.main.length / o.every);
+    const step = this.main.length / count;
+    const hit = emptyHit();
+    for (let k = 0; k < count; k++) {
+      const along = (k + 0.5) * step;
+      const p = this.pointAt(along);
+      const side = k % 2 ? 1 : -1;
+      const lat = side * (this.main.width / 2 + (o.offset ?? 2.2));
+      const x = p.x - p.tz * lat, z = p.z + p.tx * lat;
+      if (!this.nearestRoad(x, z, 24, hit) || Math.abs(hit.lateral) < hit.halfWidth + 1.2) continue;
+      const y = this.terrainHeight(x, z);
+      if (y < this.waterLevel + 0.4) continue;
+      this.lamps.push({ kind: 'lamp', x, y, z, rot: Math.atan2(p.tz * side, -p.tx * side), scale: 1, r: COLLIDE_RADIUS.lamp!, keep: 0, along, side });
+    }
+  }
+
+  /** Rows of cones on the outside of corners, where cars run wide. */
+  private placeCones() {
+    if (!this.def.cones) return;
+    const p = this.main, hit = emptyHit(), every = Math.max(1, Math.round(5 / SAMPLE_SPACING));
+    let run = 0;
+    for (let i = 0; i < p.n; i++) {
+      const bend = this.curvature(i, 6);
+      run = Math.abs(bend) > 0.006 ? run + 1 : 0;
+      // The first few metres of a corner stay clear.
+      if (run < 14 / SAMPLE_SPACING || i % every || p.barrier[i]) continue;
+      const side = bend > 0 ? 1 : -1;
+      const lat = side * (p.width / 2 + 1.9 + 0.35 * hash01(i, 3));
+      const x = p.x[i] - p.tz[i] * lat, z = p.z[i] + p.tx[i] * lat;
+      if (!this.nearestRoad(x, z, 24, hit) || Math.abs(hit.lateral) < hit.halfWidth + 1.2) continue;
+      const y = this.terrainHeight(x, z);
+      if (y < this.waterLevel + 0.4) continue;
+      this.cones.push({ kind: 'cone', x, y, z, rot: hash01(i, 9) * 6.28, scale: 1, r: 0, keep: 0 });
+    }
+  }
+
+  /** Houses and shops lined up along the street. */
+  private placeFrontage() {
+    const hit = emptyHit();
+    (this.def.frontage ?? []).forEach((o, oi) => {
+      const r = rng(hash(this.def.seed, 77, oi, 5));
+      for (const side of [-1, 1]) {
+        for (let along = o.every * r(); along < this.main.length; along += o.every * (0.92 + r() * 0.2)) {
+          const keep = r(), pick = r(), sc = lerp(0.95, 1.15, r()), jut = r();
+          const f = along / this.main.length;
+          if (o.ranges && !o.ranges.some(([a, b]) => (a <= b ? f >= a && f <= b : f >= a || f <= b))) continue;
+          if (keep < (o.gaps ?? 0.12)) continue;
+          const p = this.pointAt(along);
+          const lat = side * (this.main.width / 2 + o.setback + 7 * sc + jut * 1.5);
+          const x = p.x - p.tz * lat, z = p.z + p.tx * lat;
+          // Stay clear of every road, including other parts of the loop.
+          if (!this.nearestRoad(x, z, 70, hit) || Math.abs(hit.lateral) - hit.halfWidth < o.setback + 5.5) continue;
+          const y = this.terrainHeight(x, z);
+          if (y < this.waterLevel + 1) continue;
+          const kind = o.kinds[Math.floor(pick * o.kinds.length)];
+          this.frontage.push({ kind, x, y, z, rot: Math.atan2(p.tz * side, -p.tx * side), scale: sc, r: (COLLIDE_RADIUS[kind] ?? 8) * sc, keep: 0 });
+        }
+      }
+    });
+  }
+
   // ------------------------------------------------------------------ queries
 
   /** Project onto the segment pair around sample i of path p. */
@@ -449,13 +530,21 @@ export class Track {
         ch = fl + smoothstep(0.65, 1, (ch - fl) / step) * step;
         h += ch;
       } else if (t.kind === 'mountains') {
-        h += walls * smoothstep(60, 520, d) * this.noise2.ridged(x * s * 0.6 + 3.1, z * s * 0.6 - 1.7, 5);
+        h += walls * smoothstep(60, 520, d) * this.massif(x * s * 0.6 + 3.1, z * s * 0.6 - 1.7, 5);
       } else {
         // Hills: distant mountain ring for a nice horizon.
-        h += walls * smoothstep(500, 1500, d) * this.noise2.ridged(x * s * 0.5, z * s * 0.5, 4);
+        h += walls * smoothstep(500, 1500, d) * this.massif(x * s * 0.5, z * s * 0.5, 4);
       }
     }
     return h;
+  }
+
+  /** Mountains: bent ridges with broad shoulders instead of lone spikes. */
+  private massif(x: number, z: number, octaves: number): number {
+    const bx = this.noise.noise(x * 0.9 + 7.3, z * 0.9) * 0.55, bz = this.noise.noise(x * 0.9, z * 0.9 + 4.1) * 0.55;
+    const r = this.noise2.ridged(x + bx, z + bz, octaves);
+    const broad = this.noise2.noise(x * 0.7 - 2.2, z * 0.7 + 5.5) * 0.5 + 0.5;
+    return (r * 0.72 + broad * 0.28) * (1.3 - 0.3 * r * r);
   }
 
   /** Final ground height: theme terrain blended into the road and its shoulders. */
@@ -498,6 +587,7 @@ export class Track {
       return out;
     }
     const hit = emptyHit();
+    for (const l of [...this.lamps, ...this.frontage, ...this.cones]) if (Math.floor(l.x / CHUNK_SIZE) === cx && Math.floor(l.z / CHUNK_SIZE) === cz) out.push(l);
     this.def.scenery.forEach((rule, ri) => this.placeRule(rule, ri, cx, cz, x0, z0, hit, out));
     this.sceneryCache.set(key, out);
     return out;
@@ -530,6 +620,9 @@ export class Track {
       if (y < this.waterLevel + 0.6) continue;
       if (rule.minHeight !== undefined && y < rule.minHeight) continue;
       if (rule.maxHeight !== undefined && y > rule.maxHeight) continue;
+      // Nothing stands on a cliff.
+      const steep = Math.hypot(this.terrainHeight(x + 2.5, z) - y, this.terrainHeight(x, z + 2.5) - y) / 2.5;
+      if (steep > 0.85) continue;
       let finalRot = rot;
       if (rule.faceRoad && near) {
         // Face the road: rotate so local +z points at the centre line.
@@ -539,7 +632,9 @@ export class Track {
         const side = hit.lateral > 0 ? -1 : 1;
         finalRot = Math.atan2(-tz * side, tx * side);
       }
-      const collide = rule.collide && roadDist < 40 ? (COLLIDE_RADIUS[rule.kind] ?? 1) * scale : 0;
+      if (this.frontage.length && approx < 90 && this.frontage.some((b) => (b.x - x) ** 2 + (b.z - z) ** 2 < (b.r + 5) ** 2)) continue;
+      // Everything solid is solid, as far out as a car can get.
+      const collide = rule.collide !== false && roadDist < SOLID_WITHIN ? (COLLIDE_RADIUS[rule.kind] ?? 0) * scale : 0;
       out.push({ kind: rule.kind, x, y, z, rot: finalRot, scale, r: collide, keep });
     }
   }

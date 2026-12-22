@@ -139,7 +139,7 @@ export function updateEntities(sim: RaceSim, dt: number) {
         if (s.index === e.owner && e.age < 1) continue;
         const c = s.car;
         if (c.respawnTime > 0) continue;
-        if ((c.x - e.x) ** 2 + (c.z - e.z) ** 2 + (c.y + 0.6 - e.y) ** 2 < (p.radius + CAR.radius * 0.5) ** 2) {
+        if ((c.x - e.x) ** 2 + (c.z - e.z) ** 2 + (c.y + 0.6 - e.y) ** 2 < (p.radius + CAR.probeRadius * 0.66) ** 2) {
           hitCar(sim, s, p.spin, e.owner);
           e.life = 0;
           break;
@@ -151,7 +151,7 @@ export function updateEntities(sim: RaceSim, dt: number) {
       for (const s of sim.slots) {
         const c = s.car;
         if (c.respawnTime > 0 || !c.grounded) continue;
-        if ((c.x - e.x) ** 2 + (c.z - e.z) ** 2 < (p.radius + CAR.radius * 0.6) ** 2 && Math.abs(c.y - e.y) < 2) {
+        if ((c.x - e.x) ** 2 + (c.z - e.z) ** 2 < (p.radius + CAR.probeRadius * 0.8) ** 2 && Math.abs(c.y - e.y) < 2) {
           if (c.shieldTime > 0) {
             c.shieldTime = 0;
             sim.emit('blocked', s.index, c, e.owner);

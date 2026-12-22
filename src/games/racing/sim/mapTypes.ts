@@ -54,6 +54,12 @@ export interface MapDef {
   itemRows?: number[];
   /** [from, to] fraction ranges with guard rails on both sides. */
   barriers?: [number, number][];
+  /** Street lights along the main road: one every `every` metres, sides alternating. */
+  lamps?: { every: number; offset?: number };
+  /** Rows of traffic cones on the outside of corners (light: cars knock them over). */
+  cones?: boolean;
+  /** Rows of buildings facing the main road. */
+  frontage?: { every: number; setback: number; kinds: SceneryKind[]; ranges?: [number, number][]; gaps?: number }[];
   /** Glowing neon arches over the road every `every` metres (colours cycle). */
   arches?: { every: number; colors: string[] };
   world: {

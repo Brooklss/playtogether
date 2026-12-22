@@ -5,6 +5,7 @@
  */
 import { Emitter, payloadSize, type Channel, type Payload, type Transport, type TransportError } from './transport';
 import { randomId } from '../storage';
+import { steadyInterval } from './steadyTimer';
 
 interface Envelope {
   from: string;
@@ -24,7 +25,7 @@ export class BroadcastTransport implements Transport {
   private joinE = new Emitter<[string]>();
   private leaveE = new Emitter<[string]>();
   private errorE = new Emitter<[TransportError]>();
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private stopTimer: (() => void) | null = null;
   private pings = new Map<string, (ms: number) => void>();
   private sent = 0;
   private received = 0;
@@ -33,12 +34,12 @@ export class BroadcastTransport implements Transport {
     this.bc = new BroadcastChannel(`pt-room-${roomCode}`);
     this.bc.onmessage = (ev) => this.handle(ev.data as Envelope);
     this.post({ from: this.selfId, kind: 'hello' });
-    // Heartbeat so closed tabs are detected.
-    this.timer = setInterval(() => {
+    // Heartbeat so closed tabs are detected (worker timer survives hidden tabs).
+    this.stopTimer = steadyInterval(() => {
       this.post({ from: this.selfId, kind: 'ping', data: 0 });
       const now = performance.now();
       for (const [id, seen] of this.known) {
-        if (now - seen > 3000) {
+        if (now - seen > 5000) {
           this.known.delete(id);
           this.leaveE.emit(id);
         }
@@ -51,7 +52,8 @@ export class BroadcastTransport implements Transport {
 
   async leave() {
     this.post({ from: this.selfId, kind: 'bye' });
-    if (this.timer) clearInterval(this.timer);
+    this.stopTimer?.();
+    this.stopTimer = null;
     removeEventListener('pagehide', this.onHide);
     this.bc?.close();
     this.bc = null;

@@ -15,6 +15,8 @@ export interface SunOptions {
   skyColor: THREE.ColorRepresentation;
   groundColor: THREE.ColorRepresentation;
   ambientIntensity: number;
+  /** Default true. Moonlight, for example, needs no shadows of its own. */
+  shadows?: boolean;
 }
 
 export class SunLighting implements MaterialHook {
@@ -22,15 +24,18 @@ export class SunLighting implements MaterialHook {
   private sun: THREE.DirectionalLight | null = null;
   private csm: CSM | null = null;
   readonly castsShadows: boolean;
+  private frame = 0;
+  private last = new THREE.Vector3(Infinity, 0, 0);
 
   constructor(private core: RenderCore, private scene: THREE.Scene, camera: THREE.PerspectiveCamera, private o: SunOptions) {
     this.hemi = new THREE.HemisphereLight(o.skyColor, o.groundColor, o.ambientIntensity);
     scene.add(this.hemi);
     const p = core.preset;
     const dir = o.direction.clone().normalize();
-    this.castsShadows = p.shadows !== 'none';
+    const mode = o.shadows === false ? 'none' : p.shadows;
+    this.castsShadows = mode !== 'none';
 
-    if (p.shadows === 'csm') {
+    if (mode === 'csm') {
       this.csm = new CSM({
         camera,
         parent: scene,
@@ -49,7 +54,7 @@ export class SunLighting implements MaterialHook {
       for (const l of this.csm.lights) l.color.set(o.color);
     } else {
       this.sun = new THREE.DirectionalLight(o.color, o.intensity);
-      if (p.shadows === 'simple') {
+      if (mode === 'simple') {
         this.sun.castShadow = true;
         this.sun.shadow.mapSize.set(p.shadowMapSize, p.shadowMapSize);
         const s = this.sun.shadow.camera;
@@ -70,6 +75,14 @@ export class SunLighting implements MaterialHook {
   update(focus: THREE.Vector3) {
     if (this.csm) {
       this.csm.update();
+      // Far shadows cover a big area and change slowly: redraw them in turns.
+      const jump = this.last.distanceToSquared(focus) > 100;
+      this.last.copy(focus);
+      this.frame++;
+      this.csm.lights.forEach((l, i) => {
+        l.shadow.autoUpdate = i < 2;
+        if (i >= 2 && (jump || this.frame % 3 === i % 3)) l.shadow.needsUpdate = true;
+      });
     } else if (this.sun) {
       const d = this.o.direction.clone().normalize();
       // Snap to texel-ish grid to reduce shadow shimmering.

@@ -126,7 +126,9 @@ export class Noise2D {
     let freq = 1;
     let prev = 1;
     for (let o = 0; o < octaves; o++) {
-      let n = 1 - Math.abs(this.noise(x * freq, y * freq));
+      // Crests are rounded off a little: knife edges can't be drawn cleanly.
+      const v = this.noise(x * freq, y * freq);
+      let n = 1.07 - Math.sqrt(v * v + 0.0049);
       n *= n;
       sum += n * amp * prev;
       prev = n;

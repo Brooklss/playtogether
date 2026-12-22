@@ -10,9 +10,12 @@ so a new game only has to describe **what happens in the game**.
    e.g. `src/games/tag`.
 2. **Give it a name.** In your new `index.ts`, change `id` (short, unique, no
    spaces, e.g. `'tag'`), `name`, `tagline` and `thumbnail` (any CSS gradient).
-   For a nicer home-page card you can also set `art` (an SVG drawing, see
-   `_template/cover.ts`), `accent` (the card's glow colour) and `tags`
-   (up to three short words, e.g. `['Party', 'Teams']`).
+   For a nicer home-page card you can set `art` (an SVG drawing, see
+   `_template/cover.ts`), `accent` (the card's glow colour), and `tags`
+   (up to three short words, e.g. `['Party', 'Teams']`). You can also add
+   engine-captured hero images at `public/hero/<id>.webp` (1920×1080) and
+   `public/hero/<id>-s.webp` (800×450) and add `<id>` to `HERO_IDS` in
+   `src/platform/ui/background.ts`.
 3. **Register it (one line).** Open `src/games/registry.ts` and add it:
 
    ```ts

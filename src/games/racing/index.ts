@@ -15,7 +15,7 @@ if (import.meta.env.DEV) {
 const racing: GameModule = {
   id: 'racing',
   name: 'Turbo Trails',
-  tagline: 'Neon arcade racing. Drift, boost and blast your friends across huge maps.',
+  tagline: 'Real-looking cars, real crashes. Drift, boost and race your friends by day, night and snow.',
   thumbnail: 'linear-gradient(135deg, #ff9a5a 0%, #ff5fa2 40%, #3a86ff 100%)',
   art: RACING_ART,
   accent: '#ff3d9a',

@@ -1,166 +1,377 @@
 /**
- * Visual representation of one car: model, wheel spin/steer, chassis tilt
- * from the ground slope, drift sparks, boost flame, shield bubble, name tag.
+ * One car on screen. Takes the simulated state (position, speed, drift…) and
+ * adds everything that makes it feel like 1.4 tonnes on four springs: the body
+ * squats, dives and leans, wheels follow the ground on their own, tyres smoke
+ * and leave rubber, and hits rock the car and bend the metal where they land.
  */
 import * as THREE from 'three';
 import type { RenderCore } from '../../../platform/render/renderCore';
-import { accentFor, buildCar, buildCarGeometry, type CarModel } from './carModels';
 import type { CarState } from '../sim/car';
 import type { Track } from '../sim/track';
 import { emptyHit } from '../sim/track';
-import type { Effects } from './effects';
+import type { Effects, SkidMarks } from './effects';
+import { CarModel, type CarAssets } from './cars';
+import type { Look } from './shading';
+import { kerbSamples } from './trackside';
 
-const DRIFT_COLORS = ['#ffffff', '#4fc3ff', '#ff9f1c', '#c86bff'];
+export interface CarFrame {
+  steer: number;
+  throttle: number;
+  brake: number;
+  cam: THREE.Vector3;
+  /** The car the camera follows. */
+  own: boolean;
+  fx: Effects | null;
+  skids: SkidMarks | null;
+  showTag: boolean;
+}
+
+const smooth = (a: number, b: number, v: number) => {
+  const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+const DRIFT_TINT = [null, new THREE.Color('#7fc4ff'), new THREE.Color('#ffb45e'), new THREE.Color('#d59bff')];
+
+/** A damped spring: x follows `target`, v is its speed. */
+class Spring {
+  x = 0;
+  v = 0;
+  constructor(private k: number, private c: number) {}
+  step(target: number, dt: number) {
+    this.v += (-(this.x - target) * this.k - this.v * this.c) * dt;
+    this.x += this.v * dt;
+  }
+}
 
 export class CarView {
   readonly model: CarModel;
-  private geo: ReturnType<typeof buildCarGeometry>;
-  private wheelSpin = 0;
-  private pitch = 0;
-  private roll = 0;
+  /** How far the body is off its rest position (read by the camera). */
+  readonly heave = new Spring(210, 11);
+  private pitch = new Spring(150, 9);
+  private roll = new Spring(140, 8.5);
+  private slew = new Spring(90, 16);
+  private planePitch = 0;
+  private planeRoll = 0;
+  private spin = [0, 0, 0, 0];
+  private wheelY = [0, 0, 0, 0];
+  private steerVis = 0;
+  private last = { vx: 0, vy: 0, vz: 0, ok: false };
+  private gx = 0;
+  private gz = 0;
+  private grounded = true;
+  private airVy = 0;
+  private dist = 0;
+  private smokeAcc = 0;
+  private popAcc = 0;
+  private lastThrottle = 0;
   private tag: THREE.Sprite | null = null;
   private hit = emptyHit();
-  private emitAcc = 0;
+  private mats = [0, 1, 2, 3].map(() => new THREE.Matrix4());
+  private flat = [0, 1, 2, 3].map(() => new THREE.Matrix4());
+  private blurOut: THREE.Matrix4;
+  private snowy: boolean;
+  damage = 0;
+  /** How hard the wheels rattle over a kerb right now, 0..1. */
+  kerbing = 0;
+  private kerbs: Uint8Array;
+  /** Sideways slip of the tyres 0..1 (drives the tyre sound). */
+  slip = 0;
+  /** Set for one frame when the suspension hits its stops. */
+  bottomed = 0;
 
-  constructor(core: RenderCore, scene: THREE.Scene, color: string, name: string | null, private track: Track, style: number) {
-    const sky = track.def.sky;
-    const env = core.skyEnvironment(sky.top, sky.horizon, sky.fog, sky.night ? ['#ff3d9a', '#22d3ee', '#8b5cf6'] : undefined);
-    const paint = core.material({ vertexColors: true, flat: false, roughness: 0.3, metalness: sky.night ? 0.3 : 0.08, clearcoat: sky.night ? 1 : 0.6 });
-    const trim = core.material({ vertexColors: true, flat: false, roughness: 0.55, metalness: 0.2 });
-    for (const m of [paint, trim]) {
-      if (env && m instanceof THREE.MeshStandardMaterial) {
-        m.envMap = env;
-        m.envMapIntensity = m === paint ? (sky.night ? 1.6 : 0.65) : 0.6;
-      }
-    }
-    const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
-    glow.color.setScalar(2.4);
-    this.geo = buildCarGeometry(style, color, accentFor(color));
-    this.model = buildCar(this.geo, { paint, trim, glow }, color, core.preset.shadows !== 'none', sky.night ? 1.5 : 0.55);
-    this.model.blob.visible = core.preset.shadows === 'none';
+  constructor(core: RenderCore, private scene: THREE.Scene, look: Look, assets: CarAssets, color: string, name: string | null, private track: Track, style: number, env: THREE.Texture | null, index: number) {
+    const def = track.def;
+    this.key = index * 8;
+    this.kerbs = kerbSamples(track);
+    this.snowy = def.sky.weather === 'snow';
+    this.model = new CarModel(core, look, assets, style, color, {
+      env, night: !!def.sky.night, dust: this.snowy ? '#cfd8e2' : new THREE.Color(def.colors.ground[0]).lerp(new THREE.Color('#8a7a62'), 0.5), envStrength: 1,
+    });
+    const r = this.model.wheelRadius;
+    this.blurOut = new THREE.Matrix4().makeTranslation(0.118, 0, 0).multiply(new THREE.Matrix4().makeScale(1, r * 0.74, r * 0.74));
     scene.add(this.model.root);
     if (name) {
       this.tag = makeTag(name, color);
-      this.tag.position.y = 3.1;
+      this.tag.position.y = this.model.anchors.roof + 0.75;
       this.model.root.add(this.tag);
     }
   }
+  private key: number;
 
-  /** Place the model from a car state (already interpolated/predicted). */
-  update(c: CarState, dt: number, steer: number, fx: Effects | null, showTag: boolean) {
-    const m = this.model;
-    const hidden = c.respawnTime > 0;
-    m.root.visible = !hidden || Math.floor(c.respawnTime * 12) % 2 === 0;
-    m.root.position.set(c.x, c.y, c.z);
-    m.root.rotation.y = c.yaw;
-
-    // Tilt the chassis to the ground: sample heights in front/behind and left/right.
-    const s = Math.sin(c.yaw);
-    const co = Math.cos(c.yaw);
-    let targetPitch = 0;
-    let targetRoll = 0;
-    if (c.grounded) {
-      const hF = this.track.terrainHeightOrRoad(c.x + s * 1.6, c.z + co * 1.6, this.hit);
-      const hB = this.track.terrainHeightOrRoad(c.x - s * 1.6, c.z - co * 1.6, this.hit);
-      const hR = this.track.terrainHeightOrRoad(c.x - co * 1.0, c.z + s * 1.0, this.hit);
-      const hL = this.track.terrainHeightOrRoad(c.x + co * 1.0, c.z - s * 1.0, this.hit);
-      targetPitch = -Math.atan2(hF - hB, 3.2);
-      targetRoll = Math.atan2(hR - hL, 2.0);
-    } else {
-      targetPitch = -Math.atan2(c.vy, Math.max(10, Math.hypot(c.vx, c.vz))) * 0.6;
-    }
-    // Lean out of drifts and turns.
-    targetRoll += c.driftDir * 0.08 + c.yawRate * 0.025;
-    const k = Math.min(1, dt * 12);
-    this.pitch += (targetPitch - this.pitch) * k;
-    this.roll += (targetRoll - this.roll) * k;
-    m.chassis.rotation.set(this.pitch, c.spinTime > 0 ? 0 : -c.driftDir * 0.22, this.roll, 'YXZ');
-
-    const fwd = c.vx * s + c.vz * co;
-    this.wheelSpin += (fwd / 0.42) * dt;
-    for (const w of m.wheels) w.rotation.x = this.wheelSpin;
-    for (const p of m.frontPivots) p.rotation.y = -steer * 0.45;
-
-    m.shield.visible = c.shieldTime > 0;
-    if (m.shield.visible) m.shield.rotation.y += dt;
-    m.flame.visible = c.boostTime > 0;
-    if (m.flame.visible) {
-      const f = 0.8 + Math.random() * 0.45;
-      m.flame.scale.set(f, f, f * (1 + Math.min(1.5, c.boostTime) * 0.5));
-    }
-    m.blob.position.y = 0.05 + (c.grounded ? 0 : -Math.min(6, c.airTime * 4));
-    if (this.tag) this.tag.visible = showTag;
-
-    if (!fx || hidden) return;
-    // Particles: drift sparks, boost flames, off-road dust.
-    this.emitAcc += dt * 60;
-    const n = Math.floor(this.emitAcc);
-    this.emitAcc -= n;
-    const speed = Math.hypot(c.vx, c.vz);
-    for (let i = 0; i < n; i++) {
-      const rx = -co;
-      const rz = s;
-      if (c.driftDir !== 0 && c.grounded) {
-        const col = DRIFT_COLORS[c.driftLevel];
-        for (const side of [-1, 1]) {
-          fx.glow.emit({
-            x: c.x - s * 1.4 + rx * side * 0.95, y: c.y + 0.25, z: c.z - co * 1.4 + rz * side * 0.95,
-            vx: (Math.random() - 0.5) * 4 - c.vx * 0.1, vy: 2 + Math.random() * 3, vz: (Math.random() - 0.5) * 4 - c.vz * 0.1,
-            life: 0.25 + Math.random() * 0.2, size: c.driftLevel ? 0.9 : 0.5, color: col, gravity: 18,
-          });
-        }
-      }
-      if (c.boostTime > 0) {
-        fx.glow.emit({
-          x: c.x - s * 3.2, y: c.y + 0.4, z: c.z - co * 3.2,
-          vx: -s * 10 + (Math.random() - 0.5) * 2, vy: Math.random() * 1.5, vz: -co * 10 + (Math.random() - 0.5) * 2,
-          life: 0.25, size: 1.6, color: Math.random() < 0.5 ? '#ffb040' : '#ff5a2a', drag: 3,
-        });
-      }
-      if (c.offroad && c.grounded && speed > 8 && Math.random() < 0.6) {
-        fx.smoke.emit({
-          x: c.x - s * 1.5 + rx * (Math.random() - 0.5) * 2, y: c.y + 0.3, z: c.z - co * 1.5 + rz * (Math.random() - 0.5) * 2,
-          vx: -c.vx * 0.15 + (Math.random() - 0.5) * 2, vy: 1 + Math.random() * 2, vz: -c.vz * 0.15 + (Math.random() - 0.5) * 2,
-          life: 0.9, size: 1.6, color: this.track.def.colors.ground[0], alpha: 0.45, drag: 1.5, grow: 3,
-        });
-      }
+  /** Something hit this car at a world position with closing speed `v`. */
+  impact(x: number, y: number, z: number, v: number, c: CarState) {
+    const s = Math.sin(c.yaw), co = Math.cos(c.yaw);
+    const dx = x - c.x, dz = z - c.z;
+    let fwd = dx * s + dz * co;
+    let left = dx * co - dz * s;
+    const [hw, hl] = this.model.half;
+    // Move the point onto the bodywork.
+    const k = Math.max(Math.abs(fwd) / hl, Math.abs(left) / hw, 1e-3);
+    fwd /= k; left /= k;
+    const power = Math.min(1, v / 22);
+    this.pitch.v += (fwd / hl) * power * 2.6;
+    this.roll.v -= (left / hw) * power * 3;
+    this.heave.v += power * 0.9;
+    const dent = smooth(3, 24, v);
+    if (dent > 0.03) {
+      this.model.dent(left, clamp(y - c.y, 0.35, 0.8), fwd, 0.18 + dent * 0.75);
+      this.damage += dent;
     }
   }
 
+  repair() {
+    this.model.repair();
+    this.damage = 0;
+  }
+
+  update(c: CarState, dt: number, f: CarFrame) {
+    const m = this.model;
+    const s = Math.sin(c.yaw), co = Math.cos(c.yaw);
+    const hidden = c.respawnTime > 0;
+    m.root.visible = !hidden;
+    if (hidden) {
+      this.last.ok = false;
+      this.liftPens(f.skids);
+      return;
+    }
+    dt = Math.min(dt, 0.05);
+    const camDist = Math.hypot(c.x - f.cam.x, c.y - f.cam.y, c.z - f.cam.z);
+    m.setLevel(f.own ? 0 : camDist < 16 ? 0 : camDist < 65 ? 1 : 2);
+    const near = camDist < 65 || f.own;
+    const speed = Math.hypot(c.vx, c.vz);
+    const fwd = c.vx * s + c.vz * co;
+    const side = -c.vx * co + c.vz * s; // + = sliding right
+
+    // ---- forces on the body, from how the speed really changes
+    if (this.last.ok && dt > 0) {
+      const ax = (c.vx - this.last.vx) / dt, az = (c.vz - this.last.vz) / dt;
+      const k = 1 - Math.exp(-dt * 14);
+      this.gz += (clamp(ax * s + az * co, -55, 40) - this.gz) * k;
+      this.gx += (clamp(-ax * co + az * s, -45, 45) - this.gx) * k;
+    }
+    // ---- landing
+    if (!c.grounded) this.airVy = c.vy;
+    else if (!this.grounded) {
+      this.heave.v += clamp(this.airVy * 0.42, -4.5, 0);
+      this.pitch.v += clamp(-this.airVy * 0.06, 0, 0.8);
+    }
+    this.grounded = c.grounded;
+    Object.assign(this.last, { vx: c.vx, vy: c.vy, vz: c.vz, ok: true });
+
+    // ---- ground under each wheel
+    const homes = m.wheelHome;
+    const h = this.wheelY;
+    if (c.grounded && near) {
+      const g = homes.map((w) => this.track.terrainHeightOrRoad(c.x + s * w[2] + co * w[0], c.z + co * w[2] - s * w[0], this.hit) - c.y);
+      const base = homes[0][2] - homes[2][2], wide = homes[0][0] - homes[1][0];
+      const tp = -Math.atan2((g[0] + g[1] - g[2] - g[3]) / 2, base);
+      const tr = Math.atan2((g[0] + g[2] - g[1] - g[3]) / 2, wide);
+      const k = 1 - Math.exp(-dt * 22);
+      this.planePitch += (clamp(tp, -0.5, 0.5) - this.planePitch) * k;
+      this.planeRoll += (clamp(tr, -0.4, 0.4) - this.planeRoll) * k;
+      // Fine road texture the wheels rattle over.
+      this.dist += speed * dt;
+      const rough = c.offroad ? 0.034 : 0.0045;
+      const main = this.track.main, i0 = c.hint % main.n;
+      const kerbed = c.path === 0 && this.kerbs[i0] === 1 && Math.abs(Math.abs(c.lateral) - main.width / 2) < 3;
+      const step = main.length / main.n, dir = main.tx[i0] * s + main.tz[i0] * co;
+      const cross = -main.tz[i0] * s + main.tx[i0] * co, rx = main.tz[i0] * co + main.tx[i0] * s;
+      let onKerb = 0;
+      for (let i = 0; i < 4; i++) {
+        const w = homes[i];
+        const plane = -Math.tan(this.planePitch) * w[2] + Math.tan(this.planeRoll) * w[0];
+        const q = this.dist + w[2] * 1 + (i % 2) * 31.7;
+        const bump = (Math.sin(q * 1.9) * 0.5 + Math.sin(q * 4.3 + 1.2) * 0.35 + Math.sin(q * 9.1) * 0.15) * rough * smooth(1, 12, speed);
+        let kerb = 0;
+        if (kerbed) {
+          // Where this wheel is across the road; red and white blocks are raised in turns.
+          const lat = Math.abs(c.lateral + cross * w[2] - rx * w[0]) - main.width / 2;
+          if (lat > -0.25 && lat < 0.85) {
+            const along = (c.hint * step + dir * w[2] + this.dist) * (Math.PI / 0.62);
+            kerb = 0.03 + smooth(-0.25, 0.6, lat) * 0.03 + Math.abs(Math.sin(along)) * 0.026;
+            onKerb++;
+          }
+        }
+        h[i] += (clamp(g[i] - plane + bump + kerb, -0.09, 0.11) - h[i]) * Math.min(1, dt * 45);
+      }
+      this.kerbing = Math.min(1, onKerb / 2) * smooth(3, 22, speed);
+    } else if (!c.grounded) {
+      this.kerbing = 0;
+      const tp = -Math.atan2(c.vy, Math.max(12, speed)) * 0.55;
+      this.planePitch += (tp - this.planePitch) * Math.min(1, dt * 2.2);
+      this.planeRoll *= Math.exp(-dt * 1.5);
+      for (let i = 0; i < 4; i++) h[i] += (-0.1 - h[i]) * Math.min(1, dt * 14);
+    }
+    const spinning = c.spinTime > 0;
+    m.root.position.set(c.x, c.y, c.z);
+    m.root.rotation.set(this.planePitch, c.yaw, this.planeRoll, 'YXZ');
+
+    // ---- springs
+    const rough = (h[0] + h[1] + h[2] + h[3]) * 0.25;
+    const n = Math.max(1, Math.ceil(dt / 0.009));
+    for (let k = 0; k < n; k++) {
+      const q = dt / n;
+      this.heave.step(c.grounded ? rough * 0.6 - Math.min(0.025, speed * 0.0005) : 0.06, q);
+      this.pitch.step(c.grounded ? clamp(-this.gz * 0.0019, -0.055, 0.075) + (h[2] + h[3] - h[0] - h[1]) * 0.09 : 0, q);
+      this.roll.step(c.grounded ? clamp(-this.gx * 0.0021, -0.085, 0.085) + (h[0] + h[2] - h[1] - h[3]) * 0.14 : 0, q);
+      this.slew.step(spinning ? 0 : -c.driftDir * 0.13 * c.slide, q);
+    }
+    this.bottomed = 0;
+    if (this.heave.x < -0.095) {
+      this.heave.x = -0.095;
+      if (this.heave.v < -0.9) this.bottomed = -this.heave.v;
+      this.heave.v *= -0.3;
+    }
+    this.pitch.x = clamp(this.pitch.x, -0.13, 0.13);
+    this.roll.x = clamp(this.roll.x, -0.15, 0.15);
+    m.body.position.y = this.heave.x;
+    m.body.rotation.set(this.pitch.x, this.slew.x, this.roll.x, 'YXZ');
+
+    // ---- wheels
+    const slideAngle = speed > 4 && !spinning ? Math.atan2(-side, Math.abs(fwd)) - this.slew.x : 0;
+    // Opposite lock: in a slide the front wheels point where the car is going.
+    const wantSteer = c.slide > 0.25 ? clamp(slideAngle * 1.05 - f.steer * 0.1, -0.62, 0.62) : -f.steer * (0.52 - 0.3 * smooth(8, 42, speed));
+    this.steerVis += (wantSteer - this.steerVis) * Math.min(1, dt * 13);
+    const launch = c.grounded && f.throttle > 0.6 && fwd < 10 ? 1 - fwd / 10 : 0;
+    const lock = f.brake > 0.7 && fwd > 6 ? 1 : 0;
+    const r = m.wheelRadius;
+    for (let i = 0; i < 4; i++) {
+      const w = homes[i], front = i < 2, right = i % 2 === 1;
+      let rate = fwd / r;
+      if (!front) rate += launch * 55 + (c.slide > 0.4 ? 18 : 0);
+      if (lock) rate *= front ? 0.35 : 0.6;
+      this.spin[i] = (this.spin[i] + rate * dt) % (Math.PI * 200);
+      E.set(0, (front ? this.steerVis : 0) + (this.slew.x * (front ? 0.9 : 0.9)) + (right ? Math.PI : 0), 0, 'YXZ');
+      // Wheels move with the body's slew so they stay in their arches.
+      const wx = w[0] * Math.cos(this.slew.x) + w[2] * Math.sin(this.slew.x), wz = w[2] * Math.cos(this.slew.x) - w[0] * Math.sin(this.slew.x);
+      this.flat[i].compose(P.set(wx, w[1] + h[i], wz), Q.setFromEuler(E), ONE);
+      this.mats[i].copy(this.flat[i]).multiply(R.makeRotationX((right ? -1 : 1) * this.spin[i]));
+      m.setWheel(i, this.mats[i]);
+      this.flat[i].multiply(this.blurOut);
+    }
+    m.setBlur(smooth(12, 30, Math.abs(fwd) + launch * 20), this.flat);
+
+    // ---- lights, shield, flames
+    const toCam = V.subVectors(f.cam, m.root.position).normalize();
+    m.setLights(f.brake > 0.1 && fwd > -1 ? 1 : 0, toCam.x * s + toCam.z * co);
+    m.setBeams(c.grounded && camDist < 160);
+    m.shield.visible = c.shieldTime > 0;
+    m.flame.visible = c.boostTime > 0;
+    if (m.flame.visible) for (const jet of m.flame.children) {
+      const k = 0.8 + Math.random() * 0.5;
+      jet.scale.set(k, k, 0.7 + Math.random() * 0.7 + Math.min(1, c.boostTime) * 0.4);
+    }
+    if (this.tag) this.tag.visible = f.showTag && camDist < 130;
+
+    // ---- tyres: smoke, dust, rubber
+    this.slip = c.grounded ? Math.max(smooth(2.2, 9, Math.abs(side)), launch * 0.8, lock * 0.75, spinning ? 0.8 : 0) : 0;
+    if (!f.fx || !near) {
+      this.liftPens(f.skids);
+      return;
+    }
+    const fx = f.fx;
+    const soft = c.offroad || this.snowy;
+    if (f.skids) {
+      for (let i = 0; i < 4; i++) {
+        const w = homes[i], front = i < 2;
+        const amount = !c.grounded ? 0 : soft ? (speed > 3 ? 0.3 + this.slip * 0.4 : 0) : front ? Math.max(lock * 0.5, smooth(5, 12, Math.abs(side)) * 0.45, spinning ? 0.6 : 0) : this.slip * 0.8;
+        if (!amount) { f.skids.mark(this.key + i, 0, 0, 0, 0); continue; }
+        const lx = w[0], lz = w[2];
+        f.skids.mark(this.key + i, c.x + s * lz + co * lx, c.y + h[i], c.z + co * lz - s * lx, amount, 0.23);
+      }
+    }
+    this.smokeAcc += dt * 60;
+    const budget = f.own ? 1 : 0.5;
+    for (; this.smokeAcc >= 1; this.smokeAcc--) {
+      const i = 2 + (Math.random() < 0.5 ? 1 : 0);
+      const at = (k: number): [number, number, number] => {
+        const w = homes[k];
+        return [c.x + s * (w[2] - 0.15) + co * w[0], c.y + h[k] + 0.03, c.z + co * (w[2] - 0.15) - s * w[0]];
+      };
+      if (soft && c.grounded && speed > 6) {
+        if (Math.random() < (0.25 + smooth(8, 30, speed) * 0.6 + this.slip * 0.4) * budget) {
+          const [x, y, z] = at(Math.random() < 0.75 ? i : i - 2);
+          fx.dust(x, y, z, c.vx - s * 5, c.vz - co * 5, c.offroad ? 0.5 + this.slip * 0.5 : 0.2);
+        }
+        if (c.offroad) m.u.uDirt.value = Math.min(1, m.u.uDirt.value + 0.0022);
+      } else if (this.slip > 0.12 && Math.random() < (0.3 + this.slip) * budget * (0.3 + 0.7 * smooth(1, 9, speed))) {
+        const [x, y, z] = at(lock && Math.random() < 0.6 ? i - 2 : i);
+        fx.tyreSmoke(x, y, z, c.vx, c.vz, this.slip, DRIFT_TINT[c.driftLevel] ?? undefined);
+        if (c.driftLevel > 0 && Math.random() < 0.3) fx.burst(x, y + 0.05, z, ['#fff', '#4fa8ff', '#ff9020', '#b45cff'][c.driftLevel], 1, 5);
+      }
+      if (this.damage > 2.4 && Math.random() < 0.3 * budget) {
+        fx.engineSmoke(c.x + s * 1.5, c.y + 0.9, c.z + co * 1.5, c.vx, c.vz, clamp((this.damage - 2.4) / 4, 0, 0.8));
+      }
+      // Scraping along a guard rail.
+      const p = this.track.main;
+      const gap = this.track.main.width / 2 - Math.abs(c.lateral);
+      if (c.path === 0 && p.barrier[c.hint] && gap < 1.12 && Math.abs(fwd) > 9 && Math.random() < 0.8) {
+        const d = Math.sign(c.lateral);
+        const rx = -p.tz[c.hint] * d, rz = p.tx[c.hint] * d;
+        const l = (Math.random() - 0.5) * 3.6;
+        fx.sparks(c.x + rx * 0.98 + s * l, c.y + 0.4 + Math.random() * 0.35, c.z + rz * 0.98 + co * l, c.vx * 0.55 - rx * 2, 1.5, c.vz * 0.55 - rz * 2, 2, 2.6);
+      }
+    }
+    // Unburnt fuel popping in the exhaust when you lift off at speed.
+    if (this.lastThrottle > 0.7 && f.throttle < 0.2 && speed > 22) this.popAcc = 0.3;
+    this.lastThrottle = f.throttle;
+    if (this.popAcc > 0) {
+      this.popAcc -= dt;
+      if (Math.random() < 0.22) for (const e of m.anchors.exhausts.slice(0, 2)) {
+        for (let k = 0; k < 3; k++) fx.exhaust(c.x + s * (e[2] - 0.1) + co * e[0], c.y + e[1], c.z + co * (e[2] - 0.1) - s * e[0], c.vx - s * 3, 0.2, c.vz - co * 3, false);
+      }
+    }
+    if (this.bottomed && !soft && speed > 10) fx.sparks(c.x - s * 1.2, c.y + 0.08, c.z - co * 1.2, c.vx * 0.6, 1, c.vz * 0.6, 14, 3);
+  }
+
+  private liftPens(sk: SkidMarks | null) {
+    if (sk) for (let i = 0; i < 4; i++) sk.mark(this.key + i, 0, 0, 0, 0);
+  }
+
+  /** Body lean, for the camera. */
+  get lean() { return this.roll.x; }
+
   dispose() {
-    this.model.root.removeFromParent();
-    for (const g of [this.geo.paint, this.geo.trim, this.geo.glow, this.geo.wheel]) g.dispose();
-    this.model.root.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.material && !Array.isArray(mesh.material)) mesh.material.dispose();
-    });
+    this.model.dispose();
+    this.scene.remove(this.model.root);
     if (this.tag) {
       (this.tag.material as THREE.SpriteMaterial).map?.dispose();
       this.tag.material.dispose();
     }
   }
 }
+const E = new THREE.Euler();
+const P = new THREE.Vector3();
+const V = new THREE.Vector3();
+const Q = new THREE.Quaternion();
+const R = new THREE.Matrix4();
+const ONE = new THREE.Vector3(1, 1, 1);
 
 function makeTag(name: string, color: string): THREE.Sprite {
   const c = document.createElement('canvas');
-  c.width = 256;
+  c.width = 320;
   c.height = 64;
   const g = c.getContext('2d')!;
-  g.font = 'bold 34px sans-serif';
-  const w = Math.min(240, g.measureText(name).width + 28);
-  g.fillStyle = 'rgba(10,8,25,0.6)';
+  g.font = '600 30px "Inter", "Segoe UI", system-ui, sans-serif';
+  const label = name.length > 16 ? `${name.slice(0, 15)}…` : name;
+  const w = Math.min(312, g.measureText(label).width + 52);
+  g.fillStyle = 'rgba(8,10,14,0.55)';
   g.beginPath();
-  g.roundRect((256 - w) / 2, 8, w, 48, 14);
+  g.roundRect((320 - w) / 2, 10, w, 44, 22);
   g.fill();
   g.fillStyle = color;
-  g.textAlign = 'center';
+  g.beginPath();
+  g.arc((320 - w) / 2 + 22, 32, 7, 0, 7);
+  g.fill();
+  g.fillStyle = '#fff';
+  g.textAlign = 'left';
   g.textBaseline = 'middle';
-  g.fillText(name, 128, 33, 230);
+  g.fillText(label, (320 - w) / 2 + 37, 33, 260);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: true, transparent: true, sizeAttenuation: false }));
-  // Constant on-screen size (fraction of screen height), so tags stay readable
-  // far away and don't fill the screen up close.
-  s.scale.set(0.2, 0.05, 1);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, sizeAttenuation: false, toneMapped: false }));
+  s.scale.set(0.2, 0.04, 1);
+  s.renderOrder = 20;
   return s;
 }

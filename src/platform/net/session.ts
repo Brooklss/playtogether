@@ -8,6 +8,9 @@
  *   lowest joinOrder becomes host (everyone computes the same answer).
  * - Reconnect: a player who comes back with the same token gets their old
  *   join order back, so games can give them their old slot.
+ * - Joining never gives up. If nobody is in the room, the first visitor opens
+ *   it, and if two hosts ever meet (one was offline for a while) both apply
+ *   the same rule (`outranks`) to agree on one, and the rooms merge.
  *
  * Game traffic is multiplexed: JSON on the 'game' channel as {t, d}; binary
  * on the 'bin' channel with a short type header (see packBinary).
@@ -16,7 +19,7 @@ import { Emitter, type Transport, type TransportError } from './transport';
 import type { GameOptions, PlayerInfo } from '../types';
 import type { Profile } from '../storage';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export interface LobbyState {
   hostId: string;
@@ -29,6 +32,27 @@ export interface LobbyState {
   sessionId: number;
   players: PlayerInfo[];
   nextJoinOrder: number;
+  /** When this host opened the room (ms). Settles ties between two hosts. */
+  since: number;
+}
+
+/** Which of two hosts keeps the room? Same answer on every computer. */
+export function outranks(a: LobbyState, b: LobbyState): boolean {
+  if (a.phase !== b.phase) return a.phase === 'ingame';
+  if (a.epoch !== b.epoch) return a.epoch > b.epoch;
+  if (a.players.length !== b.players.length) return a.players.length > b.players.length;
+  if (a.since !== b.since) return a.since < b.since;
+  return a.hostId < b.hostId;
+}
+
+export type JoinStep = 'connecting' | 'offline' | 'searching' | 'found';
+
+export interface JoinOptions {
+  /** How long to look for others before opening the room ourselves. */
+  aloneMs?: number;
+  /** Game settings to use if we end up opening the room. */
+  options?: GameOptions;
+  onStep?: (s: JoinStep) => void;
 }
 
 export interface ChatMessage {
@@ -48,6 +72,8 @@ type SysMsg =
   | { t: 'kick' };
 
 const MAX_PLAYERS = 8;
+/** The host repeats the lobby state this often, so any mix-up heals itself. */
+const HEARTBEAT_MS = 4000;
 
 export function packBinary(type: string, payload: Uint8Array): Uint8Array {
   const typeBytes = new TextEncoder().encode(type);
@@ -98,6 +124,10 @@ export class RoomSession {
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private lastSessionId = 0;
   private lastPhase: LobbyState['phase'] = 'lobby';
+  /** False while we only assume who the new host is and haven't heard from them. */
+  private hostConfirmed = false;
+  private lastBeat = 0;
+  private left = false;
 
   constructor(public transport: Transport, private profile: Profile, defaultGameId: string) {
     this.state = {
@@ -110,6 +140,7 @@ export class RoomSession {
       sessionId: 0,
       players: [],
       nextJoinOrder: 0,
+      since: 0,
     };
   }
 
@@ -123,6 +154,55 @@ export class RoomSession {
     this.code = code;
     this.wire(); // listeners first: some transports report peers during join()
     await this.transport.join(code);
+    this.openRoom(gameId, options);
+  }
+
+  /**
+   * Join a room by its code. Keeps trying until the host answers. If nobody is
+   * there we open the room, so a shared link always works: whoever comes first
+   * waits for the others.
+   */
+  async join(code: string, o: JoinOptions = {}): Promise<'joined' | 'opened'> {
+    this.code = code;
+    this.wire();
+    o.onStep?.('connecting');
+    await this.transport.join(code);
+    const aloneMs = o.aloneMs ?? 9000;
+    let onlineAt = 0;
+    let foundAt = 0;
+    let step: JoinStep = 'connecting';
+    return new Promise((resolve, reject) => {
+      const finish = (fn: () => void) => {
+        clearInterval(timer);
+        fn();
+      };
+      const check = () => {
+        if (this.left) return finish(() => reject(new Error('cancelled')));
+        if (this.state.hostId) return finish(() => resolve('joined'));
+        const now = performance.now();
+        const net = this.transport.status?.().state ?? 'online';
+        const peers = this.transport.peers();
+        if (net === 'online') onlineAt ||= now;
+        else onlineAt = 0;
+        if (peers.length) foundAt ||= now;
+        else foundAt = 0;
+        const next: JoinStep = peers.length ? 'found' : net === 'online' ? 'searching' : net;
+        if (next !== step) o.onStep?.((step = next));
+        const alone = !peers.length && onlineAt && now - onlineAt > aloneMs;
+        // Several guests but no host (it left before we came): lowest id opens.
+        const leaderless = foundAt && now - foundAt > Math.min(aloneMs, 5000) && peers.every((p) => this.selfId < p);
+        if (alone || leaderless) {
+          this.openRoom(this.state.gameId, o.options ?? {});
+          finish(() => resolve('opened'));
+        }
+      };
+      const timer = setInterval(check, 100);
+      check();
+    });
+  }
+
+  /** Become the host of this room with everybody who is already here. */
+  private openRoom(gameId: string, options: GameOptions) {
     this.state = {
       ...this.state,
       hostId: this.selfId,
@@ -131,32 +211,20 @@ export class RoomSession {
       seed: (Math.random() * 2 ** 31) | 0,
       players: [this.makeSelf(0, true)],
       nextJoinOrder: 1,
+      since: Date.now(),
     };
+    this.hostConfirmed = true;
     this.emitState();
+    this.adoptPeers();
   }
 
-  /** Join an existing room. Resolves once the host's lobby state arrives. */
-  async join(code: string, timeoutMs = 25000): Promise<void> {
-    this.code = code;
-    this.wire();
-    await this.transport.join(code);
-    await new Promise<void>((resolve, reject) => {
-      const started = performance.now();
-      const check = setInterval(() => {
-        if (this.state.hostId) {
-          clearInterval(check);
-          resolve();
-        } else if (performance.now() - started > timeoutMs) {
-          clearInterval(check);
-          reject(new Error(this.transport.peers().length
-            ? 'Found players in this room but could not reach the host.'
-            : 'No one answered in this room. Check the code, and make sure the host still has the lobby open.'));
-        }
-      }, 100);
-    });
+  /** Host: make sure everyone who greeted us is in the player list. */
+  private adoptPeers() {
+    for (const [id, info] of this.hellos) this.hostAddPlayer(id, info);
   }
 
   async leave() {
+    this.left = true;
     if (this.pingTimer) clearInterval(this.pingTimer);
     await this.transport.leave();
   }
@@ -167,7 +235,7 @@ export class RoomSession {
       token: this.profile.token,
       name: this.profile.name,
       color: this.profile.color,
-      ready: false,
+      ready: true,
       joinOrder,
       isHost,
     };
@@ -175,7 +243,7 @@ export class RoomSession {
 
   private wire() {
     const t = this.transport;
-    t.onPeerJoin((id) => this.sendSys({ t: 'hello', v: PROTOCOL_VERSION, token: this.profile.token, name: this.profile.name, color: this.profile.color }, id));
+    t.onPeerJoin((id) => this.sayHello(id));
     t.onPeerLeave((id) => this.handlePeerLeave(id));
     t.onError((e) => this.onNetError.emit(e));
     t.onMessage('sys', (msg: SysMsg, from) => this.handleSys(msg, from));
@@ -187,13 +255,21 @@ export class RoomSession {
       if (m) this.onGameMessage.emit(m.type, m.payload, from);
     });
     this.pingTimer = setInterval(async () => {
+      if (this.isHost && performance.now() - this.lastBeat > HEARTBEAT_MS && t.peers().length) {
+        this.lastBeat = performance.now();
+        this.sendSys({ t: 'lobby', s: this.state });
+      }
       if (!this.isHost && this.state.hostId) {
         const ms = await t.ping(this.state.hostId);
         if (ms >= 0) this.rtt = this.rtt ? this.rtt * 0.7 + ms * 0.3 : ms;
       } else {
         this.rtt = 0;
       }
-    }, 2000);
+    }, 1000);
+  }
+
+  private sayHello(id: string) {
+    this.sendSys({ t: 'hello', v: PROTOCOL_VERSION, token: this.profile.token, name: this.profile.name, color: this.profile.color }, id);
   }
 
   private sendSys(msg: SysMsg, target?: string | string[]) {
@@ -238,17 +314,26 @@ export class RoomSession {
 
   private acceptLobby(s: LobbyState, from: string) {
     if (!s || !Array.isArray(s.players)) return;
-    // Only accept state from whoever claims to be host, and never go back in epoch.
+    // Only accept state from whoever claims to be host.
     if (s.hostId !== from) return;
-    if (s.epoch < this.state.epoch) return;
-    const prevHost = this.state.hostId;
-    const wasHost = this.isHost;
-    const prevIds = new Set(this.state.players.map((p) => p.id));
+    const cur = this.state;
+    const prevHost = cur.hostId;
+    if (prevHost && prevHost !== from && this.hostConfirmed) {
+      const alive = this.isHost || this.transport.peers().includes(prevHost);
+      if (alive && !outranks(s, cur)) {
+        // Two hosts met and we keep the room: tell the other one.
+        if (this.isHost) this.sendSys({ t: 'lobby', s: cur }, from);
+        return;
+      }
+    }
+    // The host doesn't list us (yet): introduce ourselves again.
+    if (!s.players.some((p) => p.id === this.selfId)) this.sayHello(from);
+    this.hostConfirmed = true;
+    if (JSON.stringify(s) === JSON.stringify(cur)) return;
+    const prevIds = new Set(cur.players.map((p) => p.id));
     this.state = s;
-    const nowIds = new Set(s.players.map((p) => p.id));
     for (const p of s.players) if (!prevIds.has(p.id) && p.id !== this.selfId && prevHost) this.onPlayerJoin.emit(p);
-    if (prevHost && prevHost !== s.hostId && !(wasHost && s.hostId === this.selfId)) this.onHostChanged.emit(s.hostId);
-    void nowIds;
+    if (prevHost && prevHost !== s.hostId) this.onHostChanged.emit(s.hostId);
     this.emitState();
   }
 
@@ -284,10 +369,15 @@ export class RoomSession {
         epoch: this.state.epoch + 1,
         players: this.state.players.map((x) => ({ ...x, isHost: x.id === next.id })),
       };
+      this.hostConfirmed = next.id === this.selfId;
       this.systemChat(`${next.name} is now the host`);
       this.onHostChanged.emit(next.id);
-      if (next.id === this.selfId) this.broadcastLobby();
-      else this.onState.emit(this.state);
+      if (next.id === this.selfId) {
+        this.adoptPeers();
+        this.broadcastLobby();
+      } else {
+        this.onState.emit(this.state);
+      }
     } else if (this.isHost) {
       this.broadcastLobby();
     } else {
@@ -298,8 +388,12 @@ export class RoomSession {
   // ---------------------------------------------------------------- host side
 
   private hostAddPlayer(id: string, info: { token: string; name: string; color: string }) {
-    const existing = this.player(id);
-    if (existing) return;
+    if (id === this.selfId) return;
+    if (this.player(id)) {
+      // Already in: they only lost the connection for a moment.
+      this.sendSys({ t: 'lobby', s: this.state }, id);
+      return;
+    }
     if (this.state.players.length >= MAX_PLAYERS) {
       this.sendSys({ t: 'kick' }, id);
       return;
@@ -309,7 +403,7 @@ export class RoomSession {
     if (this.state.players.some((p) => p.token === token)) token = `${token}~${id.slice(0, 4)}`;
     const back = this.departed.get(token);
     const joinOrder = back ? back.joinOrder : this.state.nextJoinOrder;
-    const player: PlayerInfo = { id, token, name: this.uniqueName(info.name, id), color: info.color, ready: false, joinOrder, isHost: false };
+    const player: PlayerInfo = { id, token, name: this.uniqueName(info.name, id), color: info.color, ready: true, joinOrder, isHost: false };
     this.state = {
       ...this.state,
       players: [...this.state.players, player],
@@ -340,6 +434,7 @@ export class RoomSession {
 
   broadcastLobby() {
     if (!this.isHost) return;
+    this.lastBeat = performance.now();
     this.sendSys({ t: 'lobby', s: this.state });
     this.emitState();
   }
@@ -390,7 +485,6 @@ export class RoomSession {
       phase: 'ingame',
       sessionId: this.state.sessionId + 1,
       seed: (Math.random() * 2 ** 31) | 0,
-      players: this.state.players.map((p) => ({ ...p, ready: false })),
     };
     this.broadcastLobby();
   }
@@ -422,6 +516,9 @@ export function makeRoomCode(): string {
   return [...bytes].map((b) => alphabet[b % alphabet.length]).join('');
 }
 
+/** Accepts a code or a whole pasted invite link. */
 export function normalizeRoomCode(s: string): string {
+  const link = /[?&]room=([A-Za-z0-9]+)/.exec(s);
+  if (link) s = link[1];
   return s.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
 }

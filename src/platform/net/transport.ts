@@ -2,12 +2,16 @@
  * Transport = "a way to exchange messages with the other peers in a room".
  *
  * Everything above this (RoomSession, games) only talks to this interface, so
- * the WebRTC/Trystero implementation can be replaced by a dedicated server
- * (e.g. Colyseus or a WebSocket relay) without touching game code: write a new
- * class implementing `Transport` and return it from `createTransport()`.
+ * the online implementation (`OnlineTransport`) can be replaced by a dedicated
+ * server without touching game code: write a new class implementing
+ * `Transport` and return it from `App.makeTransport()`.
  */
 
-/** Fixed set of logical channels (Trystero needs them declared up front). */
+/**
+ * Logical channels. 'sys' and 'game' are reliable and ordered. 'bin' is for
+ * fast-changing data: only the newest message of each type matters, older or
+ * lost ones are skipped.
+ */
 export const CHANNELS = ['sys', 'game', 'bin'] as const;
 export type Channel = (typeof CHANNELS)[number];
 
@@ -19,6 +23,13 @@ export interface TransportError {
   message: string;
   peerId?: string;
   turnConfigured?: boolean;
+}
+
+export interface TransportStatus {
+  /** 'offline' = still trying, but it is taking suspiciously long. */
+  state: 'connecting' | 'online' | 'offline';
+  relays: number;
+  peers: number;
 }
 
 export interface Transport {
@@ -39,6 +50,11 @@ export interface Transport {
   ping(peerId: string): Promise<number>;
   /** Bytes sent/received since creation (for the stats overlay). */
   stats(): { sent: number; received: number };
+  /** Optional: connection state for the UI. Missing = always online. */
+  status?(): TransportStatus;
+  onStatus?(handler: (s: TransportStatus) => void): void;
+  /** Optional: is this player reached directly or through a relay? */
+  pathOf?(peerId: string): 'direct' | 'relay';
 }
 
 /** Simple listener list helper used by all transports. */

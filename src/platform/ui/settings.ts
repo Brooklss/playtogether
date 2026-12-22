@@ -1,7 +1,7 @@
-/** Settings dialog: graphics, audio, controls and network (TURN relay). */
+/** Settings dialog: graphics, audio, controls and network. */
 import { h } from './dom';
 import { saveSettings, type QualitySetting, type Settings } from '../storage';
-import { checkNatTraversal } from '../net/trysteroTransport';
+import { checkNatTraversal } from '../net/onlineTransport';
 
 export interface SettingsDeps {
   settings: Settings;
@@ -67,14 +67,14 @@ export function openSettings(root: HTMLElement, d: SettingsDeps) {
         netResult.textContent = 'Testing…';
         const r = await checkNatTraversal();
         netResult.textContent = r === 'ok'
-          ? '✅ Your network allows direct peer-to-peer connections.'
+          ? '✅ Your network allows direct connections: the fastest kind.'
           : r === 'blocked'
-            ? '⚠️ Your network seems to block direct connections (common on school/office Wi-Fi). Online play may fail unless you or your friends add a TURN relay below, or use another network.'
+            ? '👍 Your network blocks direct connections (common on mobile data and school Wi-Fi). Games still work: they go through the internet relays instead, with slightly more delay.'
             : '❌ This browser does not support WebRTC.';
       } }, 'Test my network'),
     ),
     netResult,
-    h('div', { class: 'note' }, 'Optional TURN relay (only needed if direct connections fail). See the README for free options. Only the player who cannot connect needs this.'),
+    h('div', { class: 'note' }, 'Nothing to set up here: if a direct connection is not possible, the game uses internet relays by itself. If you have your own TURN server, you can add it for a faster link.'),
     setting('TURN URL', turnUrl),
     setting('Username', turnUser),
     setting('Credential', turnCred),

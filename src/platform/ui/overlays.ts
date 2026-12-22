@@ -14,23 +14,31 @@ const TIPS = [
 ];
 
 export class LoadingScreen implements LoadingApi {
+  /** Increments on each `show()`, so callers can tell if someone else took over. */
+  shows = 0;
   private el: HTMLDivElement;
   private bar: HTMLDivElement;
   private title: HTMLHeadingElement;
   private detail: HTMLDivElement;
   private tip: HTMLDivElement;
+  private cancel: HTMLButtonElement;
+  private onCancel: (() => void) | null = null;
 
   constructor(private root: HTMLElement) {
     this.title = h('h2', {}, 'Loading');
     this.bar = h('div');
     this.detail = h('div', { class: 'muted' }, '');
     this.tip = h('div', { class: 'tip' }, '');
-    this.el = h('div', { class: 'loading hidden' }, this.title, h('div', { class: 'bar' }, this.bar), this.detail, this.tip);
+    this.cancel = h('button', { class: 'ghost loading-cancel hidden', onclick: () => this.onCancel?.() }, 'Cancel');
+    this.el = h('div', { class: 'loading hidden' }, this.title, h('div', { class: 'bar' }, this.bar), this.detail, this.cancel, this.tip);
     root.appendChild(this.el);
   }
 
-  show(title: string) {
+  show(title: string, onCancel?: () => void) {
+    this.shows++;
     this.title.textContent = title;
+    this.onCancel = onCancel ?? null;
+    this.cancel.classList.toggle('hidden', !onCancel);
     this.bar.style.width = '0%';
     this.detail.textContent = '';
     this.tip.textContent = `Tip: ${TIPS[Math.floor(Math.random() * TIPS.length)]}`;
@@ -66,6 +74,8 @@ export interface PauseActions {
   resume(): void;
   settings(): void;
   leave(): void;
+  /** Online rooms: share the link while playing. */
+  invite?: () => void;
   /** Host only. */
   endGame?: () => void;
 }
@@ -74,9 +84,10 @@ export function pauseMenu(root: HTMLElement, a: PauseActions, isHost: boolean, r
   const back = h('div', { class: 'modal-back' });
   const close = () => back.remove();
   const box = h('div', { class: 'panel pause' },
-    h('h2', {}, 'Paused'),
-    roomCode ? h('div', { class: 'muted' }, `Room ${roomCode} — the game keeps running for others`) : null,
+    h('h2', {}, roomCode ? 'Menu' : 'Paused'),
+    roomCode ? h('div', { class: 'muted' }, `Room ${roomCode}. The game keeps running for the others.`) : null,
     h('button', { class: 'primary', onclick: () => { close(); a.resume(); } }, 'Resume'),
+    roomCode && a.invite ? h('button', { class: 'blue', onclick: () => a.invite!() }, 'Invite a friend') : null,
     h('button', { onclick: () => a.settings() }, 'Settings'),
     isHost && a.endGame ? h('button', { onclick: () => { close(); a.endGame!(); } }, 'End game → lobby') : null,
     h('button', { class: 'ghost', onclick: () => { close(); a.leave(); } }, 'Leave room'),

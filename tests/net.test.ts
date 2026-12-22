@@ -47,7 +47,7 @@ describe('RoomSession', () => {
     sessions.push(host);
     for (let i = 1; i < n; i++) {
       const s = new RoomSession(new MemoryTransport(hub, `p${i}`), profile(`P${i}`), 'racing');
-      await s.join('ROOM01', 2000);
+      await s.join('ROOM01');
       sessions.push(s);
     }
     await flush();
@@ -67,7 +67,7 @@ describe('RoomSession', () => {
     const host = new RoomSession(new MemoryTransport(hub, 'host'), profile('Sam'), 'racing');
     await host.create('ROOM02', 'racing', {});
     const twin = new RoomSession(new MemoryTransport(hub, 'p1'), profile('Sam'), 'racing');
-    await twin.join('ROOM02', 2000);
+    await twin.join('ROOM02');
     await flush();
     expect(host.state.players.map((p) => p.name).sort()).toEqual(['Sam', 'Sam 2']);
   });
@@ -76,9 +76,10 @@ describe('RoomSession', () => {
     const [host, a] = await room(2);
     let started = 0;
     a.onGameStart.on(() => started++);
-    a.setReady(true);
+    expect(host.player('p1')?.ready).toBe(true); // nobody has to press "ready"
+    a.setReady(false);
     await flush();
-    expect(host.player('p1')?.ready).toBe(true);
+    expect(host.player('p1')?.ready).toBe(false);
     host.configure('racing', { laps: 4 });
     host.startGame();
     await flush();
@@ -122,15 +123,15 @@ describe('RoomSession', () => {
     const host = new RoomSession(new MemoryTransport(hub, 'host'), profile('Host'), 'racing');
     await host.create('R2', 'racing', {});
     const a = new RoomSession(new MemoryTransport(hub, 'a1'), profile('A'), 'racing');
-    await a.join('R2', 2000);
+    await a.join('R2');
     const b = new RoomSession(new MemoryTransport(hub, 'b1'), profile('B'), 'racing');
-    await b.join('R2', 2000);
+    await b.join('R2');
     await flush();
     const order = host.player('a1')!.joinOrder;
     await a.leave();
     await flush();
     const a2 = new RoomSession(new MemoryTransport(hub, 'a2'), profile('A'), 'racing');
-    await a2.join('R2', 2000);
+    await a2.join('R2');
     await flush();
     expect(host.player('a2')?.joinOrder).toBe(order);
     expect(host.player('a2')?.token).toBe('tok-A');

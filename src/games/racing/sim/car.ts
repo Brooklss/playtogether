@@ -7,7 +7,7 @@
  * Positive steer = turn right = yaw decreases.
  */
 import { approach, clamp, wrapAngle } from './math';
-import { emptyHit, type RoadHit, type Track } from './track';
+import { emptyHit, FOOTPRINT, type RoadHit, type Track } from './track';
 
 export interface CarInput {
   throttle: number; // 0..1
@@ -52,22 +52,35 @@ export interface CarState {
   lateral: number;
   lastGroundY: number;
   hopTime: number;
+  /** 0..1 how far the tyres have broken loose (eases in and out of drifts). */
+  slide: number;
+  /** Seconds left of reduced control after a hard hit. */
+  stun: number;
 }
+
+/** A solid hit: closing speed (m/s) and where it touched the car. */
+export interface Impact { v: number; x: number; y: number; z: number }
 
 export interface CarEvents {
   miniTurbo?: number;
   landed?: number;
-  bumped?: number;
+  hit?: Impact;
   respawned?: boolean;
   boostPad?: boolean;
 }
 
 export const CAR = {
-  radius: 1.3,
-  maxSpeed: 41,
+  /** Body half length / half width, and the two circles used against cars and trees. */
+  halfLength: 2.2,
+  halfWidth: 0.95,
+  probe: 1.25,
+  probeRadius: 0.98,
+  /** Rotational inertia ÷ mass (m²). Lower = hits spin the car more. */
+  inertia: 3.6,
+  maxSpeed: 46,
   reverseSpeed: 12,
   accel: 26,
-  brake: 45,
+  brake: 36,
   drag: 0.12,
   offroadMax: 0.55,
   offroadDrag: 1.4,
@@ -79,7 +92,6 @@ export const CAR = {
   snap: 0.45,
   boostSpeed: 1.32,
   boostAccel: 40,
-  hopSpeed: 4.2,
   driftLevels: [0.75, 1.6, 2.6],
   turboTimes: [0, 0.55, 1.0, 1.5],
   padBoost: 1.2,
@@ -91,7 +103,7 @@ export function newCar(x: number, y: number, z: number, yaw: number, hint: numbe
     x, y, z, vx: 0, vy: 0, vz: 0, yaw, yawRate: 0, grounded: true, airTime: 0,
     driftDir: 0, driftTime: 0, driftLevel: 0, boostTime: 0, boostPower: 1, spinTime: 0, shieldTime: 0,
     slipTime: 0, respawnTime: 0, path: 0, hint, safeIdx: hint, offroad: false, along: 0, lateral: 0,
-    lastGroundY: y, hopTime: 0,
+    lastGroundY: y, hopTime: 0, slide: 0, stun: 0,
   };
 }
 
@@ -106,6 +118,37 @@ export function speedOf(c: CarState) {
 /** Forward speed (negative when reversing). */
 export function forwardSpeed(c: CarState) {
   return c.vx * Math.sin(c.yaw) + c.vz * Math.cos(c.yaw);
+}
+
+/**
+ * Rigid-body hit at contact point (px, pz) with a surface whose normal (nx, nz)
+ * points at the car. Changes speed *and* rotation, so clipping something with
+ * a corner turns the car. Returns the closing speed (0 = moving apart).
+ */
+export function strike(c: CarState, px: number, pz: number, nx: number, nz: number, bounce: number, friction: number): number {
+  const rx = px - c.x;
+  const rz = pz - c.z;
+  const cvx = c.vx + c.yawRate * rz;
+  const cvz = c.vz - c.yawRate * rx;
+  const into = -(cvx * nx + cvz * nz);
+  if (into <= 0) return 0;
+  const arm = rz * nx - rx * nz;
+  const j = ((1 + bounce) * into) / (1 + (arm * arm) / CAR.inertia);
+  // Friction along the surface scrubs speed, never reverses it.
+  const tx = -nz;
+  const tz = nx;
+  const vt = c.vx * tx + c.vz * tz;
+  const f = -Math.sign(vt) * Math.min(Math.abs(vt), friction * j);
+  c.vx += nx * j + tx * f;
+  c.vz += nz * j + tz * f;
+  spinBy(c, (arm * j) / CAR.inertia, into);
+  return into;
+}
+
+/** Turn a hit into rotation and, when hard enough, a moment of lost control. */
+export function spinBy(c: CarState, dYaw: number, into: number) {
+  c.yawRate = clamp(c.yawRate + clamp(dYaw, -3.2, 3.2), -5, 5);
+  if (into > 7) c.stun = Math.max(c.stun, Math.min(0.6, (into - 7) * 0.035 + 0.12));
 }
 
 const hitTmp = emptyHit();
@@ -125,6 +168,43 @@ function groundAt(track: Track, c: CarState, x: number, z: number, hit: RoadHit)
     if (onRoad) return { y: hit.y, onRoad: true, found };
   }
   return { y: track.terrainHeight(x, z, hitTmp), onRoad: false, found };
+}
+
+/** Direction out of the obstacle, set by the two functions below. */
+const N = { x: 0, z: 0 };
+
+/** How deep a car's end at (dx, dz) from a round obstacle is inside it. */
+function postOverlap(dx: number, dz: number, r: number): number {
+  const d = Math.hypot(dx, dz);
+  if (d < 1e-3) return 0;
+  N.x = dx / d;
+  N.z = dz / d;
+  return r + CAR.probeRadius - d;
+}
+
+/** The same for a building: a turned rectangle with flat walls and corners. */
+function wallOverlap(dx: number, dz: number, rot: number, hx: number, hz: number): number {
+  const sn = Math.sin(rot);
+  const cs = Math.cos(rot);
+  const lx = dx * cs - dz * sn;
+  const lz = dx * sn + dz * cs;
+  let ox = lx - clamp(lx, -hx, hx);
+  let oz = lz - clamp(lz, -hz, hz);
+  let d = Math.hypot(ox, oz);
+  if (d < 1e-3) {
+    // Its centre is inside: leave through the nearest wall.
+    const ex = hx - Math.abs(lx);
+    const ez = hz - Math.abs(lz);
+    ox = ex < ez ? Math.sign(lx || 1) : 0;
+    oz = ex < ez ? 0 : Math.sign(lz || 1);
+    d = -Math.min(ex, ez);
+  } else {
+    ox /= d;
+    oz /= d;
+  }
+  N.x = ox * cs + oz * sn;
+  N.z = -ox * sn + oz * cs;
+  return CAR.probeRadius - d;
 }
 
 /**
@@ -161,6 +241,8 @@ export function stepCar(c: CarState, input: CarInput, track: Track, dt: number, 
   c.shieldTime = Math.max(0, c.shieldTime - dt);
   c.slipTime = Math.max(0, c.slipTime - dt);
   c.hopTime = Math.max(0, c.hopTime - dt);
+  c.stun = Math.max(0, c.stun - dt);
+  c.slide = approach(c.slide, c.driftDir !== 0 ? 1 : 0, (c.driftDir !== 0 ? 6 : 2.8) * dt);
 
   let maxSpeed = CAR.maxSpeed * speedScale;
   if (c.offroad && !boosting) maxSpeed *= CAR.offroadMax;
@@ -194,9 +276,9 @@ export function stepCar(c: CarState, input: CarInput, track: Track, dt: number, 
       c.driftDir = Math.sign(steer);
       c.driftTime = 0;
       c.driftLevel = 0;
-      c.vy = CAR.hopSpeed;
-      c.grounded = false;
       c.hopTime = 0.3;
+      // Weight transfer: the tail steps out as the tyres let go.
+      c.yawRate -= c.driftDir * 0.9;
     }
     if (c.driftDir !== 0) {
       if (!input.drift || speed < 8 || spinning) {
@@ -229,10 +311,14 @@ export function stepCar(c: CarState, input: CarInput, track: Track, dt: number, 
       targetYawRate = -steer * rate * lowSpeedFactor * Math.sign(vf || 1);
     }
     if (spinning) targetYawRate = 9;
-    c.yawRate = approach(c.yawRate, targetYawRate, (spinning ? 40 : 14) * dt);
+    // After a hard hit the wheel is ripped out of your hands for a moment.
+    const control = c.stun > 0 ? 0.3 : 1;
+    if (c.stun > 0) targetYawRate *= 0.5;
+    c.yawRate = approach(c.yawRate, targetYawRate, (spinning ? 40 : 12 * control) * dt);
 
     // --- lateral grip (low while drifting or on oil)
-    let grip = c.driftDir !== 0 ? CAR.driftGrip : CAR.grip;
+    let grip = CAR.grip + (CAR.driftGrip - CAR.grip) * c.slide;
+    if (c.stun > 0) grip *= 0.35;
     if (c.slipTime > 0) grip *= 0.15;
     if (c.offroad) grip *= 0.8;
     const k = 1 - Math.exp(-grip * dt);
@@ -273,50 +359,53 @@ export function stepCar(c: CarState, input: CarInput, track: Track, dt: number, 
   if (g1.found && hit.path === 0) {
     const p = track.main;
     if (p.barrier[hit.i]) {
-      const limit = hit.halfWidth - CAR.radius * 0.6;
-      if (Math.abs(hit.lateral) > limit) {
-        const side = Math.sign(hit.lateral);
-        const push = Math.abs(hit.lateral) - limit;
-        const rx = -p.tz[hit.i];
-        const rz = p.tx[hit.i];
-        nx -= rx * push * side;
-        nz -= rz * push * side;
-        // Remove the velocity going into the wall and scrub some speed.
-        const into = (c.vx * rx + c.vz * rz) * side;
-        if (into > 0) {
-          // Bounce off a little; only real impacts (not scraping) cost speed.
-          c.vx -= rx * into * side * 1.3;
-          c.vz -= rz * into * side * 1.3;
-          if (into > 3) {
-            c.vx *= 0.92;
-            c.vz *= 0.92;
-          }
-          if (into > 6) ev.bumped = into;
-        }
+      const side = Math.sign(hit.lateral) || 1;
+      const rx = -p.tz[hit.i];
+      const rz = p.tx[hit.i];
+      // The corner of the car that sticks out furthest touches first.
+      const fs = Math.sin(c.yaw);
+      const fc = Math.cos(c.yaw);
+      const alongN = (fs * rx + fc * rz) * side;
+      const acrossN = (-fc * rx + fs * rz) * side;
+      const reach = Math.abs(alongN) * CAR.halfLength + Math.abs(acrossN) * CAR.halfWidth;
+      const over = Math.abs(hit.lateral) + reach - (hit.halfWidth + 0.1);
+      if (over > 0) {
+        nx -= rx * over * side;
+        nz -= rz * over * side;
+        c.x = nx;
+        c.z = nz;
+        // Nearly parallel: the whole flank touches, so don't lever the car round.
+        const flat = Math.min(1, Math.abs(alongN) / 0.12);
+        const l = Math.sign(alongN) * CAR.halfLength * flat;
+        const w = Math.sign(acrossN) * CAR.halfWidth;
+        const px = nx + fs * l - fc * w;
+        const pz = nz + fc * l + fs * w;
+        const v = strike(c, px, pz, -rx * side, -rz * side, 0.22, 0.28);
+        if (v > 2.5) ev.hit = { v, x: px, y: c.y + 0.5, z: pz };
       }
     }
   }
 
-  // --- scenery collisions (trees, rocks, lamps…)
+  // --- scenery collisions (trees, rocks, lamps, houses…)
   for (const s of track.collidersNear(nx, nz)) {
-    const dx = nx - s.x;
-    const dz = nz - s.z;
-    const min = s.r + CAR.radius;
-    const d2 = dx * dx + dz * dz;
-    if (d2 < min * min && d2 > 1e-6 && Math.abs(c.y - s.y) < 6 * s.scale) {
-      const d = Math.sqrt(d2);
-      const nxn = dx / d;
-      const nzn = dz / d;
-      nx = s.x + nxn * min;
-      nz = s.z + nzn * min;
-      const into = -(c.vx * nxn + c.vz * nzn);
-      if (into > 0) {
-        c.vx += nxn * into * 1.4;
-        c.vz += nzn * into * 1.4;
-        c.vx *= 0.8;
-        c.vz *= 0.8;
-        if (into > 4) ev.bumped = into;
-      }
+    const box = FOOTPRINT[s.kind];
+    const reach = box ? Math.hypot(box[0], box[1]) * s.scale : s.r;
+    if ((nx - s.x) ** 2 + (nz - s.z) ** 2 > (reach + 4) ** 2 || Math.abs(c.y - s.y) > 6 * s.scale) continue;
+    const fs = Math.sin(c.yaw);
+    const fc = Math.cos(c.yaw);
+    for (const l of [CAR.probe, -CAR.probe]) {
+      const dx = nx + fs * l - s.x;
+      const dz = nz + fc * l - s.z;
+      const over = box ? wallOverlap(dx, dz, s.rot, box[0] * s.scale, box[1] * s.scale) : postOverlap(dx, dz, s.r);
+      if (over <= 0) continue;
+      nx += N.x * over;
+      nz += N.z * over;
+      c.x = nx;
+      c.z = nz;
+      const px = nx + fs * l - N.x * CAR.probeRadius;
+      const pz = nz + fc * l - N.z * CAR.probeRadius;
+      const v = strike(c, px, pz, N.x, N.z, 0.25, 0.3);
+      if (v > 2.5 && v > (ev.hit?.v ?? 0)) ev.hit = { v, x: px, y: c.y + 0.6, z: pz };
     }
   }
 
@@ -400,5 +489,7 @@ export function respawn(c: CarState, track: Track) {
   c.driftTime = 0;
   c.driftLevel = 0;
   c.respawnTime = 0;
+  c.slide = 0;
+  c.stun = 0;
   c.shieldTime = Math.max(c.shieldTime, 1.5); // brief protection after respawn
 }

@@ -190,9 +190,22 @@ export class Input {
     this.touchRoot = null;
     this.touchButtons.clear();
     this.touchAxes = { throttle: 0, brake: 0, moveX: 0 };
-    if (!this.layout || !this.touchWanted()) return;
+    const show = !!(this.layout && this.touchWanted());
+    document.documentElement.classList.toggle('touch-ui', show);
+    if (!show || !this.layout) return;
     const root = document.createElement('div');
     root.className = 'touch-controls';
+    const pauseBtn = document.createElement('button');
+    pauseBtn.className = 'touch-pause';
+    pauseBtn.type = 'button';
+    pauseBtn.setAttribute('aria-label', 'Menu');
+    pauseBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="2.5" width="3.5" height="11" rx="1"/><rect x="9.5" y="2.5" width="3.5" height="11" rx="1"/></svg>';
+    pauseBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (e.pointerType === 'touch') this.lastDevice = 'touch';
+      this.latched.add('pause');
+    });
+    root.appendChild(pauseBtn);
     if (this.layout.steer) {
       const pad = document.createElement('div');
       pad.className = 'touch-steer';
@@ -203,9 +216,15 @@ export class Input {
         const r = pad.getBoundingClientRect();
         const x = ((e.clientX - r.left) / r.width) * 2 - 1;
         this.touchAxes.moveX = clamp1(x * 1.3);
-        knob.style.transform = `translateX(${this.touchAxes.moveX * (r.width / 2 - 30)}px)`;
+        knob.style.transform = `translateX(${this.touchAxes.moveX * (r.width / 2 - 28)}px)`;
       };
-      pad.addEventListener('pointerdown', (e) => { pointer = e.pointerId; pad.setPointerCapture(e.pointerId); move(e); });
+      pad.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        if (e.pointerType === 'touch') this.lastDevice = 'touch';
+        pointer = e.pointerId;
+        pad.setPointerCapture(e.pointerId);
+        move(e);
+      });
       pad.addEventListener('pointermove', (e) => { if (e.pointerId === pointer) move(e); });
       const end = (e: PointerEvent) => {
         if (e.pointerId !== pointer) return;
@@ -221,17 +240,27 @@ export class Input {
     btns.className = 'touch-buttons';
     for (const def of this.layout.buttons) {
       const b = document.createElement('button');
+      b.type = 'button';
       b.className = `touch-btn${def.big ? ' big' : ''}`;
       b.textContent = def.label;
-      const press = (down: boolean) => {
+      const active = new Set<number>();
+      const sync = () => {
+        const down = active.size > 0;
         if (def.action === 'throttle' || def.action === 'brake') this.touchAxes[def.action] = down ? 1 : 0;
         else if (down) this.touchButtons.add(def.action);
         else this.touchButtons.delete(def.action);
         b.classList.toggle('active', down);
       };
-      b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); press(true); });
-      b.addEventListener('pointerup', () => press(false));
-      b.addEventListener('pointercancel', () => press(false));
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        if (e.pointerType === 'touch') this.lastDevice = 'touch';
+        b.setPointerCapture(e.pointerId);
+        active.add(e.pointerId);
+        sync();
+      });
+      const up = (e: PointerEvent) => { active.delete(e.pointerId); sync(); };
+      b.addEventListener('pointerup', up);
+      b.addEventListener('pointercancel', up);
       b.addEventListener('contextmenu', (e) => e.preventDefault());
       btns.appendChild(b);
     }

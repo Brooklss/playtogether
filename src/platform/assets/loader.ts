@@ -10,7 +10,7 @@
  * game (or a future art pass) can drop .glb/.ktx2 files into `public/` and
  * load them here.
  */
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { RenderCore } from '../render/renderCore';
 
@@ -20,8 +20,17 @@ export class AssetLoader {
   private cache = new Map<string, Promise<unknown>>();
   private gltfLoader: Promise<import('three/examples/jsm/loaders/GLTFLoader.js').GLTFLoader> | null = null;
   private ktx2Loader: Promise<import('three/examples/jsm/loaders/KTX2Loader.js').KTX2Loader> | null = null;
+  private hdrLoader: Promise<import('three/examples/jsm/loaders/HDRLoader.js').HDRLoader> | null = null;
+  private texLoader: THREE.TextureLoader | null = null;
 
   constructor(private core: RenderCore) {}
+
+  private async getHdr() {
+    if (!this.hdrLoader) {
+      this.hdrLoader = import('three/examples/jsm/loaders/HDRLoader.js').then(({ HDRLoader }) => new HDRLoader());
+    }
+    return this.hdrLoader;
+  }
 
   private async getKtx2() {
     if (!this.ktx2Loader) {
@@ -66,6 +75,30 @@ export class AssetLoader {
   /** Load (and cache) a KTX2 texture. */
   ktx2(url: string): Promise<THREE.Texture> {
     return this.cached(`ktx2:${url}`, async () => (await this.getKtx2()).loadAsync(BASE + url));
+  }
+
+  /** Load (and cache) an equirectangular .hdr image. */
+  hdr(url: string): Promise<THREE.DataTexture> {
+    return this.cached(`hdr:${url}`, async () => {
+      const tex = await (await this.getHdr()).loadAsync(BASE + url);
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      return tex;
+    });
+  }
+
+  /** Load (and cache) a standard image texture (.jpg/.png/.webp). */
+  texture(url: string, opts: { srgb?: boolean; repeat?: boolean } = {}): Promise<THREE.Texture> {
+    const srgb = opts.srgb ?? true;
+    const repeat = opts.repeat ?? true;
+    return this.cached(`tex:${url}:${srgb}:${repeat}`, async () => {
+      this.texLoader ??= new THREE.TextureLoader();
+      const tex = await this.texLoader.loadAsync(BASE + url);
+      if (repeat) tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      tex.anisotropy = Math.min(8, this.core.renderer.capabilities.getMaxAnisotropy());
+      tex.generateMipmaps = true;
+      return tex;
+    });
   }
 
   /** Load any JSON file from `public/`. */

@@ -1,7 +1,10 @@
-/** Lobby screen: room code/link, players, game + options, chat, ready/start. */
-import { h, copyText } from './dom';
-import { neonBackground } from './background';
+/** Lobby screen: invite friends, see who is here, pick options, start. */
+import { copyText, h } from './dom';
+import { backdrop, gamePicture } from './background';
+import { hasShareSheet, inviteQr, shareInvite, whatsappLink } from './invite';
+import { icon } from './icons';
 import type { ChatMessage, LobbyState, RoomSession } from '../net/session';
+import type { TransportStatus } from '../net/transport';
 import type { GameModule, GameOptionDef, GameOptions } from '../types';
 
 export interface LobbyActions {
@@ -16,33 +19,61 @@ export class LobbyScreen {
   private gameEl = h('div', { class: 'col' });
   private chatLog = h('div', { class: 'chat-log' });
   private actionsEl = h('div', { class: 'lobby-actions' });
-  private headStatus = h('span', { class: 'muted' });
+  private statusEl = h('span', { class: 'net-chip' });
+  private bg: ReturnType<typeof backdrop>;
+  private pingTimer: ReturnType<typeof setInterval>;
 
   constructor(root: HTMLElement, private session: RoomSession, private games: GameModule[], a: LobbyActions, private solo: boolean) {
-    const link = inviteLink(session.code);
-    const chatInput = h('input', { type: 'text', placeholder: 'Say something…', maxLength: 200 });
+    const code = session.code;
+    this.bg = backdrop(games, session.state.gameId);
+    const chatInput = h('input', { type: 'text', placeholder: 'Message', 'aria-label': 'Chat message', maxLength: 200, autocomplete: 'off' });
     const sendChat = () => { session.chat(chatInput.value); chatInput.value = ''; };
     chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChat(); });
 
-    this.el = h('div', { class: 'screen lobby-screen' },
-      neonBackground(),
+    const qr = h('div', { class: 'qr-slot' });
+    if (!solo) void inviteQr(code).then((el) => qr.replaceChildren(el), () => {});
+    const copy = async (text: string, done: string) => a.toast((await copyText(text)) ? done : text);
+
+    this.el = h('div', { class: `screen lobby-screen${solo ? ' solo' : ''}` },
+      this.bg.el,
+      h('header', { class: 'topbar' },
+        h('button', { class: 'ghost', onclick: () => a.leave() }, icon('back'), solo ? 'Back' : 'Leave'),
+        h('div', { class: 'grow' }),
+        solo ? null : this.statusEl,
+        h('button', { class: 'icon-btn', title: 'Settings', 'aria-label': 'Settings', onclick: () => a.settings() }, icon('gear')),
+      ),
       h('div', { class: 'lobby' },
-        h('div', { class: 'panel lobby-head' },
-          solo ? h('b', { style: 'font-size:22px' }, 'Solo practice') : h('div', {}, h('div', { class: 'muted', style: 'font-size:12px' }, 'ROOM CODE'), h('div', { class: 'room-code' }, session.code)),
-          solo ? null : h('button', { class: 'blue', onclick: async () => a.toast((await copyText(link)) ? 'Invite link copied! Send it to your friends.' : link) }, '🔗 Copy invite link'),
-          solo ? null : h('button', { onclick: async () => a.toast((await copyText(session.code)) ? 'Code copied' : session.code) }, 'Copy code'),
-          h('div', { class: 'grow' }), this.headStatus,
-          h('button', { onclick: () => a.settings() }, '⚙'),
-          h('button', { class: 'ghost', onclick: () => a.leave() }, solo ? 'Back' : 'Leave'),
+        solo ? null : h('section', { class: 'panel invite' },
+          h('div', { class: 'invite-main' },
+            h('h2', {}, 'Invite your friends'),
+            h('p', { class: 'muted' }, 'They open the link and land right here.'),
+            h('div', { class: 'invite-buttons' },
+              h('button', { class: 'primary', onclick: () => void shareInvite(code, a.toast) }, icon(hasShareSheet() ? 'share' : 'link'), hasShareSheet() ? 'Share link' : 'Copy link'),
+              h('a', { class: 'btn', href: whatsappLink(code), target: '_blank', rel: 'noopener' }, icon('chat'), 'WhatsApp'),
+            ),
+            h('button', { class: 'code-line', title: 'Copy the code', onclick: () => void copy(code, 'Code copied') },
+              h('span', {}, 'or tell them the code'), h('b', { class: 'room-code' }, code)),
+          ),
+          qr,
         ),
-        h('div', { class: 'panel' }, h('h3', {}, 'Players'), this.playersEl),
-        h('div', { class: 'panel' }, this.gameEl, this.actionsEl),
-        h('div', { class: 'panel chat' }, h('h3', {}, 'Chat'), this.chatLog, h('div', { class: 'chat-form' }, chatInput, h('button', { onclick: sendChat }, 'Send'))),
+        h('section', { class: 'panel players' }, h('h3', {}, solo ? 'You' : 'Players'), this.playersEl),
+        h('section', { class: 'panel setup' }, this.gameEl, this.actionsEl),
+        solo ? null : h('section', { class: 'panel chat' }, h('h3', {}, 'Chat'), this.chatLog, h('div', { class: 'chat-form' }, chatInput, h('button', { onclick: sendChat }, 'Send'))),
       ),
     );
     root.appendChild(this.el);
     for (const m of session.chatLog) this.addChat(m);
+    this.setStatus(session.transport.status?.() ?? { state: 'online', relays: 1, peers: 0 });
     this.update(session.state);
+    this.pingTimer = setInterval(() => {
+      if (this.el.isConnected) void this.showPings();
+      else clearInterval(this.pingTimer);
+    }, 1500);
+  }
+
+  setStatus(s: TransportStatus) {
+    this.statusEl.className = `net-chip ${s.state}`;
+    this.statusEl.textContent = s.state === 'online' ? 'Online' : s.state === 'offline' ? 'No connection, retrying' : 'Connecting';
   }
 
   addChat(m: ChatMessage) {
@@ -53,47 +84,55 @@ export class LobbyScreen {
     this.chatLog.scrollTop = this.chatLog.scrollHeight;
   }
 
+  /** Small connection label behind each player's name. */
+  private async showPings() {
+    const t = this.session.transport;
+    for (const el of this.playersEl.querySelectorAll<HTMLElement>('[data-ping]')) {
+      const ms = await t.ping(el.dataset.ping!);
+      if (ms < 0) continue;
+      el.textContent = `${Math.round(ms)} ms`;
+      el.title = t.pathOf?.(el.dataset.ping!) === 'relay' ? 'Connected through a relay' : 'Connected directly';
+      el.className = `ping ${ms < 90 ? 'good' : ms < 220 ? 'ok' : 'slow'}`;
+    }
+  }
+
   update(s: LobbyState) {
     const ses = this.session;
     const isHost = ses.isHost;
     const game = this.games.find((g) => g.id === s.gameId) ?? this.games[0];
-    this.headStatus.textContent = isHost ? (this.solo ? '' : 'You are the host') : '';
+    this.bg.show(game.id);
 
     // Players
-    this.playersEl.replaceChildren(...[...s.players].sort((a, b) => a.joinOrder - b.joinOrder).map((p) =>
-      h('div', { class: 'player' },
-        h('span', { class: 'dot', style: `background:${p.color}` }),
-        h('span', { class: 'name' }, p.name, p.id === ses.selfId ? h('span', { class: 'muted' }, ' (you)') : null),
-        p.isHost ? h('span', { class: 'badge host' }, 'HOST') : h('span', { class: `badge${p.ready ? ' ready' : ''}` }, p.ready ? 'READY' : 'NOT READY'),
-        isHost && p.id !== ses.selfId ? h('button', { class: 'small ghost', title: 'Remove player', onclick: () => ses.kick(p.id) }, '✕') : null,
-      )),
-    h('div', { class: 'muted', style: 'font-size:12px;margin-top:6px' }, `${s.players.length}/${game.maxPlayers} players${this.solo ? '' : ' · empty slots can be filled with bots'}`));
+    const free = Math.max(0, game.maxPlayers - s.players.length);
+    this.playersEl.replaceChildren(
+      ...[...s.players].sort((a, b) => a.joinOrder - b.joinOrder).map((p) =>
+        h('div', { class: 'player' },
+          h('span', { class: 'dot', style: `--c:${p.color}` }),
+          h('span', { class: 'name' }, p.name, p.id === ses.selfId ? h('span', { class: 'muted' }, ' (you)') : null),
+          p.id !== ses.selfId ? h('span', { class: 'ping', 'data-ping': p.id }) : null,
+          p.isHost && !this.solo ? h('span', { class: 'badge' }, 'Host') : null,
+          isHost && p.id !== ses.selfId ? h('button', { class: 'small ghost', title: `Remove ${p.name}`, 'aria-label': `Remove ${p.name}`, onclick: () => ses.kick(p.id) }, '✕') : null,
+        )),
+      free && !this.solo ? h('div', { class: 'player empty' }, `${free} open ${free === 1 ? 'seat' : 'seats'}`) : '',
+    );
+    void this.showPings();
 
     // Game + options
-    const gameSelect = h('select', { disabled: !isHost, onchange: () => ses.configure(gameSelect.value, defaultsFor(this.games.find((g) => g.id === gameSelect.value)!)) },
-      ...this.games.map((g) => h('option', { value: g.id, selected: g.id === game.id }, g.name)));
     const opts = { ...defaultsFor(game), ...s.options };
-    const thumb = h('div', { class: 'game-thumb', style: `background:${game.thumbnail}` });
-    if (game.art) thumb.innerHTML = game.art;
     this.gameEl.replaceChildren(
-      thumb,
-      h('div', { class: 'row' }, h('h2', { class: 'grow', style: 'margin:0' }, game.name), gameSelect),
-      h('div', { class: 'muted' }, game.tagline),
+      h('div', { class: 'game-tabs', role: 'radiogroup', 'aria-label': 'Game' }, ...this.games.map((g) =>
+        h('button', {
+          class: `game-card small${g === game ? ' on' : ''}`, role: 'radio', 'aria-checked': String(g === game), disabled: !isHost && g !== game,
+          onclick: () => { if (isHost && g !== game) ses.configure(g.id, defaultsFor(g)); },
+        }, gamePicture(g, true), h('span', { class: 'game-card-text' }, h('b', {}, g.name))))),
       h('div', { class: 'options' }, ...game.options.map((o) => optionControl(o, opts, isHost, (v) => ses.configure(game.id, { ...opts, [o.key]: v })))),
-      ...(isHost ? [] : [h('div', { class: 'note' }, 'The host chooses the game and options.')]),
     );
 
-    // Actions
-    const others = s.players.filter((p) => !p.isHost);
-    const readyCount = others.filter((p) => p.ready).length;
-    const me = ses.self;
-    if (isHost) {
-      const allReady = readyCount === others.length;
-      this.actionsEl.replaceChildren(h('button', { class: 'primary big', onclick: () => ses.startGame() },
-        allReady ? 'Start game' : `Start anyway (${readyCount}/${others.length} ready)`));
-    } else {
-      this.actionsEl.replaceChildren(h('button', { class: me?.ready ? 'big' : 'primary big', onclick: () => ses.setReady(!me?.ready) }, me?.ready ? 'Not ready' : "I'm ready!"));
-    }
+    // Start
+    const host = s.players.find((p) => p.isHost);
+    this.actionsEl.replaceChildren(isHost
+      ? h('button', { class: 'primary big', onclick: () => ses.startGame() }, icon('play'), s.players.length > 1 || this.solo ? 'Start' : 'Start now, friends can join later')
+      : h('div', { class: 'waiting' }, `Waiting for ${host?.name ?? 'the host'} to start`));
   }
 }
 
@@ -105,27 +144,21 @@ export function defaultsFor(game: GameModule): GameOptions {
 
 function optionControl(def: GameOptionDef, opts: GameOptions, editable: boolean, set: (v: string | number | boolean) => void) {
   const value = opts[def.key];
-  let control: HTMLElement;
+  let choices: [string, string][];
+  let parse: (v: string) => string | number | boolean = (v) => v;
   if (def.type === 'select') {
-    const sel = h('select', { disabled: !editable, onchange: () => set(sel.value) }, ...def.choices.map((c) => h('option', { value: c.value, selected: c.value === value }, c.label)));
-    control = sel;
+    choices = def.choices.map((c) => [String(c.value), c.label]);
+    const numeric = def.choices.every((c) => typeof c.value === 'number');
+    if (numeric) parse = Number;
   } else if (def.type === 'number') {
-    const sel = h('select', { disabled: !editable, onchange: () => set(Number(sel.value)) });
-    for (let v = def.min; v <= def.max; v += def.step ?? 1) sel.appendChild(h('option', { value: v, selected: v === value }, String(v)));
-    control = sel;
+    choices = [];
+    for (let v = def.min; v <= def.max; v += def.step ?? 1) choices.push([String(v), String(v)]);
+    parse = Number;
   } else {
-    const sel = h('select', { disabled: !editable, onchange: () => set(sel.value === 'true') }, h('option', { value: 'true', selected: value === true }, 'On'), h('option', { value: 'false', selected: value === false }, 'Off'));
-    control = sel;
+    choices = [['true', 'On'], ['false', 'Off']];
+    parse = (v) => v === 'true';
   }
-  return h('div', { class: 'opt' }, h('label', {}, def.label), control);
-}
-
-export function inviteLink(code: string): string {
-  const url = new URL(location.href);
-  url.search = '';
-  url.hash = '';
-  url.searchParams.set('room', code);
-  const net = new URLSearchParams(location.search).get('net');
-  if (net) url.searchParams.set('net', net);
-  return url.toString();
+  const sel = h('select', { disabled: !editable, onchange: () => set(parse(sel.value)) },
+    ...choices.map(([v, label]) => h('option', { value: v, selected: v === String(value) }, label)));
+  return h('label', { class: 'field' }, h('span', {}, def.label), sel);
 }

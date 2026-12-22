@@ -2,112 +2,70 @@
 
 ## The short version
 
-* There is **no game server**. The players' browsers talk to each other
-  directly over **WebRTC**, the same technology video-call websites use.
-* To *find* each other, browsers post short encrypted "who's in room X?"
-  messages on free public **Nostr relays** (handled by the
-  [Trystero](https://github.com/dmotz/trystero) library). After that, game
-  traffic flows directly between players.
-* One player is the **host**: the room creator at first. The host's browser
-  runs the real game. Everyone else sends button presses to the host and gets
-  20 updates a second back.
-* If the host leaves, the player who has been in the room longest becomes the
-  new host automatically, and the race continues.
+* There is **no game server**. Players' browsers connect directly over **WebRTC** whenever possible, and automatically fall back to free public **MQTT-over-WebSocket relays** whenever direct peer-to-peer is blocked.
+* **Fast, reliable joining:** every browser opens secure WebSockets to three public MQTT relays (`broker.hivemq.com`, `broker.emqx.io`, `test.mosquitto.org` — see `src/platform/net/wire.ts`). Friends land in the lobby about a second after opening an invite link, even on mobile data or school/office Wi-Fi.
+* **Privacy:** the room code is stretched with PBKDF2 (SHA-256, 60,000 iterations) into a scrambled topic name and an **AES-GCM 256-bit key**. Everything sent through a relay is encrypted; relays only see scrambled bytes on a scrambled topic.
+* **Automatic upgrade & fallback:** in the background, each pair of players negotiates a direct **WebRTC** DataChannel (`src/platform/net/onlineTransport.ts`). Once direct works, traffic switches over seamlessly for lower ping. If direct is blocked or drops, traffic automatically rides the relay without kicking anyone. Important messages are numbered and acknowledged so nothing is lost during switches or brief dropouts.
+* **Host authority & migration:** one player is the **host** (the room creator at first). The host runs the real game simulation; everyone else sends inputs and gets 20 snapshots a second back. If the host leaves, the longest-connected player becomes host automatically and the race carries on.
+* **Open-link resilience:** if a friend opens an invite link before anyone else is there, they open the room automatically; if two hosts ever meet after a brief offline split, both apply the same deterministic `outranks()` rule (`src/platform/net/session.ts`) to merge into one room.
 
 ## Traffic
 
 | What | How often | Size |
 |---|---|---|
-| Inputs, client → host | ~30 messages/s (2 inputs each) | ~11 bytes each |
-| Snapshot, host → each client | 20/s | ~0.5–0.9 KB (8 karts + items) |
-| Lobby/chat/votes | on change | small JSON |
+| Inputs, client → host | ~30 messages/s (batched with overlap) | ~11–75 bytes |
+| Snapshot, host → each client | 20/s direct (~16/s rate-limited over relay) | ~0.6–1.0 KB (8 cars + items) |
+| Lobby/chat/votes | on change + 4 s heartbeat | small JSON |
 
-A client downloads about **10–18 KB/s**. A full 8-player room costs the host
-about **120 KB/s (~1 Mbit/s)** upload. Ordinary home internet handles that easily.
+A client downloads roughly **12–20 KB/s**. A full 8-player room costs the host around **130 KB/s (~1 Mbit/s)** upload.
 
 ## Smoothness tricks
 
-* **Client prediction:** your own kart reacts instantly on your screen. When the
-  host's update arrives, your browser replays the inputs the host hasn't seen
-  yet and blends away any small difference. Press **F3** to see the average
-  correction; it's normally under half a metre.
-* **Interpolation:** other karts are drawn about 110 ms in the past, between two
-  real updates, so they move smoothly even when packets arrive unevenly.
-* **Background tabs:** browsers stop drawing hidden tabs. If the host switches
-  to another tab, a tiny background worker keeps the game running for everyone.
+* **Client prediction:** your own car reacts immediately on screen. When the host's snapshot arrives, your browser replays unacknowledged inputs and smoothly blends away any small difference. Press **F3** to see average prediction error and connection path (`direct` or `relay`).
+* **Adaptive interpolation:** rival cars are drawn slightly in the past (100–320 ms, adapting automatically to packet jitter) between snapshots so they glide smoothly even over uneven mobile connections.
+* **Background tabs:** browsers throttle timers and pause `requestAnimationFrame` in hidden tabs. A tiny Web Worker ticker (`src/platform/net/steadyTimer.ts` and `src/platform/app.ts`) keeps both simulation and networking alive if the host switches tabs.
 
 ## Cheating
 
-The host decides everything: positions, laps, items, hits. Clients only send
-inputs, and the host clamps them (steering −1…1, one item use per press, and so
-on), so a modified client can't teleport or give itself items. The host
-*could* cheat, since it is just another browser. That's normal for free
-peer-to-peer games among friends. Don't use this for competitive play with
-strangers.
+The host decides everything: positions, laps, items, hits. Clients only send inputs, and the host clamps and validates them (`decodeInputs` in `src/games/racing/net/protocol.ts`), so a modified client cannot teleport or spawn items. The host *could* cheat since it is just another browser — normal for free peer-to-peer games among friends.
 
-## When players can't connect (blocked peer-to-peer)
+## Strict networks & optional TURN relay
 
-Most home networks work. Some don't: strict company or school networks, some
-mobile carriers, and "symmetric NAT" routers. In those cases two players can
-see each other in the matchmaking step but can't open a direct connection.
+Because traffic falls back to encrypted HTTPS/WSS MQTT relays automatically, **players behind strict school/office firewalls or symmetric NAT can still join and play with zero setup**.
 
-What the game does:
-
-* It shows a clear message: "Couldn't connect directly to a player…".
-* *Settings (⚙) → Network →* **Test my network** checks whether your network allows
-  peer-to-peer (it looks for a public STUN address).
-
-The fix is a **TURN relay server**, which forwards the traffic when a direct
-connection is impossible. Free options (checked December 2026; limits change,
-so look again before relying on them):
+* *Settings (⚙) → Network →* **Test my network** checks whether your network allows direct WebRTC connections (`checkNatTraversal()`).
+* If you want lower latency than the public MQTT relays on strict networks, you can optionally configure a **TURN relay server** (which forwards WebRTC traffic directly):
 
 | Service | Free allowance | What happens if you go over |
 |---|---|---|
-| **Metered "Open Relay"** (recommended) | 20 GB/month, needs a free account | Hard cap: the relay stops working until next month. **No bill.** |
-| Cloudflare Realtime TURN | 1,000 GB/month | Billed $0.05/GB beyond that, so it needs a payment method on file. Not "100 % free". |
+| **Metered "Open Relay"** (recommended) | 20 GB/month, free account | Hard cap: TURN stops until next month; built-in MQTT relay fallback keeps working. **No bill.** |
+| Cloudflare Realtime TURN | 1,000 GB/month | Billed $0.05/GB beyond that (requires a payment method on file). |
 
-How much is 20 GB? Only players who *need* the relay use it, at roughly
-15 KB/s each: about 3.5 MB per player per 4-minute race. 20 GB is roughly
-**5,000 relayed player-races a month**.
-
-### Adding a TURN relay
+### Adding an optional TURN relay
 
 1. Sign up free at https://www.metered.ca/tools/openrelay/ and create an app.
-2. In its dashboard, copy the TURN **URL**, **username** and **credential**.
-   Use the `turns:` / port 443 one if offered; it gets through the most
-   firewalls.
+2. Copy the TURN **URL** (prefer `turns:` on port 443), **username**, and **credential**.
 3. Either:
-   * **Per player:** paste them into *Settings (⚙) → Network → TURN fields*.
-     They're stored only in that browser. Or:
-   * **For everyone:** in your GitHub repository, go to *Settings → Secrets and
-     variables → Actions → Variables* and add `VITE_TURN_URL`,
-     `VITE_TURN_USERNAME` and `VITE_TURN_CREDENTIAL`, then re-run the deploy.
-     They get built into the site.
+   * **Per player:** paste them into *Settings (⚙) → Network → TURN fields* (saved only in that browser). Or:
+   * **For everyone:** in your GitHub repository, go to *Settings → Secrets and variables → Actions → Variables* and add `VITE_TURN_URL`, `VITE_TURN_USERNAME`, and `VITE_TURN_CREDENTIAL`, then re-run the deploy.
 
-> ⚠️ Anything built into a public website can be read by anyone. Someone could
-> copy the credentials and use up your 20 GB. With Metered's hard cap, the
-> worst case is that the relay stops for the rest of the month. You can't get a
-> bill.
+> ⚠️ Anything built into a public static site can be read by anyone. With Metered's hard monthly cap, the worst case is that the TURN relay pauses until next month — built-in relay fallback still works and you cannot get billed.
 
 ## Other limits to know
 
-* **Public Nostr relays** are run by volunteers. If several are down at once,
-  finding players can take longer or fail ("Matchmaking relays are unreachable").
-  Trying again usually works.
-* **8 players max per room.** The host uploads to everyone, so a weak host
-  connection limits the room.
-* **Testing on one computer:** add `?net=local` to the address to connect tabs
-  of the same browser without the internet.
+* **Public MQTT relays** are shared community brokers. PlayTogether connects to three simultaneously so one outage doesn't break rooms, though heavy public load can occasionally raise relay latency.
+* **8 players max per room.** The host uploads to everyone, so a weak host uplink limits the room.
+* **Testing on one computer:** add `?net=local` to the URL to connect tabs of the same browser via `BroadcastChannel` without using the internet.
 
 ## Code map
 
-* `src/platform/net/transport.ts`: the swappable transport interface.
-* `src/platform/net/trysteroTransport.ts`: WebRTC + Nostr (online).
+* `src/platform/net/transport.ts`: swappable `Transport` interface.
+* `src/platform/net/onlineTransport.ts`: encrypted MQTT relay + WebRTC DataChannel transport with reliable/unreliable streams and automatic failover.
+* `src/platform/net/wire.ts`: minimal MQTT 3.1.1-over-WebSocket client (`MqttWire`) and parser.
+* `src/platform/net/steadyTimer.ts`: Web Worker interval timer that does not pause in hidden tabs.
 * `src/platform/net/broadcastTransport.ts`: same-browser tabs (`?net=local`).
 * `src/platform/net/memoryTransport.ts`: solo play and automated tests.
-* `src/platform/net/session.ts`: room, lobby, chat, host migration, reconnect.
-* `src/games/racing/net/protocol.ts`: the racing game's binary messages.
+* `src/platform/net/session.ts`: room lifecycle, lobby sync, chat, host migration, reconnect, and split-host merging.
+* `src/games/racing/net/protocol.ts`: Turbo Trails binary input & snapshot codec.
 
-To switch to a different service (e.g. PeerJS or your own WebSocket server),
-write one new class implementing `Transport` and return it from
-`makeTransport()` in `src/platform/app.ts`.
+To swap to another transport (e.g. your own WebSocket server), implement `Transport` and return it from `makeTransport()` in `src/platform/app.ts`.

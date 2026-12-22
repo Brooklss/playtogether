@@ -13,6 +13,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { PRESETS, detectQuality, gpuName, lowerQuality, type QualityPreset } from './quality';
 import { SpeedBlurShader } from './speedBlurShader';
+import { FilmPipeline, type FinishLook, type MovingBody } from './film';
 import { StatsOverlay } from './stats';
 import type { QualityName, Settings } from '../storage';
 
@@ -48,6 +49,10 @@ export class RenderCore {
   /** Speed effect strength 0..1 (set by games every frame). */
   speedEffect = 0;
   bloomStrength = 0.45;
+  /** Film look (motion blur, grading…). Set before `setView`; null = plain. */
+  finish: FinishLook | null = null;
+  /** What motion blur should keep sharp. */
+  movingBodies: MovingBody[] = [];
 
   private scene: THREE.Scene | null = null;
   private camera: THREE.PerspectiveCamera | null = null;
@@ -56,6 +61,7 @@ export class RenderCore {
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private blurPass: ShaderPass | null = null;
+  private film: FilmPipeline | null = null;
   private materialHook: MaterialHook | null = null;
   private envCache = new Map<string, THREE.Texture>();
   private pmrem: THREE.PMREMGenerator;
@@ -88,7 +94,7 @@ export class RenderCore {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
 
     this.stats = new StatsOverlay(container);
@@ -152,6 +158,11 @@ export class RenderCore {
     this.materialHook = hook;
   }
 
+  /** Apply the active lighting hook (e.g. CSM) to externally loaded materials. */
+  patchMaterial(m: THREE.Material) {
+    this.materialHook?.setupMaterial(m);
+  }
+
   setView(scene: THREE.Scene | null, camera: THREE.PerspectiveCamera | null, split: THREE.PerspectiveCamera[] | null = null) {
     this.scene = scene;
     this.camera = camera;
@@ -203,12 +214,29 @@ export class RenderCore {
     return tex;
   }
 
+  /** Pre-filtered IBL environment map from a loaded equirectangular HDR texture. */
+  hdriEnvironment(hdr: THREE.Texture, key: string): THREE.Texture | null {
+    if (!this.preset.envReflections) return null;
+    const cacheKey = `hdr:${key}`;
+    const cached = this.envCache.get(cacheKey);
+    if (cached) return cached;
+    const tex = this.pmrem.fromEquirectangular(hdr).texture;
+    this.envCache.set(cacheKey, tex);
+    return tex;
+  }
+
   private buildComposer() {
     this.composer?.dispose();
     this.composer = null;
     this.bloomPass = null;
     this.blurPass = null;
+    this.film?.dispose();
+    this.film = null;
     const p = this.preset;
+    if (this.finish && this.scene && this.camera && !this.split && p.name !== 'low') {
+      this.film = new FilmPipeline(p.speedBlur ? this.finish : { ...this.finish, motionBlur: 0 }, { samples: Math.max(2, p.msaa), bloom: true });
+      return;
+    }
     const usePost = p.bloom || p.ao || p.speedBlur || p.msaa > 0;
     if (!usePost || !this.scene || !this.camera) return;
 
@@ -227,6 +255,10 @@ export class RenderCore {
     }
     if (p.bloom) {
       this.bloomPass = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), this.bloomStrength, 0.5, 0.85);
+      // The sun mirrored in chrome is brighter than the image format can hold;
+      // unclamped, one such pixel would turn the whole picture black.
+      const bright = this.bloomPass.materialHighPassFilter;
+      bright.fragmentShader = bright.fragmentShader.replace('texture2D( tDiffuse, vUv );', 'clamp( texture2D( tDiffuse, vUv ), 0.0, 40.0 );');
       composer.addPass(this.bloomPass);
     }
     if (p.speedBlur) {
@@ -243,6 +275,10 @@ export class RenderCore {
     const dpr = Math.min(devicePixelRatio || 1, this.preset.maxPixelRatio) * this.scale;
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, true);
+    if (this.film) {
+      const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+      this.film.setSize(s.x, s.y);
+    }
     if (this.composer) {
       this.composer.setPixelRatio(dpr);
       this.composer.setSize(w, h);
@@ -278,18 +314,38 @@ export class RenderCore {
     return innerWidth >= innerHeight;
   }
 
+  /**
+   * Prepare all shaders in the background while a loading screen shows. They
+   * must be built for the image they will draw into, or they are built twice.
+   */
+  async compile(scene: THREE.Scene, camera: THREE.Camera) {
+    const before = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.film?.target ?? this.composer?.readBuffer ?? null);
+    const ready = this.renderer.compileAsync(scene, camera);
+    this.renderer.setRenderTarget(before);
+    await ready;
+  }
+
+  /** Set while a loading screen covers everything: half-built scenes aren't drawn. */
+  hold = false;
+
   /** Draw one frame. `dt` in seconds is used for dynamic resolution. */
   render(dt: number) {
-    if (!this.scene || !this.camera) return;
+    if (!this.scene || !this.camera || this.hold) return;
+    // Adjust resolution / preset BEFORE drawing so resizing never clears a finished frame.
+    this.trackPerformance(dt);
     if (this.blurPass) {
       this.blurPass.uniforms.strength.value = this.speedEffect;
       this.blurPass.enabled = this.speedEffect > 0.02;
     }
     if (this.bloomPass) this.bloomPass.strength = this.bloomStrength;
-    if (this.composer) this.composer.render(dt);
+    if (this.film) {
+      this.film.speed = this.speedEffect;
+      this.film.bodies = this.movingBodies;
+      this.film.render(this.renderer, this.scene, this.camera, dt);
+    } else if (this.composer) this.composer.render(dt);
     else if (this.split) drawSplit(this.renderer, null, this.scene, this.split, this.splitRects());
     else this.renderer.render(this.scene, this.camera);
-    this.trackPerformance(dt);
     const info = this.renderer.info.render;
     this.stats.frame(dt, {
       'draw calls': info.calls,

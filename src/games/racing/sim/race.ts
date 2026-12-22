@@ -2,7 +2,7 @@
  * RaceSim: the complete race state and rules. Authoritative on the host.
  * Clients keep a mirror filled from snapshots (see net/protocol.ts).
  */
-import { CAR, NO_INPUT, newCar, stepCar, type CarInput, type CarState } from './car';
+import { CAR, NO_INPUT, newCar, spinBy, stepCar, type CarInput, type CarState } from './car';
 import { botInput, newBotState, type BotState } from './bots';
 import { ENTITY_KINDS, updateEntities, useItem, type Entity } from './items';
 import { POWERUPS, pickPowerup } from '../config/powerups';
@@ -177,7 +177,7 @@ export class RaceSim {
       const ev = stepCar(s.car, input, this.track, dt, scale);
       if (ev.miniTurbo) this.emit('miniturbo', s.index, s.car, ev.miniTurbo);
       if (ev.landed) this.emit('land', s.index, s.car, ev.landed);
-      if (ev.bumped) this.emit('bump', s.index, s.car, ev.bumped);
+      if (ev.hit) this.emit('bump', s.index, ev.hit, ev.hit.v);
       if (ev.respawned) this.emit('respawn', s.index, s.car);
       if (ev.boostPad) this.emit('pad', s.index, s.car);
       this.updateLap(s);
@@ -247,33 +247,50 @@ export class RaceSim {
     s.wrongWay = s.wrongTime > 1.2;
   }
 
+  /**
+   * Car against car. Each car is two circles (nose and tail), so a tap on the
+   * rear corner turns the other car round, just like on a real track.
+   */
   private collideCars() {
-    const r = CAR.radius * 2;
+    const min = CAR.probeRadius * 2;
     for (let i = 0; i < this.slots.length; i++) {
       const a = this.slots[i].car;
       if (a.respawnTime > 0) continue;
       for (let j = i + 1; j < this.slots.length; j++) {
         const b = this.slots[j].car;
-        if (b.respawnTime > 0) continue;
-        const dx = b.x - a.x;
-        const dz = b.z - a.z;
-        const d2 = dx * dx + dz * dz;
-        if (d2 >= r * r || d2 < 1e-6 || Math.abs(a.y - b.y) > 2) continue;
-        const d = Math.sqrt(d2);
-        const nx = dx / d;
-        const nz = dz / d;
-        const push = (r - d) / 2;
+        if (b.respawnTime > 0 || Math.abs(a.y - b.y) > 1.8) continue;
+        if ((b.x - a.x) ** 2 + (b.z - a.z) ** 2 > (min + CAR.probe * 2) ** 2) continue;
+        // Deepest overlap of the four circle pairs.
+        let best = min, nx = 0, nz = 0, px = 0, pz = 0;
+        for (const la of [CAR.probe, -CAR.probe]) for (const lb of [CAR.probe, -CAR.probe]) {
+          const ax = a.x + Math.sin(a.yaw) * la, az = a.z + Math.cos(a.yaw) * la;
+          const dx = b.x + Math.sin(b.yaw) * lb - ax, dz = b.z + Math.cos(b.yaw) * lb - az;
+          const d = Math.hypot(dx, dz);
+          if (d >= best || d < 1e-4) continue;
+          best = d; nx = dx / d; nz = dz / d;
+          px = ax + dx / 2; pz = az + dz / 2;
+        }
+        if (best >= min) continue;
+        const push = (min - best) / 2;
         a.x -= nx * push; a.z -= nz * push;
         b.x += nx * push; b.z += nz * push;
-        const rel = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
-        if (rel < 0) {
-          // Shielded/boosting cars bump harder.
-          const ka = a.shieldTime > 0 && a.boostTime > 0 ? 0.3 : 1;
-          const kb = b.shieldTime > 0 && b.boostTime > 0 ? 0.3 : 1;
-          const imp = -rel * 0.8;
-          a.vx -= nx * imp * ka; a.vz -= nz * imp * ka;
-          b.vx += nx * imp * kb; b.vz += nz * imp * kb;
-          if (imp > 5) this.emit('bump', this.slots[i].index, a, imp);
+        // Closing speed at the point of contact, including rotation.
+        const rax = px - a.x, raz = pz - a.z, rbx = px - b.x, rbz = pz - b.z;
+        const rel = (b.vx + b.yawRate * rbz - a.vx - a.yawRate * raz) * nx + (b.vz - b.yawRate * rbx - a.vz + a.yawRate * rax) * nz;
+        if (rel >= 0) continue;
+        const armA = raz * nx - rax * nz, armB = rbz * nx - rbx * nz;
+        // Shielded and boosting cars shrug it off.
+        const ka = a.shieldTime > 0 && a.boostTime > 0 ? 0.3 : 1;
+        const kb = b.shieldTime > 0 && b.boostTime > 0 ? 0.3 : 1;
+        const imp = (-rel * 1.25) / (ka + kb + (ka * armA * armA + kb * armB * armB) / CAR.inertia);
+        a.vx -= nx * imp * ka; a.vz -= nz * imp * ka;
+        b.vx += nx * imp * kb; b.vz += nz * imp * kb;
+        spinBy(a, (-armA * imp * ka) / CAR.inertia, -rel * ka * 0.7);
+        spinBy(b, (armB * imp * kb) / CAR.inertia, -rel * kb * 0.7);
+        if (-rel > 2.5) {
+          const at = { x: px, y: (a.y + b.y) / 2 + 0.5, z: pz };
+          this.emit('bump', this.slots[i].index, at, -rel);
+          this.emit('bump', this.slots[j].index, at, -rel);
         }
       }
     }

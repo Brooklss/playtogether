@@ -11,7 +11,6 @@ export default defineConfig({
         // Keep three.js in its own long-cached chunk.
         manualChunks(id: string) {
           if (id.includes('node_modules/three')) return 'three';
-          if (id.includes('node_modules/trystero') || id.includes('@trystero-p2p')) return 'net';
           return undefined;
         },
       },

@@ -15,7 +15,7 @@ on demand, so new maps don't slow down the first page load.
    { id: 'my-map', name: 'My Map', description: 'Short blurb.', thumb: 'linear-gradient(160deg,#9cf,#36c)', load: () => json(import('./my-map.json')) },
    ```
 
-   It then appears in the lobby's Track list and in the map vote.
+   It then appears in the lobby's Track list and in the map vote. Optionally add a `720×450` preview image at `public/racing/maps/my-map.webp` (otherwise the card falls back to `thumb`).
 4. Run `npm test`. The tests build every map and check that the road doesn't
    cross itself, that scenery never blocks the road, and that bots can finish
    a lap.
@@ -46,6 +46,9 @@ These use a **fraction of the lap**: `0` is the start line, `0.5` is half way.
 * `boostPads`: `[0.08, 0.62]`.
 * `itemRows`: `[0.18, 0.5, 0.82]` (4 item boxes across the road at each spot).
 * `barriers`: `[[0.27, 0.33]]`, guard rails on both sides between 27 % and 33 %.
+* `lamps` (optional): `{ "every": 70, "offset": 2.2 }`, alternating street lamps along the road.
+* `cones` (optional): `true` places knockable traffic cones on the outside of corners.
+* `frontage` (optional): rows of road-facing buildings along the main loop (see `coastal.json` and `neon.json`).
 * `arches` (optional): `{ "every": 70, "colors": ["#ff3d9a", "#22d3ee"] }`,
   glowing neon arches over the road every 70 m, colours taking turns. They
   also leave a coloured "wet road" reflection on the asphalt.
@@ -115,11 +118,9 @@ More colour options (great for night maps):
 
 ## Using real 3D models (optional)
 
-The built-in maps are fully procedural. To use CC0 models (Kenney, Quaternius,
-Poly Haven):
+Turbo Trails already loads its compact car meshes from `public/racing/cars/`. To add extra CC0/CC-BY models (Kenney, Quaternius, Poly Haven):
 
-1. Put the `.glb` files in `public/models/`.
+1. Put compact `.glb` files in `public/models/` (or process them through a build script like `scripts/build-racing-cars.mjs`).
 2. Load them with `ctx.assets.gltf('models/thing.glb')`.
 
-The loader understands Draco, Meshopt and KTX2 compression. Credit the source
-in `CREDITS.md`.
+The loader understands Draco, Meshopt and KTX2 compression. Credit the source in `CREDITS.md`.

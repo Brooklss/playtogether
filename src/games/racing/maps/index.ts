@@ -17,7 +17,7 @@ export interface MapEntry {
 const json = (p: Promise<{ default: unknown }>) => p.then((m) => m.default as MapDef);
 
 export const MAPS: MapEntry[] = [
-  { id: 'neon', name: 'Neon Bay', description: 'Night-time synthwave city: neon arches, glowing towers, wet streets.', thumb: 'linear-gradient(160deg,#12062e,#6a1a7a 50%,#ff3d9a)', load: () => json(import('./neon.json')) },
+  { id: 'neon', name: 'Neon Bay', description: 'City streets after the rain: neon arches, lit towers, wet asphalt.', thumb: 'linear-gradient(160deg,#12062e,#6a1a7a 50%,#ff3d9a)', load: () => json(import('./neon.json')) },
   { id: 'coastal', name: 'Sunset Coast', description: 'Seaside city streets, beaches and a cliff-top shortcut.', thumb: 'linear-gradient(160deg,#ff9a5a,#ff5fa2 45%,#2e86de)', load: () => json(import('./coastal.json')) },
   { id: 'canyon', name: 'Red Rock Canyon', description: 'Sandstone canyons, big jumps and a dusty dry riverbed.', thumb: 'linear-gradient(160deg,#ffcf7a,#e0703a 50%,#7a2e1d)', load: () => json(import('./canyon.json')) },
   { id: 'snow', name: 'Frostpeak Pass', description: 'Climb snowy mountain switchbacks under towering peaks.', thumb: 'linear-gradient(160deg,#e8f4ff,#8fb8e8 50%,#3a4f7a)', load: () => json(import('./snow.json')) },

@@ -11,17 +11,47 @@ import { Input } from './input/input';
 import { AudioManager } from './audio/audio';
 import { AssetLoader } from './assets/loader';
 import { loadProfile, loadSettings, saveSettings, type Profile, type Settings } from './storage';
-import { FIXED_DT, type GameContext, type GameInstance, type GameModule, type GameNet, type PlayerInfo } from './types';
-import { RoomSession, makeRoomCode, normalizeRoomCode } from './net/session';
+import { FIXED_DT, type GameContext, type GameInstance, type GameModule, type GameNet, type GameOptions, type PlayerInfo } from './types';
+import { RoomSession, makeRoomCode, normalizeRoomCode, type JoinStep } from './net/session';
 import type { Transport } from './net/transport';
 import { MemoryTransport } from './net/memoryTransport';
 import { BroadcastTransport } from './net/broadcastTransport';
-import { TrysteroTransport } from './net/trysteroTransport';
+import { OnlineTransport } from './net/onlineTransport';
 import { renderMenu } from './ui/menu';
 import { LobbyScreen, defaultsFor } from './ui/lobby';
 import { LoadingScreen, Toasts, pauseMenu } from './ui/overlays';
 import { openSettings } from './ui/settings';
+import { shareInvite } from './ui/invite';
 import { h } from './ui/dom';
+
+const JOIN_TEXT: Record<JoinStep, [number, string]> = {
+  connecting: [0.25, 'Connecting…'],
+  offline: [0.25, 'Your internet seems slow or offline. Still trying…'],
+  searching: [0.55, 'Looking for your friends…'],
+  found: [0.85, 'Found them! Joining…'],
+};
+
+/** The room this tab opened, so a refresh brings it back as it was. */
+interface MyRoom {
+  code: string;
+  gameId: string;
+  options: GameOptions;
+}
+const ROOM_KEY = 'pt.room.v1';
+function rememberRoom(r: MyRoom) {
+  try { sessionStorage.setItem(ROOM_KEY, JSON.stringify(r)); } catch { /* storage blocked */ }
+}
+function forgetRoom() {
+  try { sessionStorage.removeItem(ROOM_KEY); } catch { /* storage blocked */ }
+}
+function recallRoom(code: string): MyRoom | null {
+  try {
+    const r = JSON.parse(sessionStorage.getItem(ROOM_KEY) ?? 'null') as MyRoom | null;
+    return r?.code === code ? r : null;
+  } catch {
+    return null;
+  }
+}
 
 export class App {
   readonly settings: Settings = loadSettings();
@@ -45,8 +75,8 @@ export class App {
   private gameModule: GameModule | null = null;
   private gameHandlers = new Map<string, ((data: any, from: string) => void)[]>();
   private gameStarting = false;
+  private entering = false;
   private pauseEl: HTMLElement | null = null;
-  private warnedP2P = false;
 
   private acc = 0;
   private stateAcc = 0;
@@ -131,6 +161,7 @@ export class App {
       create: (id) => void this.enterRoom('create', makeRoomCode(), id),
       solo: (id) => void this.enterRoom('solo', 'SOLO' + Math.floor(Math.random() * 1e6), id),
       join: (code) => void this.enterRoom('join', code, this.lastGameId),
+      select: (id) => { this.lastGameId = id; },
       settings: () => this.openSettings(),
     }));
   }
@@ -155,24 +186,46 @@ export class App {
   private makeTransport(solo: boolean): Transport {
     if (solo) return new MemoryTransport();
     if (this.netParam() === 'local') return new BroadcastTransport();
-    return new TrysteroTransport({ url: this.settings.turnUrl, username: this.settings.turnUsername, credential: this.settings.turnCredential });
+    return new OnlineTransport({ turn: { url: this.settings.turnUrl, username: this.settings.turnUsername, credential: this.settings.turnCredential } });
   }
 
   // ------------------------------------------------------------------ rooms
 
   private async enterRoom(mode: 'create' | 'join' | 'solo', code: string, gameId: string) {
-    this.lastGameId = gameId;
     this.solo = mode === 'solo';
-    const session = new RoomSession(this.makeTransport(this.solo), this.profile, gameId);
+    // Coming back to a room we opened ourselves (page refresh): same settings,
+    // and no need to wait long for another host.
+    const mine = mode === 'join' ? recallRoom(code) : null;
+    const game = this.games.find((g) => g.id === (mine?.gameId ?? gameId)) ?? this.games[0];
+    this.lastGameId = game.id;
+    const session = new RoomSession(this.makeTransport(this.solo), this.profile, game.id);
     this.session = session;
-    this.loading.show(mode === 'join' ? `Joining room ${code}` : mode === 'solo' ? 'Getting ready' : 'Creating room');
-    this.loading.progress(0.3, mode === 'join' ? 'Looking for the host… (this can take up to 20 seconds)' : 'Connecting…');
+    this.entering = true;
+    if (mode !== 'create') {
+      this.loading.show(mode === 'solo' ? 'Getting ready' : 'Joining your friends', mode === 'solo' ? undefined : () => void this.leaveRoom());
+      this.loading.progress(0.15);
+    }
     this.wireSession(session);
     try {
-      const game = this.games.find((g) => g.id === gameId) ?? this.games[0];
-      if (mode === 'join') await session.join(code);
-      else await session.create(code, game.id, defaultsFor(game));
+      if (mode === 'join') {
+        const how = await session.join(code, {
+          aloneMs: mine ? 3500 : 9000,
+          options: mine?.options ?? defaultsFor(game),
+          onStep: (step) => {
+            const [f, text] = JOIN_TEXT[step];
+            this.loading.progress(f, text);
+          },
+        });
+        if (how === 'opened' && !mine) {
+          session.systemChat('You are the first one here. Friends who open the link join you automatically.');
+          this.toast('Nobody is here yet. Your friends will join you automatically.');
+        }
+      } else {
+        await session.create(code, game.id, defaultsFor(game));
+      }
     } catch (e) {
+      if (session !== this.session) return; // cancelled
+      this.entering = false;
       this.loading.hide();
       this.session = null;
       void session.leave();
@@ -180,14 +233,28 @@ export class App {
       this.showMenu();
       return;
     }
-    this.loading.hide();
+    if (session !== this.session) return;
+    this.entering = false;
     if (!this.solo) history.replaceState(null, '', `?room=${code}${this.netParam() ? `&net=${this.netParam()}` : ''}`);
-    if (session.state.phase === 'ingame') void this.startGame();
-    else this.showLobby();
+    if (session.state.phase === 'ingame') {
+      void this.startGame();
+    } else {
+      this.loading.hide();
+      this.showLobby();
+    }
   }
 
   private wireSession(s: RoomSession) {
-    s.onState.on(() => { if (s === this.session) this.lobby?.update(s.state); });
+    s.onState.on(() => {
+      if (s !== this.session) return;
+      this.lobby?.update(s.state);
+      if (s.isHost && !this.solo) rememberRoom({ code: s.code, gameId: s.state.gameId, options: s.state.options });
+    });
+    s.transport.onStatus?.((st) => {
+      if (s !== this.session) return;
+      this.lobby?.setStatus(st);
+      if (st.state === 'offline' && this.lobby) this.toast('No connection. Still trying…', 'warn');
+    });
     s.onChat.on((m) => { if (s === this.session) this.lobby?.addChat(m); });
     s.onPlayerJoin.on((p) => {
       if (s !== this.session) return;
@@ -206,7 +273,7 @@ export class App {
       this.toast(id === s.selfId ? 'The host left — you are the new host' : `The host left — ${p?.name ?? 'someone'} is now hosting`, 'warn');
       this.game?.onHostChanged(id);
     });
-    s.onGameStart.on(() => { if (s === this.session) void this.startGame(); });
+    s.onGameStart.on(() => { if (s === this.session && !this.entering) void this.startGame(); });
     s.onGameEnd.on(() => {
       if (s !== this.session) return;
       this.stopGame();
@@ -217,17 +284,7 @@ export class App {
       this.toast('You were removed from the room (or it is full).', 'error');
       void this.leaveRoom();
     });
-    s.onNetError.on((e) => {
-      if (s !== this.session || this.warnedP2P) return;
-      if (e.code === 'peer-connect-failed') {
-        this.warnedP2P = true;
-        this.toast(e.turnConfigured
-          ? 'Could not connect to a player even through your TURN relay. Check the relay settings.'
-          : "Couldn't connect directly to a player. Your network (or theirs) may block peer-to-peer. Try Settings → Network → Test, or add a TURN relay.", 'error');
-      } else if (e.code === 'relay-failed') {
-        this.toast('Matchmaking relays are unreachable right now. Check your internet connection.', 'warn');
-      }
-    });
+    s.onNetError.on((e) => { if (s === this.session) this.toast(e.message, 'warn'); });
     s.onGameMessage.on((type, data, from) => {
       if (s !== this.session) return;
       if (type === '__state') {
@@ -255,9 +312,11 @@ export class App {
     this.stopGame();
     const s = this.session;
     this.session = null;
-    this.warnedP2P = false;
-    await s?.leave();
+    this.entering = false;
+    this.loading.hide();
+    forgetRoom();
     this.showMenu();
+    await s?.leave();
   }
 
   // ------------------------------------------------------------------ games
@@ -297,6 +356,7 @@ export class App {
     this.lobby = null;
     this.setScreen(null);
     this.loading.show(module.name);
+    const loadShow = this.loading.shows;
     try {
       const factory = await module.load();
       if (s !== this.session) return;
@@ -324,12 +384,13 @@ export class App {
     } catch (e) {
       console.error(e);
       this.toast(`The game failed to start: ${e instanceof Error ? e.message : e}`, 'error');
+      this.loading.hide();
       this.stopGame();
       if (s.isHost) s.endGame();
       else this.showLobby();
     } finally {
       this.gameStarting = false;
-      this.loading.hide();
+      if (this.loading.shows === loadShow) this.loading.hide();
     }
   }
 
@@ -365,6 +426,7 @@ export class App {
     this.pauseEl = pauseMenu(this.ui, {
       resume: () => { this.pauseEl = null; this.input.enabled = true; },
       settings: () => this.openSettings(),
+      invite: s ? () => void shareInvite(s.code, (m) => this.toast(m)) : undefined,
       leave: () => { this.pauseEl = null; void this.leaveRoom(); },
       endGame: () => { this.pauseEl = null; s?.endGame(); },
     }, !!s?.isHost, this.solo ? '' : s?.code ?? '');
@@ -419,7 +481,7 @@ export class App {
       if (draw) game.render(dt, this.acc / FIXED_DT);
       if (s && draw) {
         const st = s.transport.stats();
-        this.core.stats.set('net', `${s.transport.kind} · ${s.isHost ? 'host' : `ping ${Math.round(s.rtt)} ms`} · ↑${(st.sent / 1024).toFixed(0)} KB ↓${(st.received / 1024).toFixed(0)} KB`);
+        this.core.stats.set('net', `${s.isHost ? 'host' : `${s.transport.pathOf?.(s.state.hostId) ?? s.transport.kind} · ping ${Math.round(s.rtt)} ms`} · ↑${(st.sent / 1024).toFixed(0)} KB ↓${(st.received / 1024).toFixed(0)} KB`);
       }
     } else {
       // Keep consuming presses so they don't fire later in-game.

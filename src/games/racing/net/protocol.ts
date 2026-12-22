@@ -11,7 +11,9 @@ import type { CarInput, CarState } from '../sim/car';
 import { EVENT_TYPES, PHASES, type RaceEvent, type RaceSim } from '../sim/race';
 import { ENTITY_KINDS } from '../sim/items';
 
-export const SNAPSHOT_VERSION = 3;
+export const SNAPSHOT_VERSION = 4;
+/** Inputs repeated in every packet, so losing one changes nothing. */
+export const INPUT_WINDOW = 24;
 
 export interface RaceSetup {
   raceId: number;
@@ -53,7 +55,7 @@ export function decodeInputs(bytes: Uint8Array): SeqInput[] {
   const r = new BinReader(bytes);
   if (r.remaining < 3) return [];
   const first = r.u16();
-  const n = Math.min(r.u8(), 16);
+  const n = Math.min(r.u8(), INPUT_WINDOW);
   const out: SeqInput[] = [];
   for (let k = 0; k < n && r.remaining >= 4; k++) {
     const throttle = r.u8() / 255;
@@ -76,7 +78,7 @@ function writeCar(w: BinWriter, c: CarState) {
   w.u8((c.grounded ? 1 : 0) | ((c.driftDir + 1) << 1) | (c.offroad ? 8 : 0));
   w.u8(c.driftLevel);
   w.q16(c.driftTime, 0.001).q16(c.boostTime, 0.001).u8(Math.round(c.boostPower * 100));
-  w.q16(c.spinTime, 0.001).q16(c.shieldTime, 0.001).q16(c.slipTime, 0.001).q16(c.respawnTime, 0.001).q16(c.airTime, 0.001).q16(c.hopTime, 0.001);
+  w.q16(c.spinTime, 0.001).q16(c.shieldTime, 0.001).q16(c.slipTime, 0.001).q16(c.respawnTime, 0.001).q16(c.airTime, 0.001).q16(c.hopTime, 0.001).u8(Math.round(c.slide * 255)).u8(Math.round(c.stun * 250));
   w.u16(c.hint).u16(c.safeIdx).u8(c.path).f32(c.along).f32(c.lateral).f32(c.lastGroundY);
 }
 
@@ -88,7 +90,7 @@ function readCar(r: BinReader, c: CarState) {
   c.offroad = !!(f & 8);
   c.driftLevel = r.u8();
   c.driftTime = r.q16(0.001); c.boostTime = r.q16(0.001); c.boostPower = r.u8() / 100;
-  c.spinTime = r.q16(0.001); c.shieldTime = r.q16(0.001); c.slipTime = r.q16(0.001); c.respawnTime = r.q16(0.001); c.airTime = r.q16(0.001); c.hopTime = r.q16(0.001);
+  c.spinTime = r.q16(0.001); c.shieldTime = r.q16(0.001); c.slipTime = r.q16(0.001); c.respawnTime = r.q16(0.001); c.airTime = r.q16(0.001); c.hopTime = r.q16(0.001); c.slide = r.u8() / 255; c.stun = r.u8() / 250;
   c.hint = r.u16(); c.safeIdx = r.u16(); c.path = r.u8(); c.along = r.f32(); c.lateral = r.f32(); c.lastGroundY = r.f32();
 }
 
@@ -118,7 +120,7 @@ export function encodeSnapshot(sim: RaceSim, raceId: number, eventsSince: number
   }
   const evs = sim.events.filter((e) => e.id > eventsSince).slice(-32);
   w.u8(evs.length);
-  for (const e of evs) w.u32(e.id).u8(EVENT_TYPES.indexOf(e.type)).u8(e.slot).f32(e.x).f32(e.y).f32(e.z).f32(e.v);
+  for (const e of evs) w.u32(e.id).u8(EVENT_TYPES.indexOf(e.type)).u8(e.slot).f32(e.x).q16(e.y + 200, 0.02).f32(e.z).q16(e.v, 0.01);
   return w.finish();
 }
 
@@ -162,6 +164,7 @@ export function applySnapshot(sim: RaceSim, bytes: Uint8Array, raceId: number, o
     const def = r.u8();
     const owner = r.u8();
     ents.push({ id, kind, def, owner, target: -1, x: r.f32(), y: r.f32(), z: r.f32(), yaw: r.f32(), life: r.q16(0.01), age: 1, along: 0 });
+    sim.nextEntityId = Math.max(sim.nextEntityId, id + 1);
   }
   sim.entities = ents;
   const nb = r.u16();
@@ -171,7 +174,8 @@ export function applySnapshot(sim: RaceSim, bytes: Uint8Array, raceId: number, o
   }
   const nev = r.u8();
   for (let k = 0; k < nev; k++) {
-    const e: RaceEvent = { id: r.u32(), type: EVENT_TYPES[r.u8()], slot: r.u8(), x: r.f32(), y: r.f32(), z: r.f32(), v: r.f32(), time: tick };
+    const e: RaceEvent = { id: r.u32(), type: EVENT_TYPES[r.u8()], slot: r.u8(), x: r.f32(), y: r.q16(0.02) - 200, z: r.f32(), v: r.q16(0.01), time: tick };
+    sim.nextEventId = Math.max(sim.nextEventId, e.id + 1);
     onEvent(e);
   }
   return { raceId: rid, tick };
