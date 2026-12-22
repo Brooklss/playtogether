@@ -25,6 +25,8 @@ export interface SlotInfo {
   token: string;
   name: string;
   color: string;
+  /** The car and its parts, packed (see config/cars.ts); missing = a bare car by grid slot. */
+  style?: number;
 }
 
 export interface Slot extends SlotInfo {

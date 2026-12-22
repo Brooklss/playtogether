@@ -3,6 +3,7 @@ import { copyText, h } from './dom';
 import { backdrop, gamePicture } from './background';
 import { hasShareSheet, inviteQr, shareInvite, whatsappLink } from './invite';
 import { icon } from './icons';
+import { getPart } from './looks';
 import type { ChatMessage, LobbyState, RoomSession } from '../net/session';
 import type { TransportStatus } from '../net/transport';
 import type { GameModule, GameOptionDef, GameOptions } from '../types';
@@ -109,6 +110,7 @@ export class LobbyScreen {
         h('div', { class: 'player' },
           h('span', { class: 'dot', style: `--c:${p.color}` }),
           h('span', { class: 'name' }, p.name, p.id === ses.selfId ? h('span', { class: 'muted' }, ' (you)') : null),
+          game.looks && (p.look ?? -1) >= 0 ? h('span', { class: 'look-name' }, game.looks.groups[0].choices[getPart(p.look!, game.looks.groups, 0)].name) : null,
           p.id !== ses.selfId ? h('span', { class: 'ping', 'data-ping': p.id }) : null,
           p.isHost && !this.solo ? h('span', { class: 'badge' }, 'Host') : null,
           isHost && p.id !== ses.selfId ? h('button', { class: 'small ghost', title: `Remove ${p.name}`, 'aria-label': `Remove ${p.name}`, onclick: () => ses.kick(p.id) }, '✕') : null,

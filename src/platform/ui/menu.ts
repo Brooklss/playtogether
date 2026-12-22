@@ -8,6 +8,7 @@ import type { GameModule } from '../types';
 import { normalizeRoomCode } from '../net/session';
 import { backdrop, gamePicture, logo } from './background';
 import { icon } from './icons';
+import { extras, getPart, setPart } from './looks';
 
 export interface MenuActions {
   create(gameId: string): void;
@@ -15,6 +16,8 @@ export interface MenuActions {
   join(code: string): void;
   select(gameId: string): void;
   settings(): void;
+  /** Open the garage for a game that offers looks. */
+  garage(gameId: string): void;
 }
 
 export function renderMenu(root: HTMLElement, profile: Profile, games: GameModule[], selected: string, a: MenuActions): HTMLElement {
@@ -33,6 +36,30 @@ export function renderMenu(root: HTMLElement, profile: Profile, games: GameModul
       onclick: () => { profile.color = c; saveProfile(profile); drawSwatches(); },
     })));
   drawSwatches();
+
+  // ------------------------------------------------------------ look (car, character…)
+  const looks = h('div', { class: 'looks', role: 'radiogroup' });
+  const looksLabel = h('span');
+  const looksNote = h('span', { class: 'looks-note' });
+  const looksField = h('div', { class: 'field looks-field' }, h('div', { class: 'looks-head' }, looksLabel, looksNote), looks);
+  const drawLooks = () => {
+    const def = game.looks;
+    looksField.classList.toggle('hidden', !def);
+    if (!def) return;
+    const groups = def.groups, main = groups[0];
+    const look = profile.looks?.[game.id] ?? -1;
+    const cur = look >= 0 ? getPart(look, groups, 0) : -1;
+    const fitted = look >= 0 ? extras(look, groups) : 0;
+    looksLabel.textContent = def.label;
+    looksNote.textContent = cur < 0 ? 'A different one every race' : `${main.choices[cur].blurb ?? ''}${fitted ? ` · ${fitted} custom ${fitted === 1 ? 'part' : 'parts'}` : ''}`;
+    looks.setAttribute('aria-label', def.label);
+    const pick = (i: number) => { profile.looks = { ...profile.looks, [game.id]: i < 0 ? -1 : setPart(look, groups, 0, i) }; saveProfile(profile); drawLooks(); };
+    const chip = (i: number, name: string, fresh?: boolean) => h('button', {
+      class: `look${i === cur ? ' on' : ''}`, role: 'radio', 'aria-checked': String(i === cur), onclick: () => pick(i),
+    }, name, fresh ? h('span', { class: 'look-new' }, 'New') : null);
+    looks.replaceChildren(chip(-1, 'Auto'), ...main.choices.map((c, i) => chip(i, c.name, c.fresh)),
+      ...(groups.length > 1 ? [h('button', { class: 'look garage-open', onclick: () => a.garage(game.id) }, icon('gear'), 'Garage')] : []));
+  };
 
   // ------------------------------------------------------------ join
   const codeInput = h('input', {
@@ -82,6 +109,7 @@ export function renderMenu(root: HTMLElement, profile: Profile, games: GameModul
           h('label', { class: 'field' }, h('span', {}, 'Your name'), nameInput),
           h('div', { class: 'field' }, h('span', {}, 'Your colour'), swatches),
         ),
+        looksField,
         h('div', { class: 'cta' },
           h('button', { class: 'primary big', onclick: () => a.create(game.id) }, icon('users'), 'Play with friends'),
           h('button', { class: 'big', onclick: () => a.solo(game.id) }, icon('play'), 'Play solo'),
@@ -104,7 +132,8 @@ export function renderMenu(root: HTMLElement, profile: Profile, games: GameModul
   }
   function draw() {
     screen.style.setProperty('--game', game.accent ?? '#ff3d6e');
-    tags.textContent = [...(game.tags ?? []).slice(0, 2), playersText(game)].join('  ·  ');
+    tags.replaceChildren(...[...(game.tags ?? []).slice(0, 2), playersText(game)].map((t) => h('span', {}, t)));
+    drawLooks();
     title.textContent = game.name;
     tagline.textContent = game.tagline;
     cards.forEach((c, i) => {

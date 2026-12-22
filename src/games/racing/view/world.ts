@@ -49,7 +49,9 @@ export class World {
   private lampLights: THREE.PointLight[] = [];
   readonly planar: PlanarReflection | null;
   readonly night: boolean;
-  private grass: { mesh: THREE.InstancedMesh; tiles: Map<string, number>; free: number[]; per: number; queue: string[] } | null = null;
+  private grass: { mesh: THREE.InstancedMesh; tiles: Map<string, { slot: number; x: number; z: number }>; free: number[]; per: number; cx: number; cz: number; todo: boolean } | null = null;
+  private lampPick: { l: { x: number; y: number; z: number; rot: number }; d: number }[] = [];
+  private lampTick = 0;
 
   static async create(core: RenderCore, assets: AssetLoader, track: Track, scene: THREE.Scene, look: Look, atmo: Atmosphere, onProgress: (f: number) => void) {
     const foliage = new Foliage(core, look, atmo);
@@ -356,43 +358,53 @@ export class World {
     mesh.frustumCulled = false;
     mesh.receiveShadow = this.core.preset.shadows !== 'none';
     this.group.add(mesh);
-    this.grass = { mesh, tiles: new Map(), free: Array.from({ length: slots }, (_, i) => i), per, queue: [] };
+    this.grass = { mesh, tiles: new Map(), free: Array.from({ length: slots }, (_, i) => i), per, cx: NaN, cz: NaN, todo: true };
   }
 
-  /** Keep the tiles around the camera planted; a few new ones per frame. */
+  /**
+   * Keep the tiles around the camera planted; a few new ones per frame.
+   * Nothing to do (and nothing allocated) until the camera enters another tile.
+   */
   private updateGrass(cam: THREE.Vector3, max: number) {
     const g = this.grass;
-    if (!g) return;
+    if (!g || max <= 0) return;
     const cx = Math.floor(cam.x / GRASS_TILE), cz = Math.floor(cam.z / GRASS_TILE), R = 4;
-    for (const [k, slot] of g.tiles) {
-      const [x, z] = k.split(',').map(Number);
-      if (Math.hypot(x - cx, z - cz) > R + 1) { g.tiles.delete(k); g.free.push(slot); this.plant(null, 0, 0, slot); }
+    if (cx === g.cx && cz === g.cz && !g.todo) return;
+    if (cx !== g.cx || cz !== g.cz) {
+      g.cx = cx; g.cz = cz;
+      for (const [k, t] of g.tiles) {
+        if (Math.hypot(t.x - cx, t.z - cz) > R + 1) { g.tiles.delete(k); g.free.push(t.slot); this.plant(false, 0, 0, t.slot); }
+      }
     }
     let made = 0;
-    for (let r = 0; r <= R && made < max; r++) for (let dz = -r; dz <= r && made < max; dz++) for (let dx = -r; dx <= r && made < max; dx++) {
+    g.todo = false;
+    for (let r = 0; r <= R; r++) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
       if (Math.max(Math.abs(dx), Math.abs(dz)) !== r || Math.hypot(dx, dz) > R) continue;
       const k = `${cx + dx},${cz + dz}`;
       if (g.tiles.has(k) || !g.free.length) continue;
+      if (made >= max) { g.todo = true; return; }
       const slot = g.free.pop()!;
-      g.tiles.set(k, slot);
-      this.plant(k, cx + dx, cz + dz, slot);
+      g.tiles.set(k, { slot, x: cx + dx, z: cz + dz });
+      this.plant(true, cx + dx, cz + dz, slot);
       made++;
     }
   }
 
-  private plant(key: string | null, tx: number, tz: number, slot: number) {
+  private plant(grow: boolean, tx: number, tz: number, slot: number) {
     const g = this.grass!, a = g.mesh.instanceMatrix.array as Float32Array, off = slot * g.per * 16;
     a.fill(0, off, off + g.per * 16);
     const x0 = tx * GRASS_TILE, z0 = tz * GRASS_TILE;
     const reach = this.track.roadDistance(x0 + 8, z0 + 8);
-    if (key && reach < 130) {
+    if (grow && reach < 130) {
       const l = [0, 0, 0];
+      // Tiles well away from the tarmac skip the exact road test for every blade.
+      const roadside = reach < 48;
       let n = 0;
       for (let i = 0; i < g.per; i++) {
         const h1 = hash01(tx * 731 + i, tz * 517 + 3), h2 = hash01(tx * 397 + i * 5, tz * 911 + 7), h3 = hash01(tx + i * 17, tz * 3 + i);
         const x = x0 + h1 * GRASS_TILE, z = z0 + h2 * GRASS_TILE;
         const y = this.track.terrainHeight(x, z, this.hit);
-        if (this.track.nearestRoad(x, z, 24, this.hit) && Math.abs(this.hit.lateral) < this.hit.halfWidth + 1.15 + h3 * 0.5) continue;
+        if (roadside && this.track.nearestRoad(x, z, 24, this.hit) && Math.abs(this.hit.lateral) < this.hit.halfWidth + 1.15 + h3 * 0.5) continue;
         this.layers(x, y, z, l);
         if (l[1] > 0.35 || h3 < l[1]) continue;
         const s = 0.55 + h3 * 0.95, rot = h1 * 40;
@@ -457,9 +469,13 @@ export class World {
       this.queue.sort((a, b) => d(a) - d(b));
     }
     if (!budget) return;
-    const t0 = performance.now(), ms = this.core.preset.name === 'low' ? 3 : 4;
-    while (this.queue.length && performance.now() - t0 < ms) this.buildNext();
-    this.updateGrass(cam, 2);
+    // One near square of ground costs about 4 ms to shape, far ones a fraction
+    // of that: stop as soon as the frame's share is used, and never shape
+    // ground and plant two grass tiles in the same frame.
+    const t0 = performance.now(), ms = this.core.preset.name === 'low' ? 2 : 2.5;
+    let built = 0;
+    while (this.queue.length && performance.now() - t0 < ms) { this.buildNext(); built++; }
+    this.updateGrass(cam, built && performance.now() - t0 > ms ? 1 : 2);
     this.scatter.update(camera);
   }
 
@@ -467,7 +483,14 @@ export class World {
   updateLamps(x: number, z: number) {
     const L = this.lampLights;
     if (!L.length) return;
-    const near = this.track.lamps.map((l) => ({ l, d: Math.hypot(l.x - x, l.z - z) })).sort((a, b) => a.d - b.d).slice(0, L.length + 1);
+    // Which lamps are nearest changes slowly; how far they are is cheap to refresh.
+    if (this.lampTick++ % 6 === 0 || this.lampPick.length === 0) {
+      this.lampPick = this.track.lamps.map((l) => ({ l, d: Math.hypot(l.x - x, l.z - z) })).sort((a, b) => a.d - b.d).slice(0, L.length + 1);
+    } else {
+      for (const q of this.lampPick) q.d = Math.hypot(q.l.x - x, q.l.z - z);
+      this.lampPick.sort((a, b) => a.d - b.d);
+    }
+    const near = this.lampPick;
     // Each fades to nothing before another lamp takes its place.
     const edge = Math.min(75, near[L.length]?.d ?? 75);
     L.forEach((p, i) => {

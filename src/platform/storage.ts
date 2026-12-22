@@ -26,6 +26,8 @@ export interface Settings {
 export interface Profile {
   name: string;
   color: string;
+  /** Picked look per game id (index into `GameModule.looks.choices`, -1 = let the game decide). */
+  looks?: Record<string, number>;
   /** Stable random id so a reconnecting player can reclaim their slot. */
   token: string;
 }
@@ -97,6 +99,7 @@ export function loadProfile(): Profile {
     name: typeof p.name === 'string' && p.name.trim() ? p.name.slice(0, 16)
       : `${ADJ[Math.floor(Math.random() * ADJ.length)]}${NOUN[Math.floor(Math.random() * NOUN.length)]}`,
     color: typeof p.color === 'string' ? p.color : PLAYER_COLORS[Math.floor(Math.random() * 8)],
+    looks: p.looks && typeof p.looks === 'object' ? { ...p.looks } : {},
     token,
   };
   saveProfile(profile);
@@ -104,7 +107,7 @@ export function loadProfile(): Profile {
 }
 
 export function saveProfile(p: Profile) {
-  writeJson(KEY_PROFILE, { name: p.name, color: p.color });
+  writeJson(KEY_PROFILE, { name: p.name, color: p.color, looks: p.looks });
 }
 
 export function loadSettings(): Settings {

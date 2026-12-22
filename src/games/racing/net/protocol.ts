@@ -22,7 +22,7 @@ export interface RaceSetup {
   mode: 'race' | 'freeroam';
   seed: number;
   botSkill: number;
-  slots: { index: number; kind: 'human' | 'bot'; token: string; name: string; color: string }[];
+  slots: { index: number; kind: 'human' | 'bot'; token: string; name: string; color: string; style?: number }[];
 }
 
 export interface VoteState {
