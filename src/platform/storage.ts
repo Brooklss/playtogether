@@ -3,6 +3,8 @@
  * so a corrupt or missing store never breaks the app.
  */
 
+import type { Binds } from './input/bindings';
+
 export type QualityName = 'low' | 'medium' | 'high' | 'ultra';
 export type QualitySetting = QualityName | 'auto';
 
@@ -15,8 +17,13 @@ export interface Settings {
   masterVolume: number;
   musicVolume: number;
   sfxVolume: number;
+  /** Detailed stats overlay (F3). */
   showFps: boolean;
+  /** Small FPS counter at the top of the screen. */
+  fpsCounter: boolean;
   touchControls: 'auto' | 'on' | 'off';
+  /** Keys and gamepad buttons the player changed. */
+  binds: Binds;
   /** Optional TURN relay for networks that block direct P2P. */
   turnUrl: string;
   turnUsername: string;
@@ -46,7 +53,9 @@ const DEFAULT_SETTINGS: Settings = {
   musicVolume: 0.5,
   sfxVolume: 0.8,
   showFps: false,
+  fpsCounter: true,
   touchControls: 'auto',
+  binds: {},
   turnUrl: import.meta.env?.VITE_TURN_URL ?? '',
   turnUsername: import.meta.env?.VITE_TURN_USERNAME ?? '',
   turnCredential: import.meta.env?.VITE_TURN_CREDENTIAL ?? '',
@@ -111,7 +120,9 @@ export function saveProfile(p: Profile) {
 }
 
 export function loadSettings(): Settings {
-  return { ...DEFAULT_SETTINGS, ...readJson<Settings>(KEY_SETTINGS) };
+  const s = { ...DEFAULT_SETTINGS, ...readJson<Settings>(KEY_SETTINGS) };
+  s.binds = s.binds && typeof s.binds === 'object' ? { ...s.binds } : {};
+  return s;
 }
 
 export function saveSettings(s: Settings) {

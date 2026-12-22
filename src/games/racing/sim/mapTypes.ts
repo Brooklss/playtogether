@@ -48,6 +48,11 @@ export interface MapDef {
   shortcuts?: { width: number; points: TrackPoint[] }[];
   /** Ramps: `at` = fraction of the lap where the lip is. */
   jumps?: { at: number; length: number; height: number }[];
+  /**
+   * Stunt ramps standing on the road. `at` = fraction of the lap where the lip
+   * is, `side` = metres right of the centre line. `roll`: always barrel-roll.
+   */
+  ramps?: { at: number; side: number; width: number; length: number; height: number; roll?: boolean }[];
   /** Fractions of the lap with a boost pad in the middle of the road. */
   boostPads?: number[];
   /** Fractions of the lap with a row of item boxes. */

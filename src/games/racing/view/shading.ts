@@ -78,13 +78,15 @@ export function useLiveReflections(s: Shader, look: Look) {
     #include <envmap_physical_pars_fragment>
     uniform samplerCube uLive;
     uniform float uLiveOn;
+    #ifdef USE_ENVMAP
     vec3 mirror( const in vec3 viewDir, const in vec3 normal, const in float rough ) {
       vec3 base = getIBLRadiance( viewDir, normal, rough );
       if ( uLiveOn < 0.5 ) return base;
       vec3 r = transformDirectionByInverseViewMatrix( reflect( - viewDir, normal ), viewMatrix );
       vec3 live = textureLod( uLive, r, rough * 7.0 ).rgb;
       return mix( live, base, smoothstep( 0.35, 0.6, rough ) );
-    }`);
+    }
+    #endif`);
   const maps = THREE.ShaderChunk.lights_fragment_maps
     .replace('vec3 iblRadiance = getIBLRadiance(', 'vec3 iblRadiance = mirror(')
     .replace('clearcoatRadiance += getIBLRadiance(', 'clearcoatRadiance += mirror(');

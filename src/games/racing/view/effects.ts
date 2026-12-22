@@ -270,6 +270,7 @@ const C = new THREE.Color();
 const r = (a = 1) => (Math.random() - 0.5) * 2 * a;
 
 const HOT = [new THREE.Color(1, 0.78, 0.42).multiplyScalar(6), new THREE.Color(1, 0.5, 0.16).multiplyScalar(5), new THREE.Color(1, 0.9, 0.7).multiplyScalar(7)];
+const FLAME = [new THREE.Color(2.4, 1.25, 0.35), new THREE.Color(1.7, 0.5, 0.08)];
 const GLASS = new THREE.Color('#c9d6dc');
 const BLACK = new THREE.Color('#0c0c0d');
 const SMOKE = new THREE.Color('#d6d7da');
@@ -386,6 +387,12 @@ export class Effects {
   smokeTrail(x: number, y: number, z: number) {
     this.puffs.emit({ x, y, z, vx: r(0.4), vy: 0.4, vz: r(0.4), life: 0.9, size: 0.35, grow: 2.2, drag: 1, spin: r(1), color: SMOKE, alpha: 0.4 });
     this.streaks.emit({ x, y, z, life: 0.08, size: 0.5, color: HOT[1] });
+  }
+
+  /** Flames licking out of the engine bay. */
+  fire(x: number, y: number, z: number, vx: number, vz: number) {
+    this.streaks.emit({ x: x + r(0.35), y: y + r(0.08), z: z + r(0.3), vx: vx * 0.82 + r(0.5), vy: 1.6 + Math.random() * 1.8, vz: vz * 0.82 + r(0.5), life: 0.16 + Math.random() * 0.22, size: 0.12 + Math.random() * 0.2, stretch: 0.05, grow: 0.2, color: FLAME[Math.random() < 0.35 ? 0 : 1], alpha: 0.5, drag: 1 });
+    if (Math.random() < 0.5) this.puffs.emit({ x: x + r(0.3), y: y + 0.4, z: z + r(0.3), vx: vx * 0.55 + r(0.5), vy: 2.4, vz: vz * 0.55 + r(0.5), life: 1.2 + Math.random(), size: 0.6, grow: 3.4, drag: 1.4, gravity: -1.4, spin: r(1), color: SOOT, alpha: 0.42 });
   }
 
   /** Steam/smoke from a badly damaged bonnet. */

@@ -11,7 +11,7 @@ import type { CarInput, CarState } from '../sim/car';
 import { EVENT_TYPES, PHASES, type RaceEvent, type RaceSim } from '../sim/race';
 import { ENTITY_KINDS } from '../sim/items';
 
-export const SNAPSHOT_VERSION = 4;
+export const SNAPSHOT_VERSION = 7;
 /** Inputs repeated in every packet, so losing one changes nothing. */
 export const INPUT_WINDOW = 24;
 
@@ -45,7 +45,7 @@ export function encodeInputs(inputs: SeqInput[]): Uint8Array {
     w.u8(Math.round(clamp01(i.throttle) * 255));
     w.u8(Math.round(clamp01(i.brake) * 255));
     w.i8(Math.round(Math.max(-1, Math.min(1, i.steer)) * 127));
-    w.u8((i.drift ? 1 : 0) | (i.useItem ? 2 : 0) | (i.respawn ? 4 : 0));
+    w.u8((i.drift ? 1 : 0) | (i.useItem ? 2 : 0) | (i.respawn ? 4 : 0) | (i.repair ? 8 : 0));
   }
   return w.finish();
 }
@@ -62,7 +62,7 @@ export function decodeInputs(bytes: Uint8Array): SeqInput[] {
     const brake = r.u8() / 255;
     const steer = Math.max(-1, r.i8() / 127);
     const bits = r.u8();
-    out.push({ seq: (first + k) & 0xffff, throttle, brake, steer, drift: !!(bits & 1), useItem: !!(bits & 2), respawn: !!(bits & 4) });
+    out.push({ seq: (first + k) & 0xffff, throttle, brake, steer, drift: !!(bits & 1), useItem: !!(bits & 2), respawn: !!(bits & 4), repair: !!(bits & 8) });
   }
   return out;
 }
@@ -80,6 +80,7 @@ function writeCar(w: BinWriter, c: CarState) {
   w.q16(c.driftTime, 0.001).q16(c.boostTime, 0.001).u8(Math.round(c.boostPower * 100));
   w.q16(c.spinTime, 0.001).q16(c.shieldTime, 0.001).q16(c.slipTime, 0.001).q16(c.respawnTime, 0.001).q16(c.airTime, 0.001).q16(c.hopTime, 0.001).u8(Math.round(c.slide * 255)).u8(Math.round(c.stun * 250));
   w.u16(c.hint).u16(c.safeIdx).u8(c.path).f32(c.along).f32(c.lateral).f32(c.lastGroundY);
+  w.q16(c.health, 0.0001).u8(Math.round(c.hurtF * 255)).u8(Math.round(c.hurtB * 255)).u8(Math.round(c.hurtL * 255)).u8(Math.round(c.hurtR * 255)).u8(Math.ceil(Math.max(0, c.repairTime) * 100)).i8(c.stunt).u8(Math.round(c.rollTime * 60)).u8(c.model);
 }
 
 function readCar(r: BinReader, c: CarState) {
@@ -92,6 +93,7 @@ function readCar(r: BinReader, c: CarState) {
   c.driftTime = r.q16(0.001); c.boostTime = r.q16(0.001); c.boostPower = r.u8() / 100;
   c.spinTime = r.q16(0.001); c.shieldTime = r.q16(0.001); c.slipTime = r.q16(0.001); c.respawnTime = r.q16(0.001); c.airTime = r.q16(0.001); c.hopTime = r.q16(0.001); c.slide = r.u8() / 255; c.stun = r.u8() / 250;
   c.hint = r.u16(); c.safeIdx = r.u16(); c.path = r.u8(); c.along = r.f32(); c.lateral = r.f32(); c.lastGroundY = r.f32();
+  c.health = r.q16(0.0001); c.hurtF = r.u8() / 255; c.hurtB = r.u8() / 255; c.hurtL = r.u8() / 255; c.hurtR = r.u8() / 255; c.repairTime = r.u8() / 100; c.stunt = r.i8(); c.rollTime = r.u8() / 60; c.model = r.u8();
 }
 
 // ------------------------------------------------------------------ snapshot

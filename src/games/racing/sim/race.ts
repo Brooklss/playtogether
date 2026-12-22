@@ -2,7 +2,8 @@
  * RaceSim: the complete race state and rules. Authoritative on the host.
  * Clients keep a mirror filled from snapshots (see net/protocol.ts).
  */
-import { CAR, NO_INPUT, newCar, spinBy, stepCar, type CarInput, type CarState } from './car';
+import { buildFor, unpackBuild } from '../config/cars';
+import { CAR, NO_INPUT, damageCar, newCar, spinBy, stepCar, type CarInput, type CarState } from './car';
 import { botInput, newBotState, type BotState } from './bots';
 import { ENTITY_KINDS, updateEntities, useItem, type Entity } from './items';
 import { POWERUPS, pickPowerup } from '../config/powerups';
@@ -55,6 +56,7 @@ export interface Slot extends SlotInfo {
 export const EVENT_TYPES = [
   'pickup', 'boost', 'surge', 'shield', 'missile', 'drop', 'shockwave', 'hit', 'blocked', 'explode',
   'miniturbo', 'land', 'bump', 'respawn', 'lap', 'finish', 'pad',
+  'wreck', 'repair', 'stunt', 'roll', 'slip',
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
@@ -101,7 +103,7 @@ export class RaceSim {
 
   private makeSlot(info: SlotInfo): Slot {
     const pose = this.track.startPose(info.index);
-    const car = newCar(pose.x, pose.y, pose.z, pose.yaw, pose.i);
+    const car = newCar(pose.x, pose.y, pose.z, pose.yaw, pose.i, unpackBuild(buildFor(info.style, info.index)).car);
     car.along = (pose.i / this.track.main.n) * this.track.main.length;
     car.safeIdx = pose.i;
     return {
@@ -181,6 +183,9 @@ export class RaceSim {
       if (ev.landed) this.emit('land', s.index, s.car, ev.landed);
       if (ev.hit) this.emit('bump', s.index, ev.hit, ev.hit.v);
       if (ev.respawned) this.emit('respawn', s.index, s.car);
+      if (ev.repaired) this.emit('repair', s.index, s.car);
+      if (ev.stunt) this.emit(ev.stunt.roll ? 'roll' : 'stunt', s.index, s.car, ev.stunt.air);
+      if (ev.wrecked) this.wreck(s);
       if (ev.boostPad) this.emit('pad', s.index, s.car);
       this.updateLap(s);
       this.checkBoxes(s);
@@ -193,6 +198,21 @@ export class RaceSim {
     }
     this.updatePositions();
     this.checkEnd();
+  }
+
+  /** A car blows up and takes a bite out of everyone right next to it. */
+  private wreck(s: Slot) {
+    const c = s.car;
+    this.emit('wreck', s.index, c);
+    for (const o of this.slots) {
+      const dx = o.car.x - c.x, dz = o.car.z - c.z, d = Math.hypot(dx, dz);
+      if (o === s || o.car.respawnTime > 0 || d > 9 || d < 0.1 || Math.abs(o.car.y - c.y) > 4) continue;
+      const k = 1 - d / 9;
+      damageCar(o.car, c.x, c.z, 10 + k * 12);
+      if (o.car.shieldTime > 0) continue;
+      o.car.vx += (dx / d) * k * 12;
+      o.car.vz += (dz / d) * k * 12;
+    }
   }
 
   /** Sector-based lap counting: robust against shortcuts and driving backwards. */
@@ -291,6 +311,8 @@ export class RaceSim {
         spinBy(b, (armB * imp * kb) / CAR.inertia, -rel * kb * 0.7);
         if (-rel > 2.5) {
           const at = { x: px, y: (a.y + b.y) / 2 + 0.5, z: pz };
+          damageCar(a, px, pz, -rel * ka, 0.7);
+          damageCar(b, px, pz, -rel * kb, 0.7);
           this.emit('bump', this.slots[i].index, at, -rel);
           this.emit('bump', this.slots[j].index, at, -rel);
         }

@@ -92,6 +92,7 @@ export class App {
     this.hud = h('div', { id: 'hud' });
     root.append(this.hud, this.ui);
     this.input = new Input(root);
+    this.input.setBinds(this.settings.binds);
     this.input.setTouchMode(this.settings.touchControls);
     this.audio = new AudioManager(this.settings);
     this.assets = new AssetLoader(this.core);
@@ -202,11 +203,13 @@ export class App {
   private openSettings() {
     openSettings(this.root, {
       settings: this.settings,
+      input: this.input,
       gpu: this.core.gpu,
       detected: this.settings.autoDetected ?? 'medium',
       onChange: () => {
         this.core.applySettings();
         this.audio.applyVolumes();
+        this.input.setBinds(this.settings.binds);
         this.input.setTouchMode(this.settings.touchControls);
       },
     });

@@ -3,12 +3,27 @@
  * in under braking, leans with the car, trembles with speed and gets thrown in
  * the direction of every hit. Looks backwards on request and circles the car
  * before the start and after the finish.
+ *
+ * It can also be fixed to the car: in the driver's seat, on the bonnet or on
+ * the front bumper.
  */
 import * as THREE from 'three';
 import type { CarState } from '../sim/car';
 import type { Track } from '../sim/track';
 import { emptyHit } from '../sim/track';
 import { CAR } from '../sim/car';
+import type { CarModel } from './cars';
+
+export type CameraView = 'chase' | 'cockpit' | 'bonnet' | 'bumper' | 'far';
+/** In the order the camera button goes through them. */
+export const CAMERA_VIEWS: { id: CameraView; name: string }[] = [
+  { id: 'chase', name: 'Chase view' },
+  { id: 'cockpit', name: 'Cockpit view' },
+  { id: 'bonnet', name: 'Bonnet view' },
+  { id: 'bumper', name: 'Bumper view' },
+  { id: 'far', name: 'Far view' },
+];
+export const isMounted = (v: CameraView) => v === 'cockpit' || v === 'bonnet' || v === 'bumper';
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 /** Smooth pseudo-random wobble in -1..1. */
@@ -22,6 +37,10 @@ export class ChaseCamera {
   private roll = 0;
   private lastSpeed = 0;
   private push = 0;
+  private far = 0;
+  /** Where the driver looks: into the corner, or along the slide. */
+  private glance = 0;
+  private wasMounted = false;
   private initialized = false;
   private orbit = 0;
   private hit = emptyHit();
@@ -64,7 +83,7 @@ export class ChaseCamera {
     this.initialized = false;
   }
 
-  update(c: CarState, dt: number, lookBack: boolean, mode: 'chase' | 'orbit' | 'intro', introT = 0, lean = 0) {
+  update(c: CarState, dt: number, lookBack: boolean, mode: 'chase' | 'orbit' | 'intro', introT = 0, lean = 0, view: CameraView = 'chase', model: CarModel | null = null) {
     this.t += dt;
     const speed = Math.hypot(c.vx, c.vz);
     const frac = speed / CAR.maxSpeed;
@@ -89,7 +108,8 @@ export class ChaseCamera {
     const height = 1.62 + frac * 0.08;
 
     let yaw = this.yaw + (lookBack ? Math.PI : 0);
-    let d = this.dist, h = height;
+    this.far += ((view === 'far' ? 1 : 0) - this.far) * k(6);
+    let d = this.dist + this.far * 3.4, h = height + this.far * 1.15;
     if (mode === 'orbit') {
       this.orbit += dt * 0.28;
       yaw = this.orbit;
@@ -161,6 +181,57 @@ export class ChaseCamera {
     this.camera.fov = steady;
     const fx = Math.max(0, frac - 0.6) * 1.1 + boost * 0.55;
     this.speedFx += (Math.min(1, fx) - this.speedFx) * k(5);
+
+    const mounted = mode === 'chase' && isMounted(view) && !!model;
+    if (mounted) this.mount(c, dt, lookBack, view, model!, frac, boost, amp, T);
+    else if (this.wasMounted) {
+      // Back outside: start at the right zoom instead of easing in from the cabin.
+      this.camera.near = 0.25;
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
+    this.wasMounted = mounted;
   }
+
+  /** Fixed to the car's body, with a bit of a neck. Needs the car's position of *this* frame. */
+  private mount(c: CarState, dt: number, lookBack: boolean, view: CameraView, model: CarModel, frac: number, boost: number, amp: number, T: number) {
+    const cam = this.camera, inside = view === 'cockpit' && !lookBack;
+    model.root.updateMatrixWorld(true);
+    const at = lookBack ? model.mounts.rear : view === 'cockpit' ? model.mounts.cabin.eye : view === 'bonnet' ? model.mounts.bonnet : model.mounts.bumper;
+    // The head gives way a little to hits and to accelerating and braking.
+    const loose = inside ? 0.09 : 0.05, s = Math.sin(c.yaw), co = Math.cos(c.yaw);
+    const kx = this.kick.x * co - this.kick.z * s, kz = this.kick.x * s + this.kick.z * co;
+    const g = inside ? Math.max(-0.05, Math.min(0.03, -this.push * 0.0011)) : 0;
+    P.set(at[0] + kx * loose * this.shakeScale + wobble(T, 1) * amp * 0.1, at[1] + this.kick.y * loose * this.shakeScale + wobble(T * 1.1, 7) * amp * 0.18, at[2] + kz * loose * this.shakeScale + g);
+    cam.position.copy(P.applyMatrix4(model.body.matrixWorld));
+
+    // The eyes stay calmer than the bodywork around them.
+    model.root.getWorldQuaternion(Q1);
+    model.body.getWorldQuaternion(Q2);
+    cam.quaternion.copy(Q1).slerp(Q2, inside ? 0.45 : 0.8);
+    let want = 0;
+    if (inside && c.spinTime <= 0) {
+      const v = Math.hypot(c.vx, c.vz);
+      const slide = v > 7 ? wrap(Math.atan2(c.vx, c.vz) - c.yaw) : 0;
+      want = Math.max(-0.3, Math.min(0.3, (Math.abs(slide) < 1.4 ? slide * 0.4 : 0) + c.yawRate * 0.07));
+    }
+    this.glance += (want - this.glance) * (1 - Math.exp(-5 * dt));
+    cam.rotateY((lookBack ? 0 : Math.PI) + (inside ? this.glance : 0));
+    cam.rotateX((inside ? -0.075 : view === 'bonnet' || lookBack ? -0.06 : 0) + wobble(T * 0.9, 4) * amp * 0.05);
+    cam.rotateZ(this.twist * this.shakeScale * 0.5 + wobble(T * 0.8, 21) * amp * 0.08);
+
+    let fov = (inside ? 58 : 62) + Math.min(1.25, frac) * (inside ? 6 : 11) + boost * 4;
+    if (cam.aspect < 1.3) fov = Math.min(95, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * (1.3 / cam.aspect))));
+    this.mountFov = this.wasMounted ? this.mountFov + (fov - this.mountFov) * (1 - Math.exp(-4 * dt)) : fov;
+    const chaseFov = cam.fov;
+    cam.near = 0.06;
+    cam.fov = this.mountFov - this.punch * 3 * this.shakeScale;
+    cam.updateProjectionMatrix();
+    cam.fov = chaseFov;
+  }
+  private mountFov = 60;
 }
 const L = new THREE.Vector3();
+const P = new THREE.Vector3();
+const Q1 = new THREE.Quaternion();
+const Q2 = new THREE.Quaternion();

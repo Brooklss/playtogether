@@ -10,7 +10,7 @@ const TIPS = [
   'Share the room link with friends: they join straight into your lobby.',
   'Look for shortcuts: they are narrower but faster.',
   'A shield blocks one hit from a missile, oil slick or shockwave.',
-  'Fell off the track? Press R to respawn.',
+  'Fell off the track? The respawn key puts you back. You can change every key in Settings.',
 ];
 
 export class LoadingScreen implements LoadingApi {
