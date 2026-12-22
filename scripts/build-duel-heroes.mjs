@@ -7,7 +7,8 @@
  *  - textures are shrunk to web sizes; the second skin tone is saved next to the model
  *  - unused vertex data is dropped and the mesh is Meshopt-compressed
  *
- * Sources go in assets-src/duel/pack (not in the repository). Run:
+ * The sources are in assets-src/duel/pack: only the files this script reads,
+ * taken from the pack's free Standard download. Run:
  *   node scripts/build-duel-heroes.mjs
  */
 import { Document, NodeIO } from '@gltf-transform/core';
@@ -51,7 +52,9 @@ async function read(path) {
     if (m.normalTexture && gone.has(m.normalTexture.index)) delete m.normalTexture;
     for (const k of ['baseColorTexture', 'metallicRoughnessTexture']) if (m.pbrMetallicRoughness?.[k] && gone.has(m.pbrMetallicRoughness[k].index)) delete m.pbrMetallicRoughness[k];
   }
-  for (const i of missing) json.images[i].uri = (json.images.find((_, k) => !missing.has(k)) ?? {}).uri;
+  // A picture that is not shipped stands in as a copy of one that is (nothing uses it any more).
+  const spare = json.images?.find((_, k) => !missing.has(k));
+  for (const i of missing) Object.assign(json.images[i], { uri: spare?.uri, name: spare?.name ?? spare?.uri.replace(/\.[a-z]+$/, '') });
   return io.readJSON({ json, resources });
 }
 

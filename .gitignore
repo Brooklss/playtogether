@@ -5,4 +5,4 @@ dist
 .env.local
 public/decoders
 public/assets/racing
-assets-src
+assets-src/duel/download

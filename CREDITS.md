@@ -47,7 +47,7 @@ Vite (MIT), TypeScript (Apache-2.0), Vitest (MIT), `@gltf-transform/*` (MIT), `d
 
 ## Crownbreakers hero bodies
 
-* **Universal Base Characters** (Standard version) by Quaternius — CC0 1.0 (public domain), from <https://quaternius.com> / <https://quaternius.itch.io/universal-base-characters>. The two superhero-proportioned bodies, their skin textures and six hair pieces, shrunk into `public/duel/heroes/` by `scripts/build-duel-heroes.mjs`. The suits, masks, capes, armour, emblems and the heroes themselves are original to this game.
+* **Universal Base Characters** (Standard version) by Quaternius — CC0 1.0 (public domain), from <https://quaternius.com> / <https://quaternius.itch.io/universal-base-characters>. The two superhero-proportioned bodies, their skin textures and six hair pieces, shrunk into `public/duel/heroes/` by `scripts/build-duel-heroes.mjs`. The source files that script reads are kept in `assets-src/duel/pack/` with the pack's licence file, so the models can be rebuilt; the game itself only loads the files in `public/duel/heroes/`. The suits, masks, capes, armour, emblems and the heroes themselves are original to this game.
 
 ## Fonts
 
