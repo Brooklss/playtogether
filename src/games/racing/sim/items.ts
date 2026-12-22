@@ -3,7 +3,7 @@
  * resulting state), so item use can't be faked by a client.
  */
 import { POWERUPS, type PowerupKind } from '../config/powerups';
-import { CAR } from './car';
+import { CAR, damageCar } from './car';
 import type { RaceSim, Slot } from './race';
 import { clamp, wrapAngle } from './math';
 
@@ -96,6 +96,7 @@ export function hitCar(sim: RaceSim, s: Slot, spin: number, by: number) {
     sim.emit('blocked', s.index, c, by);
     return;
   }
+  damageCar(c, c.x - Math.sin(c.yaw), c.z - Math.cos(c.yaw), 20);
   c.spinTime = Math.max(c.spinTime, spin);
   c.boostTime = 0;
   c.driftDir = 0;
@@ -156,8 +157,15 @@ export function updateEntities(sim: RaceSim, dt: number) {
             c.shieldTime = 0;
             sim.emit('blocked', s.index, c, e.owner);
           } else {
-            c.slipTime = 1.2;
-            hitCar(sim, s, p.spin, e.owner);
+            // Only slippery: the car slides round, but nothing gets broken.
+            c.slipTime = Math.max(c.slipTime, 1.2);
+            c.spinTime = Math.max(c.spinTime, p.spin);
+            c.boostTime = 0;
+            c.driftDir = 0;
+            c.driftLevel = 0;
+            c.vx *= 0.75;
+            c.vz *= 0.75;
+            sim.emit('slip', s.index, c, e.owner);
           }
           e.life = 0;
           break;

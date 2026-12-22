@@ -2,6 +2,7 @@
  * Racing HUD (plain DOM over the canvas): position, lap, timer, item slot
  * with roulette, speedometer, minimap, banners, map vote and results.
  */
+import { SPEEDO } from '../config/cars';
 import { h } from '../../../platform/ui/dom';
 import { POWERUPS } from '../config/powerups';
 import { powerupIcon } from './icons';
@@ -67,6 +68,20 @@ const CSS = `
 .rc-panel { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:min(940px, 94vw); max-height:92vh; max-height:92dvh; overflow:auto; scrollbar-width:thin; pointer-events:auto; text-shadow:none; padding:clamp(14px, 3vh, 28px); display:flex; flex-direction:column; gap:16px; background:rgba(9,11,16,.95); }
 .rc-panel h2 { margin:0; font-size:clamp(28px, 4.4vh, 40px); }
 .rc-timer { font-family:var(--display); font-style:italic; font-weight:800; font-size:34px; font-variant-numeric:tabular-nums; color:var(--accent-hi); min-width:54px; text-align:right; }
+.rc-view { position:absolute; left:50%; bottom:max(26px, env(safe-area-inset-bottom)); transform:translateX(-50%); padding:8px 16px; border-radius:12px; background:var(--glass); font-size:16px; font-weight:650; text-shadow:none; white-space:nowrap; opacity:0; transition:opacity .2s; }
+.rc-view.show { opacity:1; }
+.touch-ui .rc-view { bottom:auto; top:calc(17% + 70px); font-size:14px; }
+.rc-car { position:absolute; right:calc(var(--edger) + 236px); bottom:26px; width:46px; height:92px; color:#fff; }
+.rc-car svg { width:100%; height:100%; overflow:visible; filter:drop-shadow(0 1px 3px rgba(0,0,0,.6)); }
+.rc-car path { stroke:rgba(8,11,17,.75); stroke-width:1.5; fill:#e9eef6; transition:fill .2s; }
+.rc-car.fire { animation:rcpulse .3s infinite alternate; }
+.rc-fix { position:absolute; left:0; right:0; bottom:26%; text-align:center; font-family:var(--display); font-style:italic; font-size:26px; font-weight:800; text-transform:uppercase; letter-spacing:.02em; display:none; }
+.rc-fix.bad { color:#ff5c4d; font-size:32px; }
+.rc-fix i { display:block; width:180px; height:6px; margin:8px auto 0; border-radius:3px; background:rgba(0,0,0,.5); overflow:hidden; }
+.rc-fix i b { display:block; height:100%; background:#3ddc84; }
+.touch-ui .rc-car { bottom:auto; top:108px; right:calc(var(--edger) + 118px); width:32px; height:64px; }
+@media (max-width: 700px) { .rc-car { bottom:auto; top:96px; right:126px; width:30px; height:60px; } .rc-fix { font-size:16px; } .rc-fix.bad { font-size:18px; } }
+@media (max-height: 520px) and (min-width: 560px) { .rc-car, .touch-ui .rc-car { bottom:auto; top:84px; right:calc(var(--edger) + 112px); width:30px; height:60px; } }
 .rc-maps { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:12px; }
 .rc-mapcard { grid-column:span 2; position:relative; aspect-ratio:16/10; border-radius:8px; overflow:hidden; cursor:pointer; border:2px solid rgba(255,255,255,.14); background:#11151d center/cover; text-align:left; padding:0; display:block; min-height:0; }
 .rc-mapcard:nth-child(n+4) { grid-column:span 3; aspect-ratio:16/6.4; }
@@ -142,13 +157,23 @@ export interface HudFrame {
   item: number;
   itemUses: number;
   itemRoll: number;
-  speedKmh: number;
+  /** Forward speed, m/s. */
+  speed: number;
   driftLevel: number;
   drifting: boolean;
   driftCharge: number;
   boosting: boolean;
   wrongWay: boolean;
   freeroam: boolean;
+  health: number;
+  /** Front, rear, left, right: 0..1. */
+  hurt: [number, number, number, number];
+  /** 0..1 while repairing, else -1. */
+  repair: number;
+  /** How to repair on the device in use, e.g. "Press T to repair". */
+  repairHint: string;
+  /** Key or button that uses an item. */
+  itemKey: string;
 }
 
 /** Dark power-up colours get a brighter neon tone for the HUD icon. */
@@ -172,7 +197,7 @@ export function formatTime(t: number) {
 /** Speed (m/s) at which each gear runs out; the same steps as the engine sound. */
 const GEARS = [13, 21, 29, 37, 45, 62];
 /** The dial reads 0…DIAL_MAX km/h over a 240° sweep; red from DIAL_RED. */
-const DIAL_MAX = 240, DIAL_RED = 190, DIAL_R = 96, DIAL_C = [118, 112];
+const DIAL_MAX = 420, DIAL_RED = 330, DIAL_R = 96, DIAL_C = [118, 112];
 const DRIFT_COLORS = ['#ffffff', '#4fc3ff', '#ff9f1c', '#c86bff'];
 
 function dialPoint(kmh: number, r: number): [number, number] {
@@ -185,8 +210,8 @@ function dialArc(from: number, to: number, r: number) {
 }
 function dialSvg() {
   let ticks = '';
-  for (let v = 0; v <= DIAL_MAX; v += 10) {
-    const big = v % 40 === 0;
+  for (let v = 0; v <= DIAL_MAX; v += 15) {
+    const big = v % 60 === 0;
     const [x0, y0] = dialPoint(v, DIAL_R - 9), [x1, y1] = dialPoint(v, DIAL_R - (big ? 21 : 15));
     ticks += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${v >= DIAL_RED ? '#ff4a5c' : '#fff'}" stroke-opacity="${big ? 0.95 : 0.45}" stroke-width="${big ? 2.4 : 1.4}"/>`;
     if (big) {
@@ -217,7 +242,7 @@ export class RaceHud {
     h('div', { class: 'rc-chip plate' }, h('i', {}, 'Time'), this.timeV),
     this.bestChip);
   private item = h('div', { class: 'rc-item' });
-  private itemHint = h('div', { class: 'rc-item-hint' }, 'E · Use');
+  private itemHint = h('div', { class: 'rc-item-hint' });
   private speed = h('div', { class: 'rc-speed' });
   private speedNum = h('div', { class: 'num' });
   private gear = h('div', { class: 'gear plate' });
@@ -231,6 +256,12 @@ export class RaceHud {
   private center = h('div', { class: 'rc-center' }, this.lights, this.count);
   private banner = h('div', { class: 'rc-banner' });
   private status = h('div', { class: 'rc-status' });
+  private view = h('div', { class: 'rc-view', role: 'status' });
+  private viewTimer: ReturnType<typeof setTimeout> | null = null;
+  private car = h('div', { class: 'rc-car' });
+  private carParts: SVGPathElement[] = [];
+  private fix = h('div', { class: 'rc-fix' });
+  private lastFix = '';
   private wrong = h('div', { class: 'rc-wrong' }, 'Wrong way');
   private map: HTMLCanvasElement;
   private mapCtx: CanvasRenderingContext2D;
@@ -255,9 +286,12 @@ export class RaceHud {
     this.speedArc = this.speed.querySelector('.arc')!;
     this.speed.append(this.speedNum, h('div', { class: 'unit' }, 'KM/H'), this.gear);
     this.driftBox.append(h('div', { class: 'lbl' }, h('span', {}, 'Drift boost'), this.driftLevel), h('div', { class: 'bar' }, this.driftFill));
+    // Your car from above: each side turns red as it crumples, the middle is the engine.
+    this.car.innerHTML = `<svg viewBox="0 0 46 92"><path d="M8 22 Q9 3 23 3 Q37 3 38 22 Q23 15 8 22Z"/><path d="M8 72 Q9 89 23 89 Q37 89 38 72 Q23 78 8 72Z"/><path d="M7 25 L12 27 L12 68 L7 70Z"/><path d="M39 25 L34 27 L34 68 L39 70Z"/><path d="M14 25 Q23 20 32 25 L32 69 Q23 73 14 69Z"/></svg>`;
+    this.carParts = [...this.car.querySelectorAll('path')];
     this.root = h('div', { class: 'rc-hud' },
       style, this.boost, this.pos, this.chips, this.item, this.itemHint, this.speed,
-      this.driftBox, this.map, this.center, this.banner, this.status, this.wrong);
+      this.driftBox, this.map, this.center, this.banner, this.status, this.view, this.car, this.fix, this.wrong);
     parent.appendChild(this.root);
     this.setRaceVisible(false);
   }
@@ -271,7 +305,7 @@ export class RaceHud {
   }
 
   setRaceVisible(v: boolean) {
-    for (const el of [this.pos, this.chips, this.item, this.itemHint, this.speed, this.driftBox, this.map, this.boost]) el.style.display = v ? '' : 'none';
+    for (const el of [this.pos, this.chips, this.item, this.itemHint, this.speed, this.driftBox, this.map, this.boost, this.car]) el.style.display = v ? '' : 'none';
   }
 
   setStatus(text: string) {
@@ -299,6 +333,14 @@ export class RaceHud {
     this.bannerTimer = setTimeout(() => this.banner.classList.remove('show'), ms);
   }
 
+  /** Small note at the bottom: the camera view, or which keys to press. */
+  showNote(text: string, ms = 1400) {
+    this.view.textContent = text;
+    this.view.classList.add('show');
+    if (this.viewTimer) clearTimeout(this.viewTimer);
+    this.viewTimer = setTimeout(() => this.view.classList.remove('show'), ms);
+  }
+
   frame(f: HudFrame, dt: number) {
     if (this.put('free', f.freeroam, (v) => {
       this.pos.replaceChildren(...(v ? [h('span', { class: 'free' }, 'Free roam')] : [this.posN, this.posOrd, this.posOf]));
@@ -316,14 +358,14 @@ export class RaceHud {
     this.put('time', formatTime(f.raceTime), (v) => (this.timeV.textContent = v));
     this.put('best', f.bestLap > 0 ? formatTime(f.bestLap) : '', (v) => { this.bestV.textContent = v; this.bestChip.style.display = v ? '' : 'none'; });
 
-    const kmh = Math.round(Math.abs(f.speedKmh));
+    const kmh = Math.round(Math.abs(f.speed) * SPEEDO);
     this.put('kmh', kmh, (v) => (this.speedNum.textContent = String(v)));
     this.put('arc', Math.round(Math.min(100, (kmh / DIAL_MAX) * 100) * 2) / 2, (v) => this.speedArc.setAttribute('stroke-dasharray', `${v} 100`));
     // Change up a little late and down a little early, like the engine note.
-    const v = Math.abs(f.speedKmh) / 3.6;
+    const v = Math.abs(f.speed);
     if (this.gearNow < 6 && v > GEARS[this.gearNow - 1] * 1.02) this.gearNow++;
     else if (this.gearNow > 1 && v < GEARS[this.gearNow - 2] * 0.82) this.gearNow--;
-    this.put('gear', f.speedKmh < -1 ? 'R' : kmh < 1 ? 'N' : String(this.gearNow), (g) => (this.gear.textContent = g));
+    this.put('gear', f.speed < -0.3 ? 'R' : kmh < 1 ? 'N' : String(this.gearNow), (g) => (this.gear.textContent = g));
     this.put('hot', f.boosting, (b) => { this.speed.classList.toggle('hot', b); this.boost.classList.toggle('on', b); });
 
     this.put('drifting', f.drifting, (d) => this.driftBox.classList.toggle('on', d));
@@ -332,6 +374,21 @@ export class RaceHud {
       this.put('dlevel', f.driftLevel, (l) => { this.driftBox.style.setProperty('--dc', DRIFT_COLORS[l] ?? '#fff'); this.driftLevel.textContent = l ? `×${l}` : ''; });
     }
     this.put('wrong', f.wrongWay, (w) => (this.wrong.style.display = w ? 'block' : 'none'));
+    const shade = (d: number) => (d < 0.04 ? '#e9eef6' : `hsl(${Math.round(50 - 50 * Math.min(1, d * 1.6))} 95% 56%)`);
+    [...f.hurt, (1 - f.health) * 0.75].forEach((d, i) => this.put(`part${i}`, shade(d), (c) => (this.carParts[i].style.fill = c)));
+    this.car.classList.toggle('fire', f.health < 0.3);
+    const use = f.itemKey ? `${f.itemKey} · Use` : '';
+    if (this.itemHint.textContent !== use) this.itemHint.textContent = use;
+    // Say what to do, louder as it gets worse.
+    const text = f.repair >= 0 ? 'Repairing…' : f.health < 0.3 ? `Engine on fire! ${f.repairHint}` : f.health < 0.65 ? f.repairHint : '';
+    if (text !== this.lastFix) {
+      this.lastFix = text;
+      this.fix.innerHTML = '';
+      this.fix.append(text, ...(f.repair >= 0 ? [h('i', {}, h('b'))] : []));
+      this.fix.style.display = text ? 'block' : 'none';
+      this.fix.classList.toggle('bad', f.repair < 0 && f.health < 0.3);
+    }
+    if (f.repair >= 0) this.fix.querySelector('b')!.style.width = `${f.repair * 100}%`;
 
     // Item slot (with a roulette while rolling).
     if (f.itemRoll > 0) {
@@ -523,6 +580,7 @@ export class RaceHud {
 
   dispose() {
     if (this.bannerTimer) clearTimeout(this.bannerTimer);
+    if (this.viewTimer) clearTimeout(this.viewTimer);
     this.root.remove();
   }
 }

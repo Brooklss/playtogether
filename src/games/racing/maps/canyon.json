@@ -218,6 +218,12 @@
    ]
   }
  ],
+ "ramps": [
+  {"at": 0.091, "side": -4.5, "width": 6.4, "length": 17, "height": 2.7},
+  {"at": 0.141, "side": 4.5, "width": 6.4, "length": 19, "height": 3.2, "roll": true},
+  {"at": 0.2926, "side": 4.5, "width": 6.4, "length": 17, "height": 2.7},
+  {"at": 0.5761, "side": -4, "width": 6.4, "length": 19, "height": 3.2, "roll": true}
+ ],
  "jumps": [
   {
    "at": 0.2,

@@ -33,7 +33,7 @@ export interface LookGroup {
   key: string;
   label: string;
   bits: number;
-  choices: { name: string; blurb?: string; fresh?: boolean; swatch?: string }[];
+  choices: { name: string; blurb?: string; fresh?: boolean; swatch?: string; /** Bars shown in the garage, value 0..1. */ stats?: { label: string; value: number; text: string }[] }[];
 }
 
 /** A game's 3D picture of a look, drawn on the shared canvas behind the garage. */

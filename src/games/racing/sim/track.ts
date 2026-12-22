@@ -66,6 +66,8 @@ export interface SceneryInstance {
 }
 
 export interface ItemBoxDef { id: number; x: number; y: number; z: number }
+/** A ramp on the main road, in road coordinates (metres along it / right of its centre). */
+export interface RampDef { start: number; length: number; lat: number; half: number; height: number; roll: boolean }
 export interface PadDef { x: number; y: number; z: number; yaw: number; path: number; i: number }
 
 /** Solid things. Cones, crates and snowmen are light: cars knock them over (view/knock.ts). */
@@ -92,6 +94,7 @@ export class Track {
   readonly waterLevel: number;
   readonly itemBoxes: ItemBoxDef[] = [];
   readonly boostPads: PadDef[] = [];
+  readonly ramps: RampDef[] = [];
   /** Street lights standing along the main road, in driving order. */
   readonly cones: SceneryInstance[] = [];
   readonly lamps: (SceneryInstance & { along: number; side: number })[] = [];
@@ -112,6 +115,7 @@ export class Track {
     this.main = this.buildPath(def.track.points, true, def.track.width, 0);
     this.applyJumps();
     this.applyBarriers();
+    this.placeRamps();
     this.paths.push(this.main);
     (def.shortcuts ?? []).forEach((s, k) => this.paths.push(this.buildShortcut(s.points, s.width, k + 1)));
     for (const p of this.paths) this.indexPath(p);
@@ -204,9 +208,39 @@ export class Track {
         if (d >= 0 && d <= j.length) {
           const u = d / j.length;
           p.y[i] += j.height * u * u; // concave ramp: gentle start, steep lip
+        } else if (d > j.length && d < j.length + j.height * 16) {
+          // The far side is a long downhill, never a cliff.
+          const u = (d - j.length) / (j.height * 16);
+          p.y[i] += j.height * (1 - u * u * (3 - 2 * u));
         }
       }
     }
+  }
+
+  private placeRamps() {
+    for (const r of this.def.ramps ?? []) {
+      this.ramps.push({ start: r.at * this.main.length - r.length, length: r.length, lat: r.side, half: r.width / 2, height: r.height, roll: !!r.roll });
+    }
+  }
+
+  /**
+   * Height of a ramp's deck above the road, `along` metres into the lap.
+   * Barrel-roll ramps are twisted: towards the lip the side nearest the middle
+   * of the road sinks and the other one rises, which flips the car over.
+   */
+  rampHeight(r: RampDef, along: number, lateral: number): number {
+    const u = clamp((along - r.start) / r.length, 0, 1);
+    const h = r.height * (0.25 * u + 0.75 * u * u); // gets steeper towards the lip
+    if (!r.roll) return h;
+    const across = clamp((lateral - r.lat) / r.half, -1, 1) * (r.lat < 0 ? -1 : 1); // 1 = the high side
+    return h * (1 + across * 0.62 * u);
+  }
+
+  /** The ramp under this point of the road, if any. */
+  rampAt(hit: RoadHit): RampDef | null {
+    if (hit.path !== 0) return null;
+    for (const r of this.ramps) if (hit.along >= r.start && hit.along <= r.start + r.length && Math.abs(hit.lateral - r.lat) <= r.half) return r;
+    return null;
   }
 
   private applyBarriers() {
@@ -563,7 +597,10 @@ export class Track {
 
   /** Surface height where a car would sit: road if on it, else terrain. */
   terrainHeightOrRoad(x: number, z: number, hit: RoadHit = emptyHit()): number {
-    if (this.nearestRoad(x, z, 20, hit) && Math.abs(hit.lateral) <= hit.halfWidth + 0.5) return hit.y;
+    if (this.nearestRoad(x, z, 20, hit) && Math.abs(hit.lateral) <= hit.halfWidth + 0.5) {
+      const r = this.rampAt(hit);
+      return hit.y + (r ? this.rampHeight(r, hit.along, hit.lateral) : 0);
+    }
     return this.terrainHeight(x, z, hit);
   }
 

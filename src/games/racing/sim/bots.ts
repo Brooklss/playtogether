@@ -81,6 +81,9 @@ export function botInput(sim: RaceSim, s: Slot, dt: number, skill: number): CarI
     }
   }
 
+  // Patch the car up on a straight before it catches fire.
+  input.repair = c.repairTime <= 0 && (c.health < CAR.burning || (c.health < 0.5 && bend < 0.004));
+
   // Items.
   if (s.item >= 0 && s.itemRoll <= 0) {
     b.itemTimer -= dt;
@@ -93,7 +96,7 @@ export function botInput(sim: RaceSim, s: Slot, dt: number, skill: number): CarI
       switch (kind) {
         case 'boost':
         case 'surge':
-          use = bend < 0.01 && speed > CAR.maxSpeed * 0.5;
+          use = bend < 0.01 && speed > CAR.maxSpeed * 0.45;
           break;
         case 'missile':
           use = dist(ahead) < 150 || s.position === 1;

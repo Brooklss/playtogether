@@ -161,6 +161,11 @@ export class FilmPipeline {
     });
   }
 
+  /** The camera jumps this frame: don't blur from the old view to the new one. */
+  cut() {
+    this.primed = false;
+  }
+
   setSize(w: number, h: number) {
     this.target.setSize(Math.max(1, w), Math.max(1, h));
     this.glow.forEach((g, i) => g.setSize(Math.max(2, w >> (i + 1)), Math.max(2, h >> (i + 1))));

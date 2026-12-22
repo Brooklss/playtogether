@@ -1,10 +1,13 @@
 /** Settings dialog: graphics, audio, controls and network. */
 import { h } from './dom';
 import { saveSettings, type QualitySetting, type Settings } from '../storage';
+import { controlsEditor } from './controls';
+import type { Input } from '../input/input';
 import { checkNatTraversal } from '../net/onlineTransport';
 
 export interface SettingsDeps {
   settings: Settings;
+  input: Input;
   gpu: string;
   detected: string;
   onChange(): void;
@@ -31,7 +34,8 @@ export function openSettings(root: HTMLElement, d: SettingsDeps) {
   const s = d.settings;
   const commit = () => { saveSettings(s); d.onChange(); };
   const back = h('div', { class: 'modal-back' });
-  const close = () => back.remove();
+  const controls = controlsEditor(d.input, s.binds, commit);
+  const close = () => { controls.stop(); back.remove(); };
 
   const netResult = h('div', { class: 'note' });
   const turnUrl = h('input', { type: 'text', placeholder: 'turn:relay.example.com:443', value: s.turnUrl });
@@ -53,14 +57,16 @@ export function openSettings(root: HTMLElement, d: SettingsDeps) {
     setting('Target FPS', seg<number>([[30, '30'], [60, '60']], s.targetFps, (v) => { s.targetFps = v as 30 | 60; commit(); })),
     setting('Dynamic resolution', seg<string>([['on', 'On'], ['off', 'Off']], s.dynamicResolution ? 'on' : 'off', (v) => { s.dynamicResolution = v === 'on'; commit(); }),
       'Lowers the render resolution a little when the frame rate drops.'),
-    setting('FPS overlay', seg<string>([['on', 'Show'], ['off', 'Hide']], s.showFps ? 'on' : 'off', (v) => { s.showFps = v === 'on'; commit(); }), 'Toggle any time with F3.'),
+    setting('FPS counter', seg<string>([['on', 'Show'], ['off', 'Hide']], s.fpsCounter ? 'on' : 'off', (v) => { s.fpsCounter = v === 'on'; commit(); })),
+    setting('Detailed stats', seg<string>([['on', 'Show'], ['off', 'Hide']], s.showFps ? 'on' : 'off', (v) => { s.showFps = v === 'on'; commit(); }), 'Toggle any time with F3.'),
     h('h3', {}, 'Audio'),
     setting('Master', slider(s.masterVolume, (v) => { s.masterVolume = v; commit(); })),
     setting('Music', slider(s.musicVolume, (v) => { s.musicVolume = v; commit(); })),
     setting('Effects', slider(s.sfxVolume, (v) => { s.sfxVolume = v; commit(); })),
     h('h3', {}, 'Controls'),
     setting('Touch buttons', seg<string>([['auto', 'Auto'], ['on', 'On'], ['off', 'Off']], s.touchControls, (v) => { s.touchControls = v as Settings['touchControls']; commit(); })),
-    h('div', { class: 'note' }, 'Keyboard: WASD / arrows to drive · Space or Shift = drift · E = use item · C = look back · R = respawn · Esc = menu. Gamepads work too (RT/LT, A = drift, B = item).'),
+    controls.el,
+    h('div', { class: 'note' }, 'These are for Turbo Trails. Kindred Skies has its own keys, shown when you play.'),
     h('h3', {}, 'Network'),
     h('div', { class: 'row' },
       h('button', { class: 'small', onclick: async () => {

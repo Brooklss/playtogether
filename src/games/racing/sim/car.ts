@@ -6,6 +6,7 @@
  * Conventions: yaw 0 faces +Z, forward = (sin yaw, cos yaw), right = (-cos yaw, sin yaw).
  * Positive steer = turn right = yaw decreases.
  */
+import { TOP_SPEED, specOf } from '../config/cars';
 import { approach, clamp, wrapAngle } from './math';
 import { emptyHit, FOOTPRINT, type RoadHit, type Track } from './track';
 
@@ -17,6 +18,8 @@ export interface CarInput {
   /** Edge-triggered buttons (true only on the tick they were pressed). */
   useItem: boolean;
   respawn: boolean;
+  /** Fix the car on the move: costs speed. */
+  repair?: boolean;
 }
 
 export const NO_INPUT: CarInput = { throttle: 0, brake: 0, steer: 0, drift: false, useItem: false, respawn: false };
@@ -56,6 +59,18 @@ export interface CarState {
   slide: number;
   /** Seconds left of reduced control after a hard hit. */
   stun: number;
+  /** 1 = like new, 0 = explodes. */
+  health: number;
+  /** How crumpled each side is, 0..1. */
+  hurtF: number; hurtB: number; hurtL: number; hurtR: number;
+  /** Seconds left of a repair. */
+  repairTime: number;
+  /** In the air off a ramp: 0 no, 1 plain jump, 2 / 3 barrel roll to the left / right. */
+  stunt: number;
+  /** How long the barrel roll takes. */
+  rollTime: number;
+  /** Which car it is (index into CAR_SPECS). */
+  model: number;
 }
 
 /** A solid hit: closing speed (m/s) and where it touched the car. */
@@ -67,6 +82,11 @@ export interface CarEvents {
   hit?: Impact;
   respawned?: boolean;
   boostPad?: boolean;
+  repaired?: boolean;
+  /** The car blew up. */
+  wrecked?: boolean;
+  /** Landed after a ramp: seconds in the air, and whether it rolled. */
+  stunt?: { air: number; roll: boolean };
 }
 
 export const CAR = {
@@ -77,18 +97,17 @@ export const CAR = {
   probeRadius: 0.98,
   /** Rotational inertia ÷ mass (m²). Lower = hits spin the car more. */
   inertia: 3.6,
-  maxSpeed: 46,
+  maxSpeed: TOP_SPEED,
   reverseSpeed: 12,
-  accel: 26,
+  accel: 28,
   brake: 36,
   drag: 0.12,
-  offroadMax: 0.55,
   offroadDrag: 1.4,
   steerRate: 2.25,
   steerRateTop: 1.45,
   grip: 9,
   driftGrip: 2.2,
-  gravity: 32,
+  gravity: 25,
   snap: 0.45,
   boostSpeed: 1.32,
   boostAccel: 40,
@@ -96,14 +115,26 @@ export const CAR = {
   turboTimes: [0, 0.55, 1.0, 1.5],
   padBoost: 1.2,
   outOfBounds: 70,
+  /** Hits slower than this (m/s) only scratch the paint. */
+  damageFrom: 6,
+  /** Health lost per m/s above that, and the most one hit can take. */
+  damagePer: 0.0135,
+  damageMax: 0.42,
+  /** Below this the engine burns and the car gets worse by itself. */
+  burning: 0.3,
+  repairTime: 1.8,
+  /** Fraction of top speed left while repairing. */
+  repairSpeed: 0.35,
+  wreckTime: 2.6,
 };
 
-export function newCar(x: number, y: number, z: number, yaw: number, hint: number): CarState {
+export function newCar(x: number, y: number, z: number, yaw: number, hint: number, model = 0): CarState {
   return {
     x, y, z, vx: 0, vy: 0, vz: 0, yaw, yawRate: 0, grounded: true, airTime: 0,
     driftDir: 0, driftTime: 0, driftLevel: 0, boostTime: 0, boostPower: 1, spinTime: 0, shieldTime: 0,
     slipTime: 0, respawnTime: 0, path: 0, hint, safeIdx: hint, offroad: false, along: 0, lateral: 0,
     lastGroundY: y, hopTime: 0, slide: 0, stun: 0,
+    health: 1, hurtF: 0, hurtB: 0, hurtL: 0, hurtR: 0, repairTime: 0, stunt: 0, rollTime: 0, model,
   };
 }
 
@@ -151,6 +182,25 @@ export function spinBy(c: CarState, dYaw: number, into: number) {
   if (into > 7) c.stun = Math.max(c.stun, Math.min(0.6, (into - 7) * 0.035 + 0.12));
 }
 
+/** Bend the car where it was hit. `v` = closing speed in m/s. */
+export function damageCar(c: CarState, x: number, z: number, v: number, scale = 1) {
+  if (c.shieldTime > 0 || c.respawnTime > 0 || v <= CAR.damageFrom) return;
+  const d = Math.min(CAR.damageMax, ((v - CAR.damageFrom) * CAR.damagePer) / specOf(c.model).strength) * scale;
+  c.health = Math.max(0, c.health - d);
+  const sn = Math.sin(c.yaw), cs = Math.cos(c.yaw), dx = x - c.x, dz = z - c.z;
+  const f = (dx * sn + dz * cs) / CAR.halfLength, l = (dx * cs - dz * sn) / CAR.halfWidth;
+  const sum = Math.abs(f) ** 2 + Math.abs(l) ** 2 || 1, bend = d * 1.7;
+  const long = (f * f / sum) * bend, wide = (l * l / sum) * bend;
+  if (f > 0) c.hurtF = Math.min(1, c.hurtF + long); else c.hurtB = Math.min(1, c.hurtB + long);
+  if (l > 0) c.hurtL = Math.min(1, c.hurtL + wide); else c.hurtR = Math.min(1, c.hurtR + wide);
+}
+
+function fix(c: CarState) {
+  c.health = 1;
+  c.hurtF = c.hurtB = c.hurtL = c.hurtR = 0;
+  c.repairTime = 0;
+}
+
 const hitTmp = emptyHit();
 
 /** Ground under the car: road if close, otherwise terrain. */
@@ -165,7 +215,10 @@ function groundAt(track: Track, c: CarState, x: number, z: number, hit: RoadHit)
     c.path = hit.path;
     c.hint = hit.i;
     const onRoad = Math.abs(hit.lateral) <= hit.halfWidth + 0.5;
-    if (onRoad) return { y: hit.y, onRoad: true, found };
+    if (onRoad) {
+      const r = track.rampAt(hit);
+      return { y: hit.y + (r ? track.rampHeight(r, hit.along, hit.lateral) : 0), onRoad: true, found };
+    }
   }
   return { y: track.terrainHeight(x, z, hitTmp), onRoad: false, found };
 }
@@ -244,9 +297,32 @@ export function stepCar(c: CarState, input: CarInput, track: Track, dt: number, 
   c.stun = Math.max(0, c.stun - dt);
   c.slide = approach(c.slide, c.driftDir !== 0 ? 1 : 0, (c.driftDir !== 0 ? 6 : 2.8) * dt);
 
-  let maxSpeed = CAR.maxSpeed * speedScale;
-  if (c.offroad && !boosting) maxSpeed *= CAR.offroadMax;
+  // --- damage: a bent car is slower, a burning one keeps getting worse
+  if (input.repair && c.repairTime <= 0 && c.health < 0.98) c.repairTime = CAR.repairTime;
+  const repairing = c.repairTime > 0;
+  if (repairing) {
+    c.repairTime -= dt;
+    c.boostTime = 0;
+    if (c.repairTime <= 0) {
+      fix(c);
+      ev.repaired = true;
+    }
+  } else if (c.health < CAR.burning && c.shieldTime <= 0) c.health -= (c.health < 0.12 ? 0.03 : 0.014) * dt;
+  if (c.health <= 0) {
+    c.health = 0;
+    c.respawnTime = CAR.wreckTime;
+    c.vx = c.vy = c.vz = 0;
+    c.driftDir = 0;
+    ev.wrecked = true;
+    return ev;
+  }
+  const worn = 1 - c.health;
+  const spec = specOf(c.model);
+
+  let maxSpeed = CAR.maxSpeed * spec.top * speedScale * (1 - 0.3 * worn);
+  if (c.offroad && !boosting) maxSpeed *= spec.offroad;
   if (boosting) maxSpeed *= CAR.boostSpeed * c.boostPower;
+  if (repairing) maxSpeed = CAR.maxSpeed * CAR.repairSpeed;
 
   const throttle = spinning ? 0 : clamp(input.throttle, 0, 1);
   const brake = spinning ? 0 : clamp(input.brake, 0, 1);
@@ -259,7 +335,7 @@ export function stepCar(c: CarState, input: CarInput, track: Track, dt: number, 
     } else if (throttle > 0) {
       // Acceleration tapers off near top speed.
       const taper = 1 - clamp(vf / maxSpeed, 0, 1) ** 2;
-      vf += CAR.accel * throttle * (0.35 + 0.65 * taper) * dt;
+      vf += CAR.accel * spec.accel * (1 - 0.35 * worn) * throttle * (0.35 + 0.65 * taper) * dt;
     }
     if (brake > 0) {
       if (vf > 0.5) vf = Math.max(0, vf - CAR.brake * brake * dt);
@@ -302,7 +378,7 @@ export function stepCar(c: CarState, input: CarInput, track: Track, dt: number, 
 
     // --- steering
     const lowSpeedFactor = clamp(Math.abs(vf) / 7, 0, 1);
-    const rate = CAR.steerRate + (CAR.steerRateTop - CAR.steerRate) * clamp(Math.abs(vf) / CAR.maxSpeed, 0, 1);
+    const rate = (CAR.steerRate + (CAR.steerRateTop - CAR.steerRate) * clamp(Math.abs(vf) / CAR.maxSpeed, 0, 1)) * spec.handling;
     let targetYawRate: number;
     if (c.driftDir !== 0) {
       const amount = 0.55 + 0.45 * (1 + steer * c.driftDir); // 0.55 .. 1.45
@@ -310,6 +386,8 @@ export function stepCar(c: CarState, input: CarInput, track: Track, dt: number, 
     } else {
       targetYawRate = -steer * rate * lowSpeedFactor * Math.sign(vf || 1);
     }
+    // Bent steering pulls towards the crumpled side.
+    targetYawRate += (c.hurtL - c.hurtR) * 0.14 * lowSpeedFactor;
     if (spinning) targetYawRate = 9;
     // After a hard hit the wheel is ripped out of your hands for a moment.
     const control = c.stun > 0 ? 0.3 : 1;
@@ -318,6 +396,7 @@ export function stepCar(c: CarState, input: CarInput, track: Track, dt: number, 
 
     // --- lateral grip (low while drifting or on oil)
     let grip = CAR.grip + (CAR.driftGrip - CAR.grip) * c.slide;
+    grip *= spec.handling;
     if (c.stun > 0) grip *= 0.35;
     if (c.slipTime > 0) grip *= 0.15;
     if (c.offroad) grip *= 0.8;
@@ -325,9 +404,10 @@ export function stepCar(c: CarState, input: CarInput, track: Track, dt: number, 
     if (Math.abs(vf) > 3 && !spinning) {
       // Arcade grip: redirect sideways motion along the heading, keeping most
       // of the speed (a little is scrubbed off by the tyres).
-      const speed2 = vf * vf + vl * vl;
+      // Only sliding costs speed: rolling straight must reach the top speed.
+      const speed2 = vf * vf + vl * vl, scrub = 0.04 * k * Math.min(1, Math.abs(vl) / 4);
       vl *= 1 - k;
-      vf = Math.sign(vf) * Math.sqrt(Math.max(0, speed2 - vl * vl)) * (1 - 0.04 * k);
+      vf = Math.sign(vf) * Math.sqrt(Math.max(0, speed2 - vl * vl)) * (1 - scrub);
     } else {
       vl *= 1 - k;
     }
@@ -409,22 +489,72 @@ export function stepCar(c: CarState, input: CarInput, track: Track, dt: number, 
     }
   }
 
+  // --- ramps are solid from the sides and from behind
+  if (track.ramps.length) {
+    const g = groundAt(track, c, nx, nz, hit);
+    if (g.found && hit.path === 0) for (const r of track.ramps) {
+      const past = hit.along - r.start, off = hit.lateral - r.lat;
+      if (past < 0 || past > r.length + 1.6 || Math.abs(off) > r.half + 0.9) continue;
+      if (hit.y + track.rampHeight(r, hit.along, hit.lateral) < c.y + 0.5) continue;
+      const side = Math.sign(off) || 1, overSide = r.half + 0.9 - Math.abs(off), overBack = r.length + 1.6 - past;
+      const tx = track.main.tx[hit.i], tz = track.main.tz[hit.i], back = overBack < overSide;
+      const ox = back ? tx : -tz * side, oz = back ? tz : tx * side, over = back ? overBack : overSide;
+      nx += ox * over;
+      nz += oz * over;
+      c.x = nx;
+      c.z = nz;
+      const px = nx - ox * CAR.probeRadius, pz = nz - oz * CAR.probeRadius;
+      const v = strike(c, px, pz, ox, oz, 0.2, 0.25);
+      if (v > 2.5 && v > (ev.hit?.v ?? 0)) ev.hit = { v, x: px, y: c.y + 0.6, z: pz };
+    }
+  }
+
   c.x = nx;
   c.z = nz;
+  if (ev.hit) {
+    damageCar(c, ev.hit.x, ev.hit.z, ev.hit.v);
+    // A really big one throws the car off its wheels.
+    if (ev.hit.v > 20 && c.grounded) {
+      c.grounded = false;
+      c.airTime = 0;
+      c.vy = Math.min(5, (ev.hit.v - 14) * 0.2);
+    }
+  }
 
   // --- vertical: follow the ground, fly off ramps
   const g2 = groundAt(track, c, c.x, c.z, hit);
   const groundY = g2.y;
   const wasGrounded = c.grounded;
+  const deck = g2.onRoad ? track.rampAt(hit) : null;
+  if (deck && c.grounded) c.stunt = -1 - track.ramps.indexOf(deck); // on a ramp: remember which
+  else if (c.grounded && c.stunt < 0 && groundY >= c.y - CAR.snap) c.stunt = 0; // rolled off its foot
   if (c.grounded) {
     const slopeV = (groundY - c.lastGroundY) / dt;
-    if (groundY >= c.y - CAR.snap) {
+    // Over a crest the car is only pulled down as fast as it can fall. The
+    // suspension reaches for the road a little; beyond that it takes off.
+    const free = c.y + (c.vy - CAR.gravity * dt) * dt;
+    if (groundY >= free) {
       c.y = groundY;
-      c.vy = slopeV;
+      // The road's edge is a kerb, not a ramp: bumping up it must not launch the car.
+      c.vy = Math.min(slopeV, Math.max(0, c.vy) + 90 * dt);
+      if (c.offroad || !g2.onRoad) c.vy = Math.min(c.vy, 1.5);
+    } else if (free - groundY < CAR.snap) {
+      c.y = free;
+      c.vy -= CAR.gravity * dt;
     } else {
       // Ground dropped away faster than we can follow: airborne.
       c.grounded = false;
       c.airTime = 0;
+      if (c.stunt < 0) {
+        const r = track.ramps[-1 - c.stunt];
+        c.stunt = c.vy > 5 ? 1 : 0;
+        if (c.stunt && (r.roll || Math.abs(steer) > 0.6)) {
+          // A twisted ramp always tips the car towards its sunken side.
+          c.stunt = (r.roll ? r.lat >= 0 : steer < 0) ? 2 : 3;
+          // Finish the roll just before the wheels touch down.
+          c.rollTime = 0.88 * (c.vy + Math.sqrt(c.vy * c.vy + 2 * CAR.gravity * Math.max(0.5, c.y - groundY))) / CAR.gravity;
+        }
+      }
     }
   }
   if (!c.grounded) {
@@ -435,6 +565,14 @@ export function stepCar(c: CarState, input: CarInput, track: Track, dt: number, 
       c.y = groundY;
       c.vy = 0;
       c.grounded = true;
+      if (c.stunt > 0) {
+        if (c.airTime > 0.5 && c.repairTime <= 0) {
+          ev.stunt = { air: c.airTime, roll: c.stunt > 1 };
+          c.boostTime = Math.max(c.boostTime, c.stunt > 1 ? 1.2 : 0.6);
+          c.boostPower = 1;
+        }
+        c.stunt = 0;
+      }
       c.airTime = 0;
     }
   }
@@ -491,5 +629,8 @@ export function respawn(c: CarState, track: Track) {
   c.respawnTime = 0;
   c.slide = 0;
   c.stun = 0;
+  c.stunt = 0;
+  if (c.health <= 0) fix(c); // a new car after an explosion; otherwise the damage stays
+  c.repairTime = 0;
   c.shieldTime = Math.max(c.shieldTime, 1.5); // brief protection after respawn
 }

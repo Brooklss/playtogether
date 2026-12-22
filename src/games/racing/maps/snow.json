@@ -62,6 +62,11 @@
    ]
   }
  ],
+ "ramps": [
+  {"at": 0.1052, "side": -4.5, "width": 6.4, "length": 17, "height": 2.7},
+  {"at": 0.685, "side": 4.5, "width": 6.4, "length": 17, "height": 2.7},
+  {"at": 0.8497, "side": -4.5, "width": 6.4, "length": 19, "height": 3.2, "roll": true}
+ ],
  "jumps": [
   {
    "at": 0.62,

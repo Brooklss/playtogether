@@ -41,6 +41,7 @@ export class Trackside {
     this.buildGantry();
     if (track.def.arches) this.buildArches(track.def.arches);
     this.buildPads();
+    this.buildRamps();
     this.buildBoxes();
   }
 
@@ -417,6 +418,84 @@ export class Trackside {
       g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       g.setIndex(idx);
       this.add(g, mat, { receive: false, reflect: true, order: 1 });
+    }
+  }
+
+  /** Stunt ramps: a steel deck with arrows, striped sides, and light strips along the edges. */
+  private buildRamps() {
+    const t = this.track;
+    if (!t.ramps.length) return;
+    const night = !!t.def.sky.night;
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 512;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#26282d';
+    g.fillRect(0, 0, 256, 512);
+    for (let y = 0; y < 512; y += 16) for (let x = (y / 16) % 2 ? 8 : 0; x < 256; x += 16) { // tread plate
+      g.fillStyle = 'rgba(255,255,255,.09)';
+      g.fillRect(x + 2, y + 6, 9, 3);
+    }
+    g.fillStyle = '#ff8a12';
+    for (let k = 0; k < 4; k++) {
+      const y = 480 - k * 122;
+      g.beginPath();
+      g.moveTo(40, y); g.lineTo(128, y - 62); g.lineTo(216, y); g.lineTo(216, y - 38); g.lineTo(128, y - 100); g.lineTo(40, y - 38);
+      g.fill();
+    }
+    const deck = new THREE.CanvasTexture(c);
+    deck.colorSpace = THREE.SRGBColorSpace;
+    deck.anisotropy = 8;
+    const h = document.createElement('canvas');
+    h.width = h.height = 64;
+    const q = h.getContext('2d')!;
+    q.fillStyle = '#f2b705'; q.fillRect(0, 0, 64, 64);
+    q.fillStyle = '#141416';
+    for (const x of [-32, 32]) { q.beginPath(); q.moveTo(x, 64); q.lineTo(x + 32, 64); q.lineTo(x + 96, 0); q.lineTo(x + 64, 0); q.fill(); }
+    const stripes = new THREE.CanvasTexture(h);
+    stripes.colorSpace = THREE.SRGBColorSpace;
+    stripes.wrapS = stripes.wrapT = THREE.RepeatWrapping;
+    this.textures.push(deck, stripes);
+    const glow = (map: THREE.Texture, k: number) => {
+      const m = new THREE.MeshStandardMaterial({ map, roughness: 0.55, metalness: 0.25, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: k, envMap: this.atmo.env, side: THREE.DoubleSide });
+      this.core.patchMaterial(m);
+      this.mats.push(m);
+      return m;
+    };
+    const top = glow(deck, night ? 0.7 : 0.12), flank = glow(stripes, night ? 0.25 : 0.04);
+    const light = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.42, 0.06).multiplyScalar(night ? 4 : 3), side: THREE.DoubleSide });
+    this.mats.push(light);
+    const point = (along: number, lat: number, up: number): V3 => {
+      const a = t.pointAt(along), l = Math.hypot(a.tx, a.tz) || 1;
+      return [a.x - (a.tz / l) * lat, a.y + up, a.z + (a.tx / l) * lat];
+    };
+    for (const r of t.ramps) {
+      const N = 14, deckAt = (i: number, k: number) => t.rampHeight(r, r.start + (i / N) * r.length, r.lat + k * r.half);
+      const sheet = (row: (i: number) => [V3, V3], uv: (i: number) => [number, number, number, number], mat: THREE.Material, n = N, cast = false) => {
+        const pos: number[] = [], u: number[] = [], idx: number[] = [];
+        for (let i = 0; i <= n; i++) {
+          const [a, b] = row(i);
+          pos.push(...a, ...b);
+          u.push(...uv(i));
+          if (i < n) { const v = i * 2; idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); }
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2));
+        geo.setIndex(idx);
+        geo.computeVertexNormals();
+        this.add(geo, mat, { cast, reflect: true });
+      };
+      const s = (i: number) => r.start + (i / N) * r.length;
+      sheet((i) => [point(s(i), r.lat - r.half, deckAt(i, -1) + 0.03), point(s(i), r.lat + r.half, deckAt(i, 1) + 0.03)], (i) => [0, i / N, 1, i / N], top, N, true);
+      for (const k of [-1, 1]) {
+        const lat = r.lat + k * r.half;
+        sheet((i) => [point(s(i), lat, -0.1), point(s(i), lat, deckAt(i, k) + 0.02)], (i) => [(i / N) * r.length / 1.2, 0, (i / N) * r.length / 1.2, (deckAt(i, k) + 0.1) / 1.2], flank);
+        sheet((i) => [point(s(i), lat - k * 0.13, deckAt(i, k) + 0.05), point(s(i), lat, deckAt(i, k) + 0.05)], () => [0, 0, 1, 0], light);
+      }
+      // The high end, closed off with the same stripes, and a light bar on the lip.
+      const end = r.start + r.length;
+      sheet((i) => [point(end, r.lat - r.half + i * r.half * 2, -0.1), point(end, r.lat - r.half + i * r.half * 2, deckAt(N, i * 2 - 1) + 0.02)], (i) => [i * r.half * 2 / 1.2, 0, i * r.half * 2 / 1.2, deckAt(N, i * 2 - 1) / 1.2], flank, 1, true);
+      sheet((i) => [point(end - 0.14, r.lat - r.half + i * r.half * 2, deckAt(N, i * 2 - 1) + 0.05), point(end, r.lat - r.half + i * r.half * 2, deckAt(N, i * 2 - 1) + 0.05)], () => [0, 0, 1, 0], light, 1);
     }
   }
 
