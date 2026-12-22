@@ -135,7 +135,7 @@ button.look { position: relative; isolation: isolate; min-height: 38px; padding:
 button.look::before { content: ''; position: absolute; inset: 0; z-index: -1; transform: skewX(var(--lean)); border-radius: 4px; background: rgba(5,7,11,.55); border: 1px solid var(--line2); transition: background .15s, border-color .15s; }
 button.look:hover:not(:disabled) { background: none; color: #fff; }
 button.look:hover:not(:disabled)::before { border-color: rgba(255,255,255,.5); }
-button.look.on { color: #0a0c10; }
+button.look.on, button.look.on:hover:not(:disabled) { color: #0a0c10; }
 button.look.on::before { background: #fff; border-color: #fff; }
 button.look:focus-visible { outline: none; }
 button.look:focus-visible::before { outline: 2px solid var(--accent2); outline-offset: 2px; }
@@ -209,6 +209,12 @@ button.look.garage-open .ic svg { width: 16px; height: 16px; }
 .garage-panel { display: flex; flex-direction: column; gap: 14px; padding: 20px; overflow-y: auto; touch-action: pan-y; scrollbar-width: thin; min-height: 0; background: rgba(8,10,15,.8); }
 .garage-head h1 { margin: 0; font-family: var(--display); font-style: italic; font-weight: 800; font-size: clamp(44px, 6vw, 72px); line-height: .9; text-transform: uppercase; }
 .garage-blurb { margin: 6px 0 0; color: var(--muted); font-weight: 500; }
+.garage-stats { display: grid; gap: 7px; }
+.garage-stats:empty { display: none; }
+.stat { display: grid; grid-template-columns: 96px 1fr 72px; align-items: center; gap: 10px; font-size: 13px; }
+.stat b { text-align: right; font-variant-numeric: tabular-nums; }
+.stat-bar { height: 7px; border-radius: 4px; background: rgba(255,255,255,.12); overflow: hidden; }
+.stat-bar i { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform .25s cubic-bezier(.2,.8,.2,1); }
 .garage-groups { display: flex; flex-direction: column; gap: 14px; }
 .garage-actions { display: flex; gap: 14px; padding: 4px 6px 0; margin-top: auto; }
 .garage-actions .primary { flex: 1; }
@@ -291,6 +297,14 @@ button.look.garage-open .ic svg { width: 16px; height: 16px; }
 .seg { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 8px; background: rgba(0,0,0,.3); border: 1px solid var(--line); width: fit-content; }
 .seg button { min-height: 32px; padding: 6px 11px; font-size: 13px; border: none; background: transparent; border-radius: 5px; }
 .seg button.on { background: #fff; color: #0a0c10; }
+.binds-box { display: flex; flex-direction: column; gap: 10px; }
+.binds-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.binds { display: flex; flex-direction: column; }
+.bind-row { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.bind-keys, .bind-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bind { min-height: 32px; min-width: 34px; padding: 4px 10px; font-size: 13px; border-radius: 6px; }
+.bind.on { background: #fff; color: #0a0c10; }
+@media (max-width: 480px) { .bind-row { grid-template-columns: 104px 1fr; } }
 .note { font-size: 12px; color: var(--muted); line-height: 1.45; }
 
 /* ------------------------------------------------------------ loading */
@@ -319,6 +333,11 @@ button.look.garage-open .ic svg { width: 16px; height: 16px; }
 /* stats overlay */
 .stats-overlay { position: absolute; left: 8px; bottom: 8px; z-index: 70; font: 12px/1.45 ui-monospace, Consolas, monospace; background: rgba(0,0,0,.65); padding: 8px 10px; border-radius: 8px; pointer-events: none; color: #d8ffd8; white-space: nowrap; }
 
+/* small FPS counter, beside the pause button on touch screens */
+.fps-chip { position: absolute; top: max(14px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 25; padding: 3px 9px; border-radius: 8px; background: rgba(8,11,17,.5); color: #fff; font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; pointer-events: none; }
+.fps-chip[hidden] { display: none; }
+.touch-ui .fps-chip { transform: none; left: calc(50% + 28px); top: max(22px, env(safe-area-inset-top)); }
+
 /* touch controls */
 .touch-controls { position: absolute; inset: 0; display: flex; justify-content: space-between; align-items: flex-end; padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); pointer-events: none !important; z-index: 30; }
 .touch-pause { position: absolute; top: max(14px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); pointer-events: auto; width: 40px; height: 40px; min-height: 0; padding: 0; border-radius: 50%; background: rgba(10,13,20,.52); border: 1.5px solid rgba(255,255,255,.26); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #fff; touch-action: none; }
@@ -328,6 +347,7 @@ button.look.garage-open .ic svg { width: 16px; height: 16px; }
 button.touch-btn { width: 68px; height: 68px; min-height: 0; border-radius: 50%; background: rgba(10,13,20,.52); border: 2px solid rgba(255,255,255,.28); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); font-family: var(--display); font-style: italic; font-size: 16px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; padding: 0; touch-action: none; }
 button.touch-btn.big { width: 88px; height: 88px; border-radius: 50%; font-size: 22px; padding: 0; background: linear-gradient(135deg, rgba(255,45,70,.74), rgba(255,138,31,.74)); border: 2px solid rgba(255,255,255,.65); box-shadow: 0 6px 20px rgba(255,45,70,.35); }
 button.touch-btn.big::before { content: none; }
+@media (orientation: landscape) { .touch-buttons { grid-template-columns: repeat(3, auto); } }
 button.touch-btn.active { background: rgba(255,255,255,.45); border-color: #fff; transform: scale(.94); }
 button.touch-btn.big.active { filter: brightness(1.18); }
 @media (max-width: 420px) {

@@ -16,22 +16,22 @@ import * as THREE from 'three';
 import type { MovingBody } from '../../platform/render/film';
 import type { GameContext, GameInstance, PlayerInfo } from '../../platform/types';
 import { SunLighting } from '../../platform/render/lighting';
-import { Track } from './sim/track';
+import { Track, emptyHit } from './sim/track';
 import { RaceSim, type RaceEvent, type Slot, type SlotInfo } from './sim/race';
-import { NO_INPUT, cloneCar, forwardSpeed, newCar, stepCar, type CarInput, type CarState } from './sim/car';
+import { CAR, NO_INPUT, cloneCar, forwardSpeed, newCar, stepCar, type CarInput, type CarState } from './sim/car';
 import { MAPS, mapById } from './maps';
 import type { MapDef } from './sim/mapTypes';
 import { INPUT_WINDOW, applySnapshot, decodeInputs, encodeInputs, encodeSnapshot, type RaceSetup, type SeqInput, type VoteState } from './net/protocol';
 import { World } from './view/world';
 import { CarView } from './view/carView';
 import { loadCars, type CarAssets } from './view/cars';
-import { CAR_STYLES, botBuild, buildFor } from './config/cars';
+import { CAR_STYLES, SPEEDO, botBuild, buildFor } from './config/cars';
 import { Atmosphere, airFor } from './view/atmosphere';
 import { LiveReflections, Look, REFLECT_LAYER } from './view/shading';
 import { Effects, SkidMarks } from './view/effects';
 import { CarAudio, type Rival } from './view/carAudio';
 import { rocket } from './view/rocks';
-import { ChaseCamera } from './view/camera';
+import { CAMERA_VIEWS, ChaseCamera, isMounted, type CameraView } from './view/camera';
 import { RaceHud, ordinal } from './view/hud';
 import { POWERUPS } from './config/powerups';
 import { PLAYER_COLORS } from '../../platform/storage';
@@ -54,6 +54,15 @@ const EVENT_REPEAT_TICKS = 34;
 
 /** Is 16-bit sequence a newer than b? */
 const seqNewer = (a: number, b: number) => ((a - b) & 0xffff) !== 0 && ((a - b) & 0xffff) < 0x8000;
+
+const VIEW_KEY = 'rc.camera.v1';
+function savedView(): CameraView {
+  try {
+    return CAMERA_VIEWS.find((v) => v.id === localStorage.getItem(VIEW_KEY))?.id ?? 'chase';
+  } catch {
+    return 'chase';
+  }
+}
 
 interface InterpEntry {
   t: number;
@@ -140,6 +149,9 @@ export class RacingGame implements GameInstance {
   private lastCountdown = -1;
   private lastInput: CarInput = { ...NO_INPUT };
   private lookBack = false;
+  /** The view the player picked, and the one on screen last frame. */
+  private camView: CameraView = savedView();
+  private shownView = '';
   private fallbackCam = new THREE.PerspectiveCamera(60, 1, 0.5, 5000);
 
   constructor(private ctx: GameContext) {
@@ -153,6 +165,8 @@ export class RacingGame implements GameInstance {
     this.ctx.input.setTouchLayout(this.phase === 'race' && this.mySlot >= 0 ? {
       steer: true,
       buttons: [
+        { label: 'CAMERA', action: 'camera' },
+        { label: 'REPAIR', action: 'repair' },
         { label: 'ITEM', action: 'secondary' },
         { label: 'BRAKE', action: 'brake' },
         { label: 'DRIFT', action: 'primary' },
@@ -396,6 +410,8 @@ export class RacingGame implements GameInstance {
       for (const s of this.sim.slots) {
         this.carViews.push(new CarView(this.ctx.render, this.scene, this.look, this.cars!, s.color, s.index === this.mySlot ? null : s.name, track, buildFor(s.style, s.index), this.atmo?.env ?? null, s.index));
       }
+      // Build the cabin now, so the first switch to it doesn't stutter.
+      if (this.mySlot >= 0) void this.carViews[this.mySlot].model.cockpit;
       this.resetNetState();
       this.cam!.reset();
       this.live?.invalidate();
@@ -420,6 +436,10 @@ export class RacingGame implements GameInstance {
         this.markDisconnected();
       } else {
         this.net.sendToHost('rc:loaded', { raceId: setup.raceId });
+      }
+      if (this.mySlot >= 0 && this.ctx.input.lastDevice === 'keyboard') {
+        const keys = ([['camera', 'change camera'], ['primary', 'drift'], ['repair', 'repair']] as const).filter(([a]) => this.keyHint(a)).map(([a, what]) => `${this.keyHint(a)}: ${what}`);
+        if (keys.length) this.hud.showNote(keys.join(' · '), 6000);
       }
       if (this.mySlot < 0) this.ctx.toast('A race is in progress — you are spectating until the next one.');
     } catch (e) {
@@ -583,6 +603,8 @@ export class RacingGame implements GameInstance {
     this.markDisconnected();
     this.sim.nextEventId = Math.max(this.sim.nextEventId, this.lastEventId + 1);
     for (const e of this.sim.entities) this.sim.nextEntityId = Math.max(this.sim.nextEntityId, e.id + 1);
+    // Snapshots don't say how far along the lap things are.
+    for (const e of this.sim.entities) { const hit = emptyHit(); if (this.track!.nearestRoad(e.x, e.z, 60, hit)) e.along = this.track!.mainAlong(hit); }
     for (const s of this.sim.slots) s.bot.stuckTime = 0;
     this.prevCars = this.sim.slots.map((s) => cloneCar(s.car));
     this.syncTouch();
@@ -608,7 +630,22 @@ export class RacingGame implements GameInstance {
       drift: i.held('primary'),
       useItem: i.consume('secondary'),
       respawn: i.consume('reset'),
+      repair: i.consume('repair'),
     };
+  }
+
+  /** The player's own key (or gamepad button) for an action. */
+  private keyHint(id: 'camera' | 'primary' | 'secondary' | 'repair') {
+    return this.ctx.input.hint(id, this.ctx.input.lastDevice === 'gamepad' ? 'pads' : 'keys');
+  }
+
+  /** Go to the next camera view and remember it. */
+  private nextView() {
+    const i = CAMERA_VIEWS.findIndex((v) => v.id === this.camView);
+    const next = CAMERA_VIEWS[(i + 1) % CAMERA_VIEWS.length];
+    this.camView = next.id;
+    this.hud.showNote(next.name);
+    try { localStorage.setItem(VIEW_KEY, next.id); } catch { /* storage blocked */ }
   }
 
   private hostOnInput(from: string, bytes: Uint8Array) {
@@ -641,13 +678,13 @@ export class RacingGame implements GameInstance {
       if (q.inputs.length > 4) {
         const extra = q.inputs.shift()!;
         s.lastSeq = extra.seq;
-        q.last = { ...extra, useItem: extra.useItem || next.useItem, respawn: extra.respawn || next.respawn };
+        q.last = { ...extra, useItem: extra.useItem || next.useItem, respawn: extra.respawn || next.respawn, repair: extra.repair || next.repair };
         return q.last;
       }
       return next;
     }
     // No input arrived in time: repeat the last one (minus button presses).
-    return { ...q.last, useItem: false, respawn: false };
+    return { ...q.last, useItem: false, respawn: false, repair: false };
   }
 
   // ================================================================ update
@@ -692,7 +729,7 @@ export class RacingGame implements GameInstance {
       // Every packet repeats the last inputs, so a lost packet changes nothing.
       this.sendBuf.push(si);
       if (this.sendBuf.length > INPUT_WINDOW - 6) this.sendBuf.shift();
-      if (++this.sendAcc >= 2 || si.useItem || si.respawn) {
+      if (++this.sendAcc >= 2 || si.useItem || si.respawn || si.repair) {
         this.sendAcc = 0;
         this.net.sendToHost('rc:in', encodeInputs(this.sendBuf));
       }
@@ -879,6 +916,15 @@ export class RacingGame implements GameInstance {
             this.hud.showBanner('Hit!', '#ff4d4d', 900);
           }
           break;
+        case 'slip':
+          for (let i = 0; i < 12; i++) fx.spray(e.x + (Math.random() - 0.5) * 2, e.y, e.z + (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, 0.5, new THREE.Color(0x0b0a0f));
+          if (vol > 0) audio.sfx('oil', vol);
+          if (mine) {
+            this.cam.addShake(0.3);
+            this.buzz(0.4, 200);
+            this.hud.showBanner('Oil!', '#b9a2ff', 900);
+          }
+          break;
         case 'blocked':
           fx.burst(e.x, e.y + 1, e.z, '#66aaff', 26, 10);
           if (vol > 0) audio.sfx('shield', vol);
@@ -907,15 +953,41 @@ export class RacingGame implements GameInstance {
             const final = e.v === sim.laps;
             this.hud.showBanner(final ? 'Final lap' : `Lap ${e.v}`, final ? '#ffd23f' : '#fff');
             audio.sfx('lap');
+            if (final) audio.musicSpeed(1.07);
           }
           break;
         case 'finish':
           if (mine) {
             this.hud.showBanner(`You finished ${e.v}${ordinal(e.v)}`, '#ffd23f', 3500);
             audio.sfx('finish');
+            audio.musicSpeed(1);
           }
           break;
+        case 'wreck':
+          fx.explosion(e.x, e.y + 0.6, e.z, e.y);
+          fx.explosion(e.x, e.y + 1.2, e.z, e.y);
+          fx.debris(e.x, e.y + 0.6, e.z, 0, 0, 22, this.carViews[e.slot]?.model.paintColor ?? new THREE.Color(0x222222), e.y);
+          this.carViews[e.slot]?.explode(this.lastVisuals[e.slot] ?? sim.slots[e.slot].car);
+          if (vol > 0) audio.sfx('explosion', vol);
+          this.engine?.crash(24, vol);
+          this.cam.addShake(Math.max(0, 1.2 - dist / 80));
+          if (mine) {
+            this.buzz(1, 700);
+            this.hud.showBanner('Your car blew up', '#ff5c4d', 2400);
+          }
+          break;
+        case 'repair':
+          this.carViews[e.slot]?.repair();
+          if (vol > 0) audio.sfx('miniturbo', vol * 0.7);
+          if (mine) this.hud.showBanner('Good as new', '#3ddc84', 1100);
+          break;
+        case 'stunt':
+        case 'roll':
+          if (vol > 0) audio.sfx('boost', vol * (mine ? 0.8 : 0.3));
+          if (mine) this.hud.showBanner(`${e.type === 'roll' ? 'Barrel roll' : 'Big air'} · ${e.v.toFixed(1)} s`, e.type === 'roll' ? '#ffb347' : '#fff', 1300);
+          break;
         case 'respawn':
+          if (sim.slots[e.slot].car.health > 0.99) this.carViews[e.slot]?.repair();
           if (mine) this.cam.reset();
           break;
       }
@@ -1004,15 +1076,30 @@ export class RacingGame implements GameInstance {
     if (sim.phase === 'waiting') { mode = 'intro'; introT = 0; }
     if (sim.phase === 'countdown') { mode = 'intro'; introT = Math.min(1, sim.phaseTime / 2.5); }
     if (this.phase === 'results' || (mySlot && mySlot.finishTime >= 0 && sim.phase !== 'countdown')) mode = 'orbit';
+    // The start sweep is over before the lights go out: take the driver's seat then.
+    if (isMounted(this.camView) && sim.phase === 'countdown' && introT >= 1) mode = 'chase';
+    if (this.ctx.input.consume('camera') && this.phase === 'race') this.nextView();
     this.lastVisuals = visuals;
     const myView = this.carViews[myIdx];
+    const mounted = mode === 'chase' && isMounted(this.camView) && !!myView && me.respawnTime <= 0;
+    const lookBack = this.lookBack && mode === 'chase';
+    const inside = mounted && this.camView === 'cockpit' && !lookBack;
+    const shown = mounted ? `${this.camView}${lookBack}` : 'outside';
+    if (shown !== this.shownView) {
+      this.shownView = shown;
+      core.cut();
+    }
+    this.carViews.forEach((v) => v.model.setInside(inside && v === myView));
+    // A camera on the car needs the car's place in this frame, not the last one.
+    this.updateCar(myIdx, visuals[myIdx], frameDt, this.cam.camera.position, myIdx, mounted);
+    if (inside) this.updateCockpit(myView, me, frameDt);
     const kerbing = myView && me.grounded && mode === 'chase' ? myView.kerbing : 0;
     this.cam.kerb = kerbing;
     if (kerbing > 0.3 && (this.kerbBuzz -= frameDt) <= 0) {
       this.kerbBuzz = 0.12;
       this.buzz(0.12 + kerbing * 0.2, 110);
     }
-    this.cam.update(me, frameDt, this.lookBack && mode === 'chase', mode, introT, myView?.lean ?? 0);
+    this.cam.update(me, frameDt, lookBack, mode, introT, myView?.lean ?? 0, mounted || this.camView === 'far' ? this.camView : 'chase', mounted ? myView.model : null);
     const camPos = this.cam.camera.position;
     const fx = this.effects!;
 
@@ -1033,25 +1120,14 @@ export class RacingGame implements GameInstance {
     this.world.updateBoxes((i) => sim.boxes[i] <= 0);
     this.lighting?.update(new THREE.Vector3(me.x, me.y, me.z));
     fx.update(frameDt, camPos);
-    core.speedEffect = mode === 'chase' ? this.cam.speedFx : 0;
+    core.speedEffect = mode === 'chase' ? this.cam.speedFx * (inside ? 0.35 : 1) : 0;
 
-    sim.slots.forEach((s, i) => {
-      const inp = i === this.mySlot ? this.lastInput : s.input;
-      const c = visuals[i], v = Math.hypot(c.vx, c.vz);
-      // Clients don't know the others' pedals; read them from how the car moves.
-      const guess = i !== this.mySlot && !this.net.isHost();
-      const near = Math.hypot(c.x - camPos.x, c.z - camPos.z) < 140;
-      this.carViews[i]?.update(c, frameDt, {
-        steer: guess ? Math.max(-1, Math.min(1, -c.yawRate * 0.6)) : inp.steer,
-        throttle: guess ? (v > 3 ? 0.8 : 0) : inp.throttle, brake: guess ? 0 : inp.brake,
-        cam: camPos, own: i === myIdx, fx: near ? fx : null, skids: near ? this.skids : null, showTag: near,
-      });
-    });
+    visuals.forEach((c, i) => { if (i !== myIdx) this.updateCar(i, c, frameDt, camPos, myIdx, false); });
     this.renderEntities();
     // The scene is drawn several times (mirrors, shadows): place things once.
     this.scene.matrixWorldAutoUpdate = false;
     this.scene.updateMatrixWorld();
-    if (myView) this.reflect(me, myView);
+    if (myView) this.reflect(me, myView, mounted);
 
     // HUD
     const speed = forwardSpeed(me);
@@ -1087,13 +1163,18 @@ export class RacingGame implements GameInstance {
         item: mySlot.item,
         itemUses: mySlot.itemUses,
         itemRoll: mySlot.itemRoll,
-        speedKmh: Math.abs(speed) * 3.6,
+        speed,
         driftLevel: me.driftLevel,
         drifting: me.driftDir !== 0,
         driftCharge: me.driftTime / 2.6,
         boosting: me.boostTime > 0,
         wrongWay: mySlot.wrongWay && mySlot.finishTime < 0,
         freeroam: sim.opts.mode === 'freeroam',
+        health: me.respawnTime > 0 ? 1 : me.health,
+        hurt: [me.hurtF, me.hurtB, me.hurtL, me.hurtR],
+        repair: me.repairTime > 0 ? 1 - me.repairTime / CAR.repairTime : -1,
+        repairHint: this.ctx.input.lastDevice === 'touch' ? 'Tap REPAIR to repair' : this.keyHint('repair') ? `Press ${this.keyHint('repair')} to repair` : 'Set a repair key in Settings',
+        itemKey: this.keyHint('secondary'),
       }, frameDt);
     }
     if (this.hud.minimapDue()) {
@@ -1107,8 +1188,30 @@ export class RacingGame implements GameInstance {
     core.stats.set('race', `${sim.phase} · tick ${sim.tick} · chunks ${this.world.chunkCount} (+${this.world.pending})`);
   }
 
+  /** Move one car on screen. */
+  private updateCar(i: number, c: CarState, dt: number, camPos: THREE.Vector3, watched: number, mounted: boolean) {
+    const s = this.sim!.slots[i];
+    const inp = i === this.mySlot ? this.lastInput : s.input, v = Math.hypot(c.vx, c.vz);
+    // Clients don't know the others' pedals; read them from how the car moves.
+    const guess = i !== this.mySlot && !this.net.isHost();
+    const near = i === watched || Math.hypot(c.x - camPos.x, c.z - camPos.z) < 140;
+    this.carViews[i]?.update(c, dt, {
+      steer: guess ? Math.max(-1, Math.min(1, -c.yawRate * 0.6)) : inp.steer,
+      throttle: guess ? (v > 3 ? 0.8 : 0) : inp.throttle, brake: guess ? 0 : inp.brake,
+      cam: camPos, own: i === watched, mounted, fx: near ? this.effects : null, skids: near ? this.skids : null, showTag: near && !mounted,
+    });
+  }
+
+  private updateCockpit(view: CarView, me: CarState, dt: number) {
+    const speed = forwardSpeed(me);
+    view.model.cockpit.update({
+      steer: view.steering, kmh: Math.abs(speed) * SPEEDO, rpm: this.engine?.own.rpm ?? 1000, gear: this.engine?.own.gear ?? 1, reverse: speed < -0.5,
+      boost: me.boostTime > 0, drift: me.driftDir ? me.driftTime / 2.6 : 0, driftLevel: me.driftLevel,
+    }, dt);
+  }
+
   /** Redraw what the bodywork and the wet road mirror. */
-  private reflect(me: CarState, view: CarView) {
+  private reflect(me: CarState, view: CarView, mounted: boolean) {
     const root = view.model.root;
     this.carViews.forEach((v, i) => {
       const b = (this.bodies[i] ??= { matrix: new THREE.Matrix4(), center: new THREE.Vector3(0, 0.9, 0), half: new THREE.Vector3(1.12, 0.83, 2.6) });
@@ -1120,8 +1223,11 @@ export class RacingGame implements GameInstance {
     if (this.headlight) {
       view.model.setBeams(false); // real light instead
       const s = Math.sin(me.yaw), c = Math.cos(me.yaw), h = this.headlight;
-      h.position.set(me.x + s * 0.7, me.y + 0.95, me.z + c * 0.7);
+      // Seen from the car itself, start at the nose: it must not light the dashboard.
+      const z = mounted ? 2.3 : 0.7;
+      h.position.set(me.x + s * z, me.y + 0.95, me.z + c * z);
       h.target.position.set(me.x + s * 26, me.y - 0.9, me.z + c * 26);
+      h.updateMatrixWorld();
       h.target.updateMatrixWorld();
     }
     if (!this.live && !this.world!.planar) return;
@@ -1210,6 +1316,7 @@ function lerpCar(a: CarState, b: CarState, t: number): CarState {
   c.y = a.y + (b.y - a.y) * t;
   c.z = a.z + (b.z - a.z) * t;
   c.yaw = a.yaw + wrapAngle(b.yaw - a.yaw) * t;
+  if (!b.grounded && b.airTime > a.airTime) c.airTime = a.airTime + (b.airTime - a.airTime) * t;
   // Teleports (respawn) shouldn't be smeared.
   if (Math.hypot(b.x - a.x, b.z - a.z) > 30) return cloneCar(b);
   return c;

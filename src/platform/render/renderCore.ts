@@ -108,6 +108,7 @@ export class RenderCore {
 
     this.stats = new StatsOverlay(container);
     this.stats.visible = settings.showFps;
+    this.stats.counter = settings.fpsCounter;
 
     addEventListener('resize', () => this.resize());
     this.applyPreset();
@@ -131,6 +132,7 @@ export class RenderCore {
       for (const l of this.listeners) l(this.preset);
     }
     this.stats.visible = this.settings.showFps;
+    this.stats.counter = this.settings.fpsCounter;
   }
 
   private applyPreset() {
@@ -174,6 +176,7 @@ export class RenderCore {
 
   setView(scene: THREE.Scene | null, camera: THREE.PerspectiveCamera | null, split: THREE.PerspectiveCamera[] | null = null) {
     this.scene = scene;
+    this.stats.playing = !!scene;
     this.camera = camera;
     this.split = split && split.length > 1 ? split : null;
     this.buildComposer();
@@ -333,6 +336,11 @@ export class RenderCore {
     const ready = this.renderer.compileAsync(scene, camera);
     this.renderer.setRenderTarget(before);
     await ready;
+  }
+
+  /** Call when the camera jumps, so motion blur doesn't smear the change. */
+  cut() {
+    this.film?.cut();
   }
 
   /** Set while a loading screen covers everything: half-built scenes aren't drawn. */

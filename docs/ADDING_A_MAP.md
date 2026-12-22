@@ -43,6 +43,10 @@ Tip: sketch the loop on squared paper, with 1 square = 50 m.
 These use a **fraction of the lap**: `0` is the start line, `0.5` is half way.
 
 * `jumps`: `{ "at": 0.36, "length": 24, "height": 2.6 }`, a ramp whose lip is at 36 %.
+* `ramps`: `{ "at": 0.1, "side": -5, "width": 6.4, "length": 17, "height": 2.7 }`, a stunt ramp
+  standing on the road. `at` is where its lip is, `side` how far right of the centre line it stands
+  (metres). Add `"roll": true` for a twisted ramp that always barrel-rolls the car: the side nearest the middle of the road sinks. Leave about 80 m of
+  straight road after it, and room to drive past.
 * `boostPads`: `[0.08, 0.62]`.
 * `itemRows`: `[0.18, 0.5, 0.82]` (4 item boxes across the road at each spot).
 * `barriers`: `[[0.27, 0.33]]`, guard rails on both sides between 27 % and 33 %.

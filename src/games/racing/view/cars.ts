@@ -7,6 +7,8 @@
 import * as THREE from 'three';
 import type { AssetLoader } from '../../../platform/assets/loader';
 import type { RenderCore } from '../../../platform/render/renderCore';
+import { buildDriver, buildSaloon } from './cabin';
+import { Cockpit, type CockpitShape } from './cockpit';
 import { NOISE, REFLECT_LAYER, extend, swap, useLiveReflections, type Look, type Shader } from './shading';
 import { CAR_STYLES, FLAMES, GLOW_COLORS, RIM_COLORS, unpackBuild, type CarStyle } from '../config/cars';
 
@@ -21,6 +23,13 @@ interface Anchors { heads: V3[]; tails: V3[]; exhausts: V3[]; half: [number, num
 const ANCHORS: Record<BodyId, Anchors> = {
   coupe: { heads: [[0.72, 0.66, 1.92], [-0.72, 0.66, 1.92]], tails: [[0.68, 0.84, -2.2], [-0.68, 0.84, -2.2]], exhausts: [[0.12, 0.31, -2.32], [0, 0.31, -2.32], [-0.12, 0.31, -2.32]], half: [0.98, 2.3], roof: 1.24 },
   rally: { heads: [[0.62, 0.68, 2.12], [-0.62, 0.68, 2.12]], tails: [[0.66, 0.86, -2.16], [-0.66, 0.86, -2.16]], exhausts: [[0.5, 0.3, -2.3], [-0.5, 0.3, -2.3]], half: [0.9, 2.2], roof: 1.45 },
+};
+
+/** Where cameras are mounted on each body, and what the cabin has to fit into. */
+export interface Mounts { bonnet: V3; bumper: V3; rear: V3; cabin: CockpitShape }
+const MOUNTS: Record<BodyId, Mounts> = {
+  coupe: { bonnet: [0, 1.14, 0.98], bumper: [0, 0.6, 2.56], rear: [0, 0.98, -2.5], cabin: { eye: [0.35, 1.05, -0.03], base: [0.7, 0.85, 1.12], pillar: [0.83, 0.88, 0.86], top: [0.62, 1.17, 0.42], wing: [1.03, 0.92, 0.64], dash: 0.86, roof: 1.21, belt: [0.9, 0.84] } },
+  rally: { bonnet: [0, 1.24, 0.94], bumper: [0, 0.66, 2.52], rear: [0, 1.12, -2.45], cabin: { eye: [0.35, 1.23, -0.05], base: [0.75, 1.02, 1.05], pillar: [0.84, 1.02, 0.88], top: [0.68, 1.4, 0.45], wing: [1.03, 1.09, 0.72], dash: 1.03, roof: 1.45, belt: [1.0, 0.84] } },
 };
 
 /** Second colour of two-tone cars. */
@@ -164,6 +173,20 @@ class Kit {
     g.computeBoundingSphere();
     return g;
   }
+}
+
+const cabins = new Map<string, THREE.BufferGeometry>();
+/** Driver and interior, made once for each body and colour. */
+function cabinFor(body: BodyId, color: string): THREE.BufferGeometry {
+  const key = `${body}|${color}`;
+  let g = cabins.get(key);
+  if (!g) {
+    const k = new Kit(), shape = MOUNTS[body].cabin, team = new THREE.Color(paintFor(color));
+    if (body === 'rally') buildSaloon(k, shape, team);
+    buildDriver(k, shape, team);
+    cabins.set(key, (g = k.build()));
+  }
+  return g;
 }
 
 /** A real wing profile, `w` wide, `c` deep. */
@@ -341,11 +364,37 @@ interface CarUniforms {
   uLights: { value: THREE.Vector4 }; // head, tail, brake, indicator
   uRim: { value: THREE.Color };
   uDust: { value: THREE.Color };
+  /** How crumpled the front, rear, left and right are, 0..1. */
+  uCrush: { value: THREE.Vector4 };
+  /** 1 = that part has come off (see PART_OF). */
+  uGone: { value: number[] };
+  /** Which body this is (0 coupe, 1 rally). */
+  uKind: { value: number };
+  /** Draw only this part (one that is flying off); -1 = the whole car. */
+  uPart: { value: number };
 }
+
+/** Parts that can come off: front bumper, bonnet, rear bumper, mirrors (left, right), rear deck or spoiler. */
+export const PARTS = 6;
+/** Middle of each part, where it tumbles around. */
+const PART_AT: Record<BodyId, V3[]> = {
+  coupe: [[0, 0.4, 2.15], [0, 0.74, 1.75], [0, 0.45, -2.1], [1.04, 0.92, 0.65], [-1.04, 0.92, 0.65], [0, 0.98, -1.5]],
+  rally: [[0, 0.45, 2.2], [0, 0.96, 1.6], [0, 0.48, -2.1], [1.04, 1.08, 0.72], [-1.04, 1.08, 0.72], [0, 1.15, -1.95]],
+};
+const PART_OF = /* glsl */ `
+  float partOf(vec3 p, float k) {
+    if (abs(p.x) > mix(0.94, 0.965, k) && p.y > mix(0.79, 0.9, k) && p.z > 0.3 && p.z < 1.15) return p.x > 0.0 ? 3.0 : 4.0;
+    if (p.z > mix(1.92, 1.98, k) && p.y < mix(0.55, 0.66, k)) return 0.0;
+    if (p.z > mix(1.24, 1.14, k) && p.z < mix(2.2, 2.08, k) && p.y > mix(0.66, 0.8, k) && abs(p.x) < 0.6) return 1.0;
+    if (p.z < -1.95 && p.y < mix(0.6, 0.68, k)) return 2.0;
+    if (k > 0.5 ? (p.y > 1.0 && p.z < -1.72) : (p.y > 0.8 && p.z < -1.1 && p.z > -2.0 && abs(p.x) < 0.5)) return 5.0;
+    return -1.0;
+  }`;
 
 /** Vertices near a hit are pushed inwards and crumpled. */
 const DENT_VERT = /* glsl */ `
   uniform vec4 uHits[${MAX_HITS}];
+  uniform vec4 uCrush;
   attribute vec4 surf;
   varying vec4 vSurf;
   varying vec3 vBody;
@@ -361,9 +410,18 @@ const DENT_BODY = /* glsl */ `
     float f = exp(-dot(d, d) * 5.5) * w;
     vec3 inward = -normalize(vec3(uHits[i].x, 0.0, uHits[i].z) + 1e-4);
     float crumple = vnoise3(position * 7.0 + float(i) * 3.7) - 0.5;
-    transformed += inward * f * (0.13 + crumple * 0.12);
-    transformed.y += crumple * f * 0.06;
+    transformed += inward * f * (0.17 + crumple * 0.16);
+    transformed.y += crumple * f * 0.08;
     vDent = max(vDent, f);
+  }
+  // Whole ends and flanks folding up after many hits.
+  if (uCrush.x + uCrush.y + uCrush.z + uCrush.w > 0.0) {
+    vec4 k = uCrush * vec4(smoothstep(1.45, 2.4, position.z), smoothstep(1.5, 2.4, -position.z), smoothstep(0.55, 0.98, position.x), smoothstep(0.55, 0.98, -position.x));
+    float fold = vnoise3(position * 4.3 + 11.0), crease = abs(vnoise3(position * 9.0) - 0.5) * 2.0;
+    transformed.z += (k.y - k.x) * (0.2 + fold * 0.32);
+    transformed.y += (k.x + k.y) * (fold - 0.42) * 0.3;
+    transformed.x += (k.w - k.z) * (0.03 + fold * 0.17 + crease * 0.05);
+    vDent = max(vDent, max(max(k.x, k.y), max(k.z, k.w)) * (0.35 + 0.6 * fold));
   }`;
 
 function patchCommon(s: Shader, u: CarUniforms, look: Look, rigid = false) {
@@ -399,7 +457,7 @@ function paintMaterial(core: RenderCore, look: Look, u: CarUniforms, style: CarS
     s.uniforms.uAccent = accent;
     s.uniforms.uLivery = { value: style.livery };
     s.uniforms.uFlake = { value: style.flake };
-    s.fragmentShader = swap(s.fragmentShader, 'uniform vec3 diffuse;', /* glsl */ `uniform vec3 diffuse; uniform vec3 uAccent; uniform float uLivery; uniform float uFlake; float gWear, gDust;
+    s.fragmentShader = swap(s.fragmentShader, 'uniform vec3 diffuse;', /* glsl */ `uniform vec3 diffuse; uniform vec3 uAccent; uniform float uLivery; uniform float uFlake; uniform float uGone[${PARTS}]; uniform float uKind, uPart; float gWear, gDust; ${PART_OF}
       float seg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)); }
       /** Distance to the strokes of a painted "27", in metres around its middle. */
       float raceNumber(vec2 p) {
@@ -411,6 +469,8 @@ function paintMaterial(core: RenderCore, look: Look, u: CarUniforms, style: CarS
       }`);
     s.fragmentShader = swap(s.fragmentShader, '#include <color_fragment>', /* glsl */ `
       {
+        float part = partOf(vBody, uKind);
+        if (uPart > -0.5 ? abs(part - uPart) > 0.5 : (part > -0.5 && uGone[int(part + 0.5)] > 0.5)) discard;
         float accent = 0.0;
         if (uLivery > 1.5) {
           float line = 0.56 + vBody.z * 0.055 + 0.05 * smoothstep(-1.8, 1.8, vBody.z);
@@ -496,7 +556,7 @@ function paintMaterial(core: RenderCore, look: Look, u: CarUniforms, style: CarS
 
 function glassMaterial(core: RenderCore, look: Look, u: CarUniforms, env: THREE.Texture | null) {
   const m = new THREE.MeshPhysicalMaterial({
-    color: 0x030405, roughness: 0.02, metalness: 0, envMap: env, transparent: true, opacity: 0.72, premultipliedAlpha: true, depthWrite: false, specularIntensity: 1, ior: 1.6,
+    color: 0x030405, roughness: 0.02, metalness: 0, envMap: env, transparent: true, opacity: 0.4, premultipliedAlpha: true, depthWrite: false, specularIntensity: 1, ior: 1.6,
   });
   return extend(core, m, 'car-glass', (s) => {
     patchCommon(s, u, look);
@@ -644,6 +704,15 @@ export class CarModel {
   readonly flame = new THREE.Group();
   readonly shield: THREE.Mesh;
   readonly shadow: THREE.Mesh;
+  readonly mounts: Mounts;
+  private innards: THREE.Group;
+  private makeLoose: (part: number) => THREE.Mesh;
+  private loose: THREE.Mesh[] = [];
+  /** Middle of each part that can come off, in body space. */
+  readonly partAt: V3[];
+  private cabin: Cockpit | null = null;
+  /** Parts of the outside that would be in the way when sitting inside. */
+  private notInside: THREE.Object3D[] = [];
   private levels: THREE.Group[] = [];
   private wheels: THREE.InstancedMesh[] = [];
   private blur: THREE.InstancedMesh;
@@ -657,7 +726,7 @@ export class CarModel {
   readonly car: number;
 
   /** `packed`: the car and its parts as one number (see config/cars.ts). */
-  constructor(core: RenderCore, look: Look, assets: CarAssets, packed: number, color: string, private o: { env: THREE.Texture | null; night: boolean; dust: THREE.ColorRepresentation; envStrength: number }) {
+  constructor(private core: RenderCore, private look: Look, assets: CarAssets, packed: number, color: string, private o: { env: THREE.Texture | null; night: boolean; dust: THREE.ColorRepresentation; envStrength: number }) {
     const build = unpackBuild(packed);
     const base = CAR_STYLES[build.car] ?? CAR_STYLES[0];
     this.car = CAR_STYLES.indexOf(base);
@@ -665,6 +734,7 @@ export class CarModel {
     const addon = addonFor(assets, style.body, build.rockets, build.wing);
     const src = assets.bodies[style.body];
     this.anchors = ANCHORS[style.body];
+    this.mounts = MOUNTS[style.body];
     this.half = this.anchors.half;
     this.wheelHome = src.wheels;
     this.wheelRadius = src.radius;
@@ -674,6 +744,10 @@ export class CarModel {
       uLights: { value: new THREE.Vector4(o.night ? 5 : 0.9, o.night ? 1.6 : 0.25, 0, 0) },
       uRim: { value: new THREE.Color(style.rim) },
       uDust: { value: new THREE.Color(o.dust) },
+      uCrush: { value: new THREE.Vector4() },
+      uGone: { value: new Array(PARTS).fill(0) },
+      uKind: { value: style.body === 'rally' ? 1 : 0 },
+      uPart: { value: -1 },
     };
     const shadows = core.preset.shadows !== 'none';
     const paint = (this.paint = paintMaterial(core, look, this.u, style, color, o.env));
@@ -683,6 +757,20 @@ export class CarModel {
     for (const m of [paint, glass, trim, wheelMat]) m.envMapIntensity = o.envStrength;
     this.owned.push(paint, glass, trim, wheelMat);
     const kit = assets.kits[style.kit];
+    const cabin = cabinFor(style.body, color);
+    this.makeLoose = (part) => {
+      const m = paintMaterial(core, look, { ...this.u, uPart: { value: part } }, style, color, o.env);
+      m.side = THREE.DoubleSide;
+      const mesh = new THREE.Mesh(src.geo.paint[1], m);
+      mesh.castShadow = false;
+      mesh.matrixAutoUpdate = false;
+      mesh.visible = false;
+      this.owned.push(m);
+      return mesh;
+    };
+    this.partAt = PART_AT[style.body];
+    // One now, so its shaders are ready before the first crash.
+    this.root.add((this.loose[0] = this.makeLoose(0)));
 
     for (let lod = 0; lod < 3; lod++) {
       const g = new THREE.Group();
@@ -693,6 +781,7 @@ export class CarModel {
         mesh.receiveShadow = shadows;
         if (mat === glass) mesh.renderOrder = 2;
         if (lod === 2) mesh.layers.enable(REFLECT_LAYER);
+        if (lod === 0 && mat !== paint) this.notInside.push(mesh);
         g.add(mesh);
       };
       add(src.geo.paint[lod], paint);
@@ -700,6 +789,7 @@ export class CarModel {
       add(src.geo.glass[lod], glass, false);
       add(kit.trim, trim);
       if (lod < 2) add(addon.trim, trim);
+      if (lod < 2) add(cabin, trim, false);
       this.levels.push(g);
       this.body.add(g);
       const w = new THREE.InstancedMesh(src.geo.wheel[lod], wheelMat, 4);
@@ -711,6 +801,25 @@ export class CarModel {
       this.root.add(w);
     }
     this.root.add(this.body);
+
+    // What is behind the bodywork, seen once panels are missing.
+    this.innards = new THREE.Group();
+    this.innards.visible = false;
+    const iron = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.55, metalness: 0.7, envMap: o.env });
+    core.patchMaterial(iron);
+    this.owned.push(iron);
+    const top = style.body === 'rally' ? 0.74 : 0.6;
+    const box = (w: number, h: number, d: number, x: number, y: number, z: number) => {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), iron);
+      b.position.set(x, y, z);
+      b.receiveShadow = shadows;
+      this.innards.add(b);
+    };
+    box(1.24, 0.09, 0.07, 0, 0.44, 2.0); box(1.24, 0.09, 0.07, 0, 0.46, -1.98); // bumper beams
+    box(1.1, 0.05, 1.0, 0, 0.3, 1.6); box(1.3, 0.05, 1.0, 0, 0.3, -1.6);
+    box(0.62, top - 0.32, 0.5, 0, (top + 0.32) / 2, 1.5); box(0.4, 0.07, 0.42, 0.04, top + 0.02, 1.5); // engine
+    box(0.9, 0.3, 0.05, 0, 0.5, 1.88); box(0.2, 0.16, 0.26, 0.42, top - 0.06, 1.5); box(0.9, 0.36, 0.7, 0, 0.55, -1.5);
+    this.body.add(this.innards);
 
     const blurMat = new THREE.MeshStandardMaterial({ map: wheelBlur(), color: new THREE.Color(style.rim).lerp(new THREE.Color('#ffffff'), 0.5), transparent: true, depthWrite: false, roughness: 0.4, metalness: 0.7, envMap: o.env, side: THREE.DoubleSide });
     core.patchMaterial(blurMat);
@@ -817,6 +926,25 @@ export class CarModel {
     this.setLevel(0);
   }
 
+  /** The cabin around the driver, built when first needed. */
+  get cockpit(): Cockpit {
+    if (!this.cabin) {
+      this.cabin = new Cockpit(this.core, this.look, this.mounts.cabin, this.paint.color, this.o.env, this.o.night);
+      this.cabin.root.visible = false;
+      this.body.add(this.cabin.root);
+    }
+    return this.cabin;
+  }
+
+  /** Show the cabin instead of glass and trim (you look out from inside). */
+  setInside(on: boolean) {
+    if (!on && !this.cabin) return;
+    const root = this.cockpit.root;
+    if (root.visible === on) return;
+    root.visible = on;
+    for (const o of this.notInside) o.visible = !on;
+  }
+
   /** 0 = full detail … 2 = far away. */
   setLevel(l: number) {
     if (l === this.level) return;
@@ -875,6 +1003,22 @@ export class CarModel {
     this.nextHit = (this.nextHit + 1) % MAX_HITS;
   }
 
+  /** Crumple the ends and sides, 0..1 each. */
+  setCrush(front: number, rear: number, left: number, right: number) {
+    this.u.uCrush.value.set(front, rear, left, right);
+  }
+
+  /** Take a part off the car (or put it back). */
+  setGone(part: number, gone: boolean) {
+    this.u.uGone.value[part] = gone ? 1 : 0;
+    this.innards.visible = this.u.uGone.value.some((g, i) => g > 0 && i !== 3 && i !== 4);
+  }
+
+  /** The same part as a separate object that can fly through the air. */
+  loosePart(part: number): THREE.Mesh {
+    return (this.loose[part] ??= this.makeLoose(part));
+  }
+
   repair() {
     for (const h of this.u.uHits.value) h.w = 0;
     this.u.uDirt.value = 0;
@@ -890,6 +1034,9 @@ export class CarModel {
 
   dispose() {
     this.root.removeFromParent();
+    for (const l of this.loose) l?.removeFromParent();
+    this.innards.children.forEach((b) => (b as THREE.Mesh).geometry.dispose());
+    this.cabin?.dispose();
     for (const m of this.owned) m.dispose();
     for (const w of [...this.wheels, this.blur]) w.dispose();
     this.shield.geometry.dispose();

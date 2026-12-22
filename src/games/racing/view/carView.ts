@@ -6,11 +6,11 @@
  */
 import * as THREE from 'three';
 import type { RenderCore } from '../../../platform/render/renderCore';
-import type { CarState } from '../sim/car';
+import { CAR, type CarState } from '../sim/car';
 import type { Track } from '../sim/track';
 import { emptyHit } from '../sim/track';
 import type { Effects, SkidMarks } from './effects';
-import { CarModel, type CarAssets } from './cars';
+import { CarModel, PARTS, type CarAssets } from './cars';
 import type { Look } from './shading';
 import { kerbSamples } from './trackside';
 
@@ -21,6 +21,8 @@ export interface CarFrame {
   cam: THREE.Vector3;
   /** The car the camera follows. */
   own: boolean;
+  /** The camera is fixed to this car: no lens flares from its own lamps. */
+  mounted?: boolean;
   fx: Effects | null;
   skids: SkidMarks | null;
   showTag: boolean;
@@ -71,7 +73,6 @@ export class CarView {
   private flat = [0, 1, 2, 3].map(() => new THREE.Matrix4());
   private blurOut: THREE.Matrix4;
   private snowy: boolean;
-  damage = 0;
   /** How hard the wheels rattle over a kerb right now, 0..1. */
   kerbing = 0;
   private kerbs: Uint8Array;
@@ -116,26 +117,98 @@ export class CarView {
     const dent = smooth(3, 24, v);
     if (dent > 0.03) {
       this.model.dent(left, clamp(y - c.y, 0.35, 0.8), fwd, 0.18 + dent * 0.75);
-      this.damage += dent;
     }
   }
 
   repair() {
     this.model.repair();
-    this.damage = 0;
+    this.gone.fill(false);
+    for (let i = 0; i < PARTS; i++) this.model.setGone(i, false);
+  }
+
+  /** Parts that have come off, and the ones still tumbling. */
+  private gone: boolean[] = new Array(PARTS).fill(false);
+  private flying: { part: number; mesh: THREE.Mesh; p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w: THREE.Vector3; life: number }[] = [];
+
+  /** Bend the bodywork to match the car's damage and drop what no longer holds. */
+  private wear(c: CarState, dt: number, f: CarFrame) {
+    const m = this.model, k = 1 - Math.exp(-dt * 16);
+    const now = this.crush, want = [c.hurtF, c.hurtB, c.hurtL, c.hurtR];
+    for (let i = 0; i < 4; i++) now[i] = want[i] === 0 ? 0 : now[i] + (want[i] - now[i]) * k;
+    m.setCrush(now[0], now[1], now[2], now[3]);
+    const loose = [c.hurtF > 0.2, c.hurtF > 0.45, c.hurtB > 0.2, c.hurtL > 0.12, c.hurtR > 0.12, c.hurtB > 0.45];
+    for (let i = 0; i < PARTS; i++) if (loose[i] !== this.gone[i]) {
+      this.gone[i] = loose[i];
+      m.setGone(i, loose[i]);
+      if (loose[i] && f.fx) this.drop(i, c);
+    }
+  }
+  private crush = [0, 0, 0, 0];
+
+  /** Send a part flying from where it sits on the car. */
+  private drop(part: number, c: CarState, blast = 0) {
+    this.flying = this.flying.filter((x) => x.part !== part);
+    const mesh = this.model.loosePart(part), at = this.model.partAt[part];
+    const s = Math.sin(c.yaw), co = Math.cos(c.yaw), r = () => Math.random() - 0.5;
+    this.scene.add(mesh);
+    const p = new THREE.Vector3(...at).applyMatrix4(this.model.root.matrixWorld);
+    const out = part === 0 || part === 1 ? 2.5 : part === 2 || part === 5 ? -2.5 : 0, side = part === 3 ? 3 : part === 4 ? -3 : r() * 2;
+    this.flying.push({
+      part, mesh, p, q: this.model.root.quaternion.clone(), life: 9,
+      v: new THREE.Vector3(c.vx * 0.75 + s * out + co * side + r() * blast, 3 + Math.random() * 2.5 + (part === 1 ? 3 : 0) + blast * 0.6, c.vz * 0.75 + co * out - s * side + r() * blast),
+      w: new THREE.Vector3(r(), r() * 0.6, r()).multiplyScalar(13 + blast),
+    });
+  }
+
+  /** The car blew up: everything comes off at once. */
+  explode(c: CarState) {
+    this.model.root.updateMatrixWorld();
+    for (let i = 0; i < PARTS; i++) {
+      this.gone[i] = true;
+      this.model.setGone(i, true);
+      this.drop(i, c, 14);
+    }
+  }
+
+  private fly(dt: number) {
+    if (!this.flying.length) return;
+    this.flying = this.flying.filter((b) => {
+      b.life -= dt;
+      b.mesh.visible = b.life > 0;
+      if (b.life <= 0) { b.mesh.removeFromParent(); return false; }
+      b.v.y -= 20 * dt;
+      b.p.addScaledVector(b.v, dt);
+      const floor = this.track.terrainHeightOrRoad(b.p.x, b.p.z, this.hit) + 0.16;
+      if (b.p.y < floor) {
+        b.p.y = floor;
+        b.v.y = b.v.y < -1.5 ? -b.v.y * 0.32 : 0;
+        const drag = Math.exp(-dt * 3.2);
+        b.v.x *= drag; b.v.z *= drag;
+        b.w.multiplyScalar(Math.exp(-dt * 7));
+      }
+      const a = b.w.length();
+      if (a > 0.02) b.q.premultiply(Q.setFromAxisAngle(V.copy(b.w).divideScalar(a), a * dt));
+      const at = this.model.partAt[b.part];
+      b.mesh.matrix.compose(b.p, b.q, ONE).multiply(R.makeTranslation(-at[0], -at[1], -at[2]));
+      return true;
+    });
   }
 
   update(c: CarState, dt: number, f: CarFrame) {
     const m = this.model;
     const s = Math.sin(c.yaw), co = Math.cos(c.yaw);
     const hidden = c.respawnTime > 0;
-    m.root.visible = !hidden;
+    this.fly(Math.min(dt, 0.05));
+    // An exploded car stays behind as a burning wreck until the new one arrives.
+    m.root.visible = !hidden || c.health <= 0;
     if (hidden) {
+      if (c.health <= 0 && f.fx && Math.random() < dt * 40) f.fx.fire(c.x + s, c.y + 0.8, c.z + co, 0, 0);
       this.last.ok = false;
       this.liftPens(f.skids);
       return;
     }
     dt = Math.min(dt, 0.05);
+    this.wear(c, dt, f);
     const camDist = Math.hypot(c.x - f.cam.x, c.y - f.cam.y, c.z - f.cam.z);
     m.setLevel(f.own ? 0 : camDist < 16 ? 0 : camDist < 65 ? 1 : 2);
     const near = camDist < 65 || f.own;
@@ -169,7 +242,7 @@ export class CarView {
       const tr = Math.atan2((g[0] + g[2] - g[1] - g[3]) / 2, wide);
       const k = 1 - Math.exp(-dt * 22);
       this.planePitch += (clamp(tp, -0.5, 0.5) - this.planePitch) * k;
-      this.planeRoll += (clamp(tr, -0.4, 0.4) - this.planeRoll) * k;
+      this.planeRoll += (clamp(tr, -0.62, 0.62) - this.planeRoll) * k;
       // Fine road texture the wheels rattle over.
       this.dist += speed * dt;
       const rough = c.offroad ? 0.034 : 0.0045;
@@ -206,6 +279,17 @@ export class CarView {
     const spinning = c.spinTime > 0;
     m.root.position.set(c.x, c.y, c.z);
     m.root.rotation.set(this.planePitch, c.yaw, this.planeRoll, 'YXZ');
+    // Barrel roll off a ramp, around the middle of the car.
+    let turn = 0;
+    if (c.stunt > 1 && !c.grounded && c.rollTime > 0) {
+      const t = Math.min(1, c.airTime / c.rollTime);
+      turn = (c.stunt === 2 ? -1 : 1) * Math.PI * 2 * (t * t * (3 - 2 * t) * 0.6 + t * 0.4);
+      m.root.rotation.z += turn;
+      m.root.position.x += co * 0.6 * Math.sin(turn);
+      m.root.position.y += 0.6 * (1 - Math.cos(turn));
+      m.root.position.z -= s * 0.6 * Math.sin(turn);
+    }
+    m.shadow.visible = c.grounded || turn === 0;
 
     // ---- springs
     const rough = (h[0] + h[1] + h[2] + h[3]) * 0.25;
@@ -242,7 +326,7 @@ export class CarView {
       if (!front) rate += launch * 55 + (c.slide > 0.4 ? 18 : 0);
       if (lock) rate *= front ? 0.35 : 0.6;
       this.spin[i] = (this.spin[i] + rate * dt) % (Math.PI * 200);
-      E.set(0, (front ? this.steerVis : 0) + (this.slew.x * (front ? 0.9 : 0.9)) + (right ? Math.PI : 0), 0, 'YXZ');
+      E.set(0, (front ? this.steerVis : 0) + (this.slew.x * (front ? 0.9 : 0.9)) + (right ? Math.PI : 0), this.camber(c, i), 'YXZ');
       // Wheels move with the body's slew so they stay in their arches.
       const wx = w[0] * Math.cos(this.slew.x) + w[2] * Math.sin(this.slew.x), wz = w[2] * Math.cos(this.slew.x) - w[0] * Math.sin(this.slew.x);
       this.flat[i].compose(P.set(wx, w[1] + h[i], wz), Q.setFromEuler(E), ONE);
@@ -254,7 +338,7 @@ export class CarView {
 
     // ---- lights, shield, flames
     const toCam = V.subVectors(f.cam, m.root.position).normalize();
-    m.setLights(f.brake > 0.1 && fwd > -1 ? 1 : 0, toCam.x * s + toCam.z * co);
+    m.setLights(f.brake > 0.1 && fwd > -1 ? 1 : 0, f.mounted ? 0 : toCam.x * s + toCam.z * co);
     m.setBeams(c.grounded && camDist < 160);
     m.shield.visible = c.shieldTime > 0;
     m.flame.visible = c.boostTime > 0;
@@ -300,9 +384,15 @@ export class CarView {
         fx.tyreSmoke(x, y, z, c.vx, c.vz, this.slip, DRIFT_TINT[c.driftLevel] ?? undefined);
         if (c.driftLevel > 0 && Math.random() < 0.3) fx.burst(x, y + 0.05, z, ['#fff', '#4fa8ff', '#ff9020', '#b45cff'][c.driftLevel], 1, 5);
       }
-      if (this.damage > 2.4 && Math.random() < 0.3 * budget) {
-        fx.engineSmoke(c.x + s * 1.5, c.y + 0.9, c.z + co * 1.5, c.vx, c.vz, clamp((this.damage - 2.4) / 4, 0, 0.8));
+      if (c.health < 0.65 && Math.random() < (0.75 - c.health) * budget) {
+        fx.engineSmoke(c.x + s * 1.5, c.y + 0.9, c.z + co * 1.5, c.vx, c.vz, 1 - smooth(0.3, 0.65, c.health));
       }
+      if (c.health < CAR.burning && Math.random() < (1 - c.health * 2.2) * budget * (f.mounted ? 0.5 : 1)) {
+        // Seen from the driver's seat the flames stay low enough to see the road.
+        const ahead = f.mounted ? 1.95 : 1.55;
+        fx.fire(c.x + s * ahead, c.y + (f.mounted ? 0.55 : 0.8), c.z + co * ahead, c.vx, c.vz);
+      }
+      if (c.repairTime > 0 && Math.random() < 0.5) fx.sparks(c.x + s * (Math.random() * 3 - 1.5) + co * 0.9, c.y + 0.5, c.z + co * (Math.random() * 3 - 1.5) - s * 0.9, c.vx, 1.5, c.vz, 2, 2);
       // Scraping along a guard rail.
       const p = this.track.main;
       const gap = this.track.main.width / 2 - Math.abs(c.lateral);
@@ -328,6 +418,16 @@ export class CarView {
   private liftPens(sk: SkidMarks | null) {
     if (sk) for (let i = 0; i < 4; i++) sk.mark(this.key + i, 0, 0, 0, 0);
   }
+
+  /** Bent suspension: a wheel near a crumpled corner stands crooked. */
+  private camber(c: CarState, i: number) {
+    const end = i < 2 ? c.hurtF : c.hurtB, side = i % 2 ? c.hurtR : c.hurtL;
+    const bent = Math.min(0.24, Math.max(0, end * 0.5 + side - 0.2) * 0.3);
+    return i % 2 ? -bent : bent;
+  }
+
+  /** Angle of the front wheels, + = left. */
+  get steering() { return this.steerVis; }
 
   /** Body lean, for the camera. */
   get lean() { return this.roll.x; }

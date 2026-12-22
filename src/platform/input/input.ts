@@ -4,31 +4,17 @@
  *
  *   axes:    moveX (-1 left .. 1 right), moveY (-1 down .. 1 up),
  *            throttle (0..1), brake (0..1)
- *   buttons: primary, secondary, tertiary, reset, pause
+ *   buttons: primary, secondary, tertiary, camera, repair, reset, pause
  *
- * Default keyboard: WASD/arrows, Space/Shift = primary, E/F/Ctrl = secondary,
- * Q/C = tertiary, R = reset, Esc = pause.
+ * Default keyboard: WASD/arrows, Shift = primary, E/F/Ctrl = secondary,
+ * Q/C = tertiary, Space/V = camera, T = repair, R = reset, Esc = pause.
+ * Players can change all but Esc in Settings (see bindings.ts).
  */
-export type Button = 'primary' | 'secondary' | 'tertiary' | 'reset' | 'pause';
+import { ACTIONS, boundTo, hintFor, type BindAction, type Binds, type Button, type Device, type Dir } from './bindings';
+export type { Button } from './bindings';
 export type Axis = 'moveX' | 'moveY' | 'throttle' | 'brake';
 
-const KEY_BUTTONS: Record<string, Button> = {
-  Space: 'primary', ShiftLeft: 'primary', ShiftRight: 'primary',
-  KeyE: 'secondary', KeyF: 'secondary', ControlLeft: 'secondary', ControlRight: 'secondary',
-  KeyQ: 'tertiary', KeyC: 'tertiary',
-  KeyR: 'reset',
-  Escape: 'pause',
-};
-const KEY_DIRS: Record<string, 'up' | 'down' | 'left' | 'right'> = {
-  KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down',
-  KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
-  KeyZ: 'up', // AZERTY-friendly
-};
-// Standard gamepad mapping (https://w3c.github.io/gamepad/#remapping)
-const PAD_BUTTONS: [number, Button][] = [
-  [0, 'primary'], [5, 'primary'], [1, 'secondary'], [2, 'secondary'], [3, 'tertiary'], [4, 'tertiary'],
-  [8, 'reset'], [9, 'pause'],
-];
+const isDir = (id: BindAction): id is Dir => id === 'up' || id === 'down' || id === 'left' || id === 'right';
 
 export interface TouchButtonDef {
   label: string;
@@ -57,16 +43,65 @@ export class Input {
   private padAxes = { moveX: 0, moveY: 0, throttle: 0, brake: 0 };
   private latched = new Set<Button>();
   private prevHeld = new Set<Button>();
+  private prevPads = new Set<number>();
   private globalKeys = new Map<string, () => void>();
   private touchRoot: HTMLDivElement | null = null;
   private touchMode: 'auto' | 'on' | 'off' = 'auto';
   private layout: TouchLayout | null = null;
 
+  private binds: Binds = {};
+  private keyDirs = new Map<string, Dir>();
+  private keyMap = new Map<string, Button>();
+  private padMap: [number, Button][] = [];
+  private onPad: ((index: number) => void) | null = null;
+
   constructor(private uiRoot: HTMLElement) {
+    this.setBinds({});
     addEventListener('keydown', (e) => this.onKey(e, true));
     addEventListener('keyup', (e) => this.onKey(e, false));
     addEventListener('blur', () => this.releaseAll());
     addEventListener('touchstart', () => (this.lastDevice = 'touch'), { passive: true });
+  }
+
+  /** Use the player's own keys and gamepad buttons. */
+  setBinds(binds: Binds) {
+    this.releaseAll();
+    this.binds = binds;
+    this.keyDirs.clear();
+    this.keyMap = new Map([['Escape', 'pause']]);
+    this.padMap = [[9, 'pause']];
+    for (const { id } of ACTIONS) {
+      for (const c of boundTo(binds, 'keys', id) as string[]) {
+        if (isDir(id)) this.keyDirs.set(c, id);
+        else this.keyMap.set(c, id);
+      }
+      if (!isDir(id)) for (const c of boundTo(binds, 'pads', id) as number[]) this.padMap.push([c, id]);
+    }
+  }
+
+  /** Name of the key (or gamepad button) for an action, for on-screen hints. */
+  hint(id: BindAction, device: Device = 'keys') {
+    return hintFor(this.binds, device, id);
+  }
+
+  /**
+   * Hand every key (or gamepad button) press to `fn` instead of the game until
+   * the returned function is called. Esc gives null.
+   */
+  capture(device: Device, fn: (code: string | number | null) => void): () => void {
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.repeat) return;
+      if (e.code === 'Escape') fn(null);
+      else if (device === 'keys') fn(e.code);
+    };
+    addEventListener('keydown', onKey, true);
+    this.onPad = device === 'pads' ? fn : () => {};
+    return () => {
+      removeEventListener('keydown', onKey, true);
+      this.onPad = null;
+    };
   }
 
   /** Register a key that works everywhere (e.g. F3 for stats). */
@@ -86,16 +121,19 @@ export class Input {
       return;
     }
     if (this.typingInField(e)) return;
-    const dir = KEY_DIRS[e.code];
-    const btn = KEY_BUTTONS[e.code];
+    const dir = this.keyDirs.get(e.code);
+    const btn = this.keyMap.get(e.code);
     if (dir || btn) {
       this.lastDevice = 'keyboard';
       if (this.enabled && e.code !== 'Escape') e.preventDefault();
     }
     if (dir) this.dirs[dir] = down;
     if (btn) {
-      if (down) this.keyButtons.add(btn);
-      else this.keyButtons.delete(btn);
+      if (down) {
+        this.keyButtons.add(btn);
+        // Latch here, not when polling: a quick tap can start and end within one frame.
+        if (!e.repeat) this.latched.add(btn);
+      } else this.keyButtons.delete(btn);
     }
   }
 
@@ -111,6 +149,7 @@ export class Input {
     this.padButtons.clear();
     this.padAxes = { moveX: 0, moveY: 0, throttle: 0, brake: 0 };
     const pads = navigator.getGamepads?.() ?? [];
+    const down = new Set<number>();
     for (const pad of pads) {
       if (!pad || !pad.connected) continue;
       const dz = (v: number) => (Math.abs(v) < 0.15 ? 0 : (v - Math.sign(v) * 0.15) / 0.85);
@@ -126,17 +165,26 @@ export class Input {
       this.padAxes.moveY = clamp1(this.padAxes.moveY + my);
       this.padAxes.throttle = Math.max(this.padAxes.throttle, rt);
       this.padAxes.brake = Math.max(this.padAxes.brake, lt);
-      for (const [i, b] of PAD_BUTTONS) {
+      pad.buttons.forEach((b, i) => { if (b.pressed) down.add(i); });
+      for (const [i, b] of this.padMap) {
         if (pad.buttons[i]?.pressed) {
           this.padButtons.add(b);
           this.lastDevice = 'gamepad';
         }
       }
     }
-    // Edge detection → latch presses until a game consumes them.
-    const held = new Set<Button>([...this.keyButtons, ...this.padButtons, ...this.touchButtons]);
-    for (const b of held) if (!this.prevHeld.has(b)) this.latched.add(b);
+    // Gamepads have no press events: compare with the last frame. (Keys and touch latch themselves.)
+    const held = new Set<Button>(this.padButtons);
+    const choosing = this.onPad;
+    for (const b of held) if (!choosing && !this.prevHeld.has(b)) this.latched.add(b);
     this.prevHeld = held;
+    const pressed = [...down].find((i) => !this.prevPads.has(i));
+    this.prevPads = down;
+    if (choosing && pressed !== undefined) {
+      choosing(pressed);
+      // The button just chosen is still down: it must not count as a press of its new action.
+      for (const [i, b] of this.padMap) if (down.has(i)) this.prevHeld.add(b);
+    }
   }
 
   held(b: Button): boolean {
@@ -255,6 +303,8 @@ export class Input {
         e.preventDefault();
         if (e.pointerType === 'touch') this.lastDevice = 'touch';
         b.setPointerCapture(e.pointerId);
+        // Latched at once, like keys: a quick tap can be over before the next frame.
+        if (!active.size && def.action !== 'throttle' && def.action !== 'brake') this.latched.add(def.action);
         active.add(e.pointerId);
         sync();
       });

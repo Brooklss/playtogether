@@ -20,6 +20,7 @@ export function renderGarage(root: HTMLElement, profile: Profile, game: GameModu
   if (!(look >= 0)) look = 0;
   const title = h('h1');
   const blurb = h('p', { class: 'garage-blurb' });
+  const stats = h('div', { class: 'garage-stats' });
   const body = h('div', { class: 'garage-groups' });
 
   const commit = () => {
@@ -33,6 +34,13 @@ export function renderGarage(root: HTMLElement, profile: Profile, game: GameModu
     const main = groups[0].choices[getPart(look, groups, 0)];
     title.textContent = main.name;
     blurb.textContent = main.blurb ?? '';
+    // Kept between draws, so the bars slide from one car to the next.
+    (main.stats ?? []).forEach((s, i) => {
+      const row = stats.children[i] ?? stats.appendChild(h('div', { class: 'stat' }, h('span'), h('div', { class: 'stat-bar' }, h('i')), h('b')));
+      row.children[0].textContent = s.label;
+      (row.children[1].firstElementChild as HTMLElement).style.transform = `scaleX(${s.value})`;
+      row.children[2].textContent = s.text;
+    });
     body.replaceChildren(
       h('div', { class: 'field' }, h('span', {}, 'Colour'),
         h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Colour' }, ...PLAYER_COLORS.map((c) => h('button', {
@@ -62,6 +70,7 @@ export function renderGarage(root: HTMLElement, profile: Profile, game: GameModu
     h('main', { class: 'garage-main' },
       h('section', { class: 'garage-panel panel' },
         h('div', { class: 'garage-head' }, title, blurb),
+        stats,
         body,
         game.looks!.note ? h('div', { class: 'note' }, game.looks!.note) : null,
         h('div', { class: 'garage-actions' },

@@ -5,7 +5,7 @@ Create a room, share the link or QR code with friends, and play together.
 
 The first game is **Turbo Trails**, an arcade racer with realistic cars and crashes:
 
-* four car looks (**Vento**, **Vento GT**, **Kaido**, **Kaido RS**) with metallic clear-coat paint, live bodywork reflections, working lights, and real dents/scratches on impact
+* five cars (**Vento**, **Kaido**, **Vento GT**, **Kaido RS**, **Ricochet**), each with its own top speed, acceleration, handling, off-road grip and strength (`config/cars.ts`), and metallic clear-coat paint, live bodywork reflections, working lights, and real dents/scratches on impact
 * drifting with 3-stage mini-turbos, boost pads, jumps, knockable cones & snowmen, and 7 power-ups
 * AI racers that fill empty seats
 * volumetric skies, PBR ground & foliage, filmic grading + motion blur, and synthesized engine/tyre/crash audio
@@ -38,12 +38,20 @@ Or click **Play solo** to jump in right away.
 | Accelerate | W / ↑ | RT | GO |
 | Brake / reverse | S / ↓ | LT | BRAKE |
 | Steer | A D / ← → | Left stick | Steering pad |
-| Drift (hold while turning) | Space / Shift | A / RB | DRIFT |
+| Drift (hold while turning) | Shift | A / RB | DRIFT |
 | Use item | E / F / Ctrl | B / X | ITEM |
+| Change camera (chase, cockpit, bonnet, bumper, far) | Space / V | Press right stick | CAMERA |
+| Repair the car (slows you down) | T | Press left stick | REPAIR |
 | Look back | Q / C | Y / LB | |
 | Respawn on road | R | Back | |
 | Pause menu | Esc | Start | Pause button (top centre) |
 | Show FPS/network stats | F3 or ` | | |
+
+Change these keys and gamepad buttons in **Settings → Controls** (except the menu, stats, and the gamepad's stick and triggers). Kindred Skies has its own fixed keys.
+
+**Damage:** crashes bend the car, knock parts off, and make it slower. Press **T** to repair it on the move, which costs a couple of seconds of speed. Leave it too long and the engine catches fire, then the car explodes.
+
+**Ramps:** hit one fast for a landing boost. Steer hard as you leave the lip to barrel-roll for a bigger one. Twisted ramps, with one side sunk down, always flip the car.
 
 **Drift tip:** hold drift while turning. Sparks and the charge bar shift from white to blue, orange, then purple as the drift builds. Release for a mini-turbo boost.
 

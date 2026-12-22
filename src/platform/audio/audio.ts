@@ -4,12 +4,13 @@
  *
  *  - `sfx(name)`        one-shot sound effects from a small recipe table
  *  - `createEngine()`   a continuous engine/skid voice for vehicles
- *  - `playMusic(style)` a procedural step-sequencer soundtrack
+ *  - `playMusic(style)` the soundtrack (see soundtrack.ts), or a simple step sequencer
  *
  * Browsers only allow audio after a user gesture; `unlock()` is wired to the
  * first click/key press by the app.
  */
 import type { Settings } from '../storage';
+import { SONGS, songLoop } from './soundtrack';
 
 type Wave = OscillatorType | 'noise';
 
@@ -80,7 +81,8 @@ export class AudioManager {
   private musicBus!: GainNode;
   sfxBus!: GainNode;
   private noiseBuf: AudioBuffer | null = null;
-  private music: MusicPlayer | null = null;
+  private music: { stop(): void; start(): void; speed?(rate: number): void } | null = null;
+  private playing = '';
   private pendingMusic: string | null = null;
 
   constructor(private settings: Settings) {}
@@ -171,9 +173,19 @@ export class AudioManager {
       return;
     }
     this.pendingMusic = null;
+    if (this.music && this.playing === style) {
+      this.music.speed?.(1);
+      return;
+    }
     this.music?.stop();
-    this.music = new MusicPlayer(this.ctx, this.musicBus, this.noiseBuf!, style);
+    this.playing = style;
+    this.music = SONGS[style] ? new LoopPlayer(this.ctx, this.musicBus, style) : new MusicPlayer(this.ctx, this.musicBus, this.noiseBuf!, style);
     this.music.start();
+  }
+
+  /** Hurry the music along (1 = normal), for the last lap. */
+  musicSpeed(rate: number) {
+    this.music?.speed?.(rate);
   }
 
   stopMusic() {
@@ -250,6 +262,45 @@ export class EngineVoice {
 
 // ----------------------------------------------------------------- music
 
+/** Plays a finished track from the soundtrack, over and over. */
+class LoopPlayer {
+  private out: GainNode;
+  private src: AudioBufferSourceNode | null = null;
+  private stopped = false;
+  private rate = 1;
+
+  constructor(private ctx: AudioContext, bus: AudioNode, private name: string) {
+    this.out = ctx.createGain();
+    this.out.gain.value = 0;
+    this.out.connect(bus);
+  }
+
+  start() {
+    songLoop(this.name).then((buffer) => {
+      if (this.stopped) return;
+      const s = (this.src = this.ctx.createBufferSource());
+      s.buffer = buffer;
+      s.loop = true;
+      s.playbackRate.value = this.rate;
+      s.connect(this.out);
+      s.start();
+      this.out.gain.setTargetAtTime(2.8, this.ctx.currentTime, 0.35);
+    }).catch((e) => console.warn('[audio] music', e));
+  }
+
+  speed(rate: number) {
+    this.rate = rate;
+    this.src?.playbackRate.setTargetAtTime(rate, this.ctx.currentTime, 0.4);
+  }
+
+  stop() {
+    this.stopped = true;
+    this.out.gain.setTargetAtTime(0, this.ctx.currentTime, 0.25);
+    this.src?.stop(this.ctx.currentTime + 1.4);
+    setTimeout(() => this.out.disconnect(), 1600);
+  }
+}
+
 interface MusicStyle {
   bpm: number;
   root: number; // MIDI note
@@ -261,14 +312,8 @@ interface MusicStyle {
 }
 
 const STYLES: Record<string, MusicStyle> = {
-  menu: { bpm: 100, root: 57, scale: [0, 2, 3, 5, 7, 8, 10], progression: [0, 5, 3, 4], lead: 'triangle', swing: 0.1, drums: 'K...H...S...H.K.' },
-  coastal: { bpm: 126, root: 60, scale: [0, 2, 4, 5, 7, 9, 11], progression: [0, 4, 5, 3], lead: 'square', swing: 0.05, drums: 'K.H.S.H.K.HKS.H.' },
-  canyon: { bpm: 118, root: 52, scale: [0, 1, 4, 5, 7, 8, 10], progression: [0, 0, 5, 6], lead: 'sawtooth', swing: 0.12, drums: 'K..HS.H.K.KHS..H' },
-  snow: { bpm: 132, root: 62, scale: [0, 2, 3, 5, 7, 9, 10], progression: [0, 3, 4, 6], lead: 'triangle', swing: 0, drums: 'K.HHS.HHK.HHS.HK' },
-  neon: { bpm: 108, root: 57, scale: [0, 2, 3, 5, 7, 8, 10], progression: [0, 5, 3, 6], lead: 'sawtooth', swing: 0, drums: 'K...S...K.K.S..H' },
   skies: { bpm: 112, root: 62, scale: [0, 2, 4, 5, 7, 9, 11], progression: [0, 5, 3, 4], lead: 'triangle', swing: 0.18, drums: 'K..HS.H.K.HHS..H' },
   boss: { bpm: 142, root: 50, scale: [0, 2, 3, 5, 7, 8, 11], progression: [0, 0, 5, 4], lead: 'square', swing: 0, drums: 'K.KHS.HKK.KHS.HS' },
-  test: { bpm: 120, root: 55, scale: [0, 2, 4, 7, 9], progression: [0, 3, 4, 3], lead: 'square', swing: 0, drums: 'K.H.S.H.K.H.S.H.' },
 };
 
 class MusicPlayer {
@@ -280,7 +325,7 @@ class MusicPlayer {
   private melody: number[];
 
   constructor(private ctx: AudioContext, bus: AudioNode, private noise: AudioBuffer, styleName: string) {
-    this.style = STYLES[styleName] ?? STYLES.menu;
+    this.style = STYLES[styleName] ?? STYLES.skies;
     this.out = ctx.createGain();
     this.out.gain.value = 0;
     this.out.connect(bus);

@@ -23,14 +23,54 @@ export interface CarStyle {
 }
 
 export const CAR_STYLES: CarStyle[] = [
-  { name: 'Vento', blurb: 'Open-top sports car', body: 'coupe', livery: 0, kit: 'none', rim: '#b9bcc4', flake: 1 },
-  { name: 'Kaido', blurb: 'Rally saloon', body: 'rally', livery: 0, kit: 'none', rim: '#8a6a34', flake: 0.8 },
-  { name: 'Vento GT', blurb: 'Striped, with a carbon wing', body: 'coupe', livery: 1, kit: 'gt', rim: '#17181b', flake: 0.55 },
-  { name: 'Kaido RS', blurb: 'Two-tone, lamp pod and mud flaps', body: 'rally', livery: 2, kit: 'rally', rim: '#d9dadd', flake: 0.6 },
-  { name: 'Ricochet', blurb: 'Oval stock car, number 27', body: 'rally', livery: 3, kit: 'stock', rim: '#c9ccd2', flake: 0.3, fresh: true },
+  { name: 'Vento', blurb: 'Open-top sports car: good at everything', body: 'coupe', livery: 0, kit: 'none', rim: '#b9bcc4', flake: 1 },
+  { name: 'Kaido', blurb: 'Rally saloon: quickest off the line', body: 'rally', livery: 0, kit: 'none', rim: '#8a6a34', flake: 0.8 },
+  { name: 'Vento GT', blurb: 'Fastest car here, but fragile and slow to get going', body: 'coupe', livery: 1, kit: 'gt', rim: '#17181b', flake: 0.55 },
+  { name: 'Kaido RS', blurb: 'Best in corners and on grass or sand', body: 'rally', livery: 2, kit: 'rally', rim: '#d9dadd', flake: 0.6 },
+  { name: 'Ricochet', blurb: 'Heavy stock car: fast and very hard to wreck', body: 'rally', livery: 3, kit: 'stock', rim: '#c9ccd2', flake: 0.3, fresh: true },
 ];
 
-export interface PartChoice { name: string; blurb?: string; fresh?: boolean; swatch?: string }
+/**
+ * How each car drives (same order as CAR_STYLES), as multiples of the base
+ * numbers in sim/car.ts. Every strength is paid for elsewhere, so lap times
+ * stay close.
+ */
+export interface CarSpec {
+  top: number; accel: number;
+  /** Turning and tyre grip. */
+  handling: number;
+  /** Fraction of top speed kept on grass, sand and snow. */
+  offroad: number;
+  /** Takes this many times the beating. */
+  strength: number;
+}
+export const CAR_SPECS: CarSpec[] = [
+  { top: 1, accel: 1, handling: 1, offroad: 0.55, strength: 1 },
+  { top: 0.975, accel: 1.3, handling: 1.04, offroad: 0.72, strength: 1.2 },
+  { top: 1.05, accel: 0.84, handling: 0.94, offroad: 0.47, strength: 0.8 },
+  { top: 0.98, accel: 1.14, handling: 1.14, offroad: 0.8, strength: 1.1 },
+  { top: 1.025, accel: 0.9, handling: 0.91, offroad: 0.6, strength: 1.8 },
+];
+export const specOf = (model: number): CarSpec => CAR_SPECS[model] ?? CAR_SPECS[0];
+
+/** Base top speed in m/s. */
+export const TOP_SPEED = 46;
+/** Speedometer km/h per real m/s. Reads fast on purpose, as in most arcade racers. */
+export const SPEEDO = 3.6 * 1.7;
+
+/** Bars for the garage: 0..1 and what to print. */
+function statsOf(s: CarSpec) {
+  const bar = (v: number, lo: number, hi: number) => Math.max(0.08, Math.min(1, 0.25 + (0.75 * (v - lo)) / (hi - lo)));
+  const ten = (v: number) => String(Math.round(v * 10));
+  const row = (label: string, v: number, text = ten(v)) => ({ label, value: v, text });
+  return [
+    row('Top speed', bar(s.top, 0.975, 1.05), `${Math.round(TOP_SPEED * s.top * SPEEDO)} km/h`),
+    row('Acceleration', bar(s.accel, 0.84, 1.3)), row('Handling', bar(s.handling, 0.91, 1.14)),
+    row('Off-road', bar(s.offroad, 0.47, 0.8)), row('Strength', bar(s.strength, 0.8, 1.8)),
+  ];
+}
+
+export interface PartChoice { name: string; blurb?: string; fresh?: boolean; swatch?: string; stats?: { label: string; value: number; text: string }[] }
 export interface PartGroup { key: string; label: string; bits: number; choices: PartChoice[] }
 
 /** Rim colours by choice (index 0 keeps the car's own). */
@@ -46,11 +86,11 @@ export const FLAMES: { core: [number, number, number]; mid: [number, number, num
 ];
 
 /**
- * Everything a player can choose, in the order it is packed. Parts are looks
- * only: no part makes a car faster.
+ * Everything a player can choose, in the order it is packed. The car decides
+ * how it drives (CAR_SPECS); the parts are looks only.
  */
 export const PART_GROUPS: PartGroup[] = [
-  { key: 'car', label: 'Car', bits: 3, choices: CAR_STYLES.map((c) => ({ name: c.name, blurb: c.blurb, fresh: c.fresh })) },
+  { key: 'car', label: 'Car', bits: 3, choices: CAR_STYLES.map((c, i) => ({ name: c.name, blurb: c.blurb, fresh: c.fresh, stats: statsOf(CAR_SPECS[i]) })) },
   { key: 'livery', label: 'Livery', bits: 3, choices: [
     { name: 'Standard', blurb: 'As the car comes' }, { name: 'Plain' }, { name: 'Twin stripes' }, { name: 'Two-tone' }, { name: 'Race sweep', blurb: 'With number 27' },
   ] },

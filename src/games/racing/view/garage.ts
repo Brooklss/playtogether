@@ -39,7 +39,7 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
   pad.position.y = 0.002;
   scene.add(floor, pad, ring);
 
-  const camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, 0.1, 80);
+  const camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, 2.5, 80);
   const turntable = new THREE.Group();
   scene.add(turntable);
 

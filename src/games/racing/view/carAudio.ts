@@ -106,7 +106,7 @@ export interface Rival { x: number; z: number; vx: number; vz: number; speed: nu
 export class CarAudio {
   private ctx: AudioContext;
   private bus: GainNode;
-  private own: Engine;
+  readonly own: Engine;
   private others: Engine[] = [];
   private noise: AudioBuffer;
   private sources: AudioScheduledSourceNode[] = [];
