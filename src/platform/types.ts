@@ -69,7 +69,16 @@ export interface GameModule {
    * Optional looks a player can pick (cars, characters…). The first group is
    * the main choice, shown on the home page; the others are in the garage.
    */
-  looks?: { label: string; groups: LookGroup[] };
+  looks?: {
+    label: string;
+    groups: LookGroup[];
+    /** Name of the customise screen, e.g. 'Garage' (default 'Customise'). */
+    screen?: string;
+    /** A line under the choices, e.g. that they change looks only. */
+    note?: string;
+    /** Hint over the live preview (default 'Drag to turn'). */
+    hint?: string;
+  };
   /** Optional live picture of a look for the garage; loaded on demand. */
   preview?: () => Promise<LookPreviewFactory>;
   minPlayers: number;

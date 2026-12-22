@@ -1,0 +1,161 @@
+/**
+ * The Crownbreakers roster. Plain data (no 3D or simulation code), so the home
+ * page can list fighters without loading the game.
+ *
+ * Six original heroes of the city of Halden meet in the Crown Circuit, where
+ * whoever breaks the champion's crown wears it next. This file is the single
+ * source for who they are; `sim/moves.ts` gives the moves their frame data and
+ * `view/` their look.
+ */
+import type { LookGroup } from '../../../platform/types';
+
+export type FighterId = 'ironroot' | 'zephyra' | 'helia' | 'foldwalker' | 'tessel' | 'ramjack';
+
+/** What a special does; the simulation implements it, the view draws it. */
+export interface SpecialInfo {
+  name: string;
+  /** One line for the move list. */
+  blurb: string;
+}
+
+/**
+ * How a hero is dressed. The body is a real sculpted figure; the suit is
+ * painted onto it and the rest is bolted on.
+ */
+export interface Costume {
+  /** Which body model. */
+  body: 'male' | 'female';
+  /** Overall size against the standard body, and how much broader the upper body is. */
+  height: number;
+  bulk: number;
+  skin: 'light' | 'dark';
+  /** Hair piece that fits the body (see scripts/build-duel-heroes.mjs), or bald under a helmet. */
+  hair: 'buzzed' | 'parted' | 'long' | 'buns' | 'none';
+  beard?: boolean;
+  hairColor: string;
+  /** What covers the face: a painted eye mask, a painted cowl that leaves the jaw free, a visor band, or a full helmet. */
+  mask: 'domino' | 'cowl' | 'visor' | 'helmet' | 'none';
+  /** What hangs from the shoulders. */
+  cape: 'full' | 'half' | 'scarf' | 'none';
+  /** Bare arms (suit ends at the shoulder) or covered. */
+  sleeves: boolean;
+  /** Chest emblem, drawn in the accent colour. */
+  emblem: 'peaks' | 'gust' | 'sun' | 'fold' | 'hex' | 'piston';
+  /** Lines painted over the suit. */
+  pattern: 'strata' | 'streaks' | 'rays' | 'stars' | 'hexes' | 'plates';
+  /** Bolted-on armour: none, shoulder pads and gauntlets, or a full set with chest plate and greaves. */
+  armor: 'none' | 'light' | 'heavy';
+}
+
+export interface FighterInfo {
+  id: FighterId;
+  name: string;
+  /** Their epithet, shown under the name. */
+  title: string;
+  blurb: string;
+  /** Fighting weight: drives the stance and how the simulation moves them. */
+  build: 'heavy' | 'light' | 'tall' | 'medium' | 'machine';
+  /** One line on what they look like. */
+  prop: string;
+  /** Walk speed in m/s, jump height in m, health as a fraction of the standard bar. */
+  walk: number;
+  jump: number;
+  health: number;
+  /** Suit colours: main cloth, second cloth (boots, gloves, trunks), trim (belt, emblem, lines), skin tint, and the glow of their powers. */
+  palette: { primary: string; secondary: string; accent: string; skin: string; glow: string };
+  costume: Costume;
+  /** Special (neutral), direction + Special, and the Crown Art (down + Special with a full meter). */
+  special1: SpecialInfo;
+  special2: SpecialInfo;
+  crownArt: SpecialInfo;
+}
+
+export const FIGHTERS: FighterInfo[] = [
+  {
+    id: 'ironroot', name: 'Ironroot', title: 'The Mountain', build: 'heavy', prop: 'a huge man in slate grey with moss-green boots and gauntlets, amber seams like cracks in rock',
+    blurb: 'Slow, heavy and very hard to move. The ground does what he tells it.',
+    walk: 2.6, jump: 2.1, health: 1.15,
+    palette: { primary: '#4a5560', secondary: '#3f5a3a', accent: '#f0a830', skin: '#8a5a3c', glow: '#ffb84d' },
+    costume: { body: 'male', height: 1.08, bulk: 1.14, skin: 'dark', hair: 'buzzed', beard: true, hairColor: '#1c1a19', mask: 'none', cape: 'none', sleeves: false, emblem: 'peaks', pattern: 'strata', armor: 'light' },
+    special1: { name: 'Faultline', blurb: 'Stamps the floor: a shockwave runs along the ground.' },
+    special2: { name: 'Landslide', blurb: 'Shoulder charge that shrugs off one hit.' },
+    crownArt: { name: 'Aftershock', blurb: 'Three rising quakes, the last one launches.' },
+  },
+  {
+    id: 'zephyra', name: 'Zephyra', title: 'The Gale', build: 'light', prop: 'a slight woman in white and teal with a long coral scarf that never hangs still',
+    blurb: 'Fast and light. Lives in the air and hates standing still.',
+    walk: 4.3, jump: 2.9, health: 0.9,
+    palette: { primary: '#eef3f5', secondary: '#1f8f8a', accent: '#ff6f59', skin: '#c98a5e', glow: '#7df0d6' },
+    costume: { body: 'female', height: 0.95, bulk: 0.96, skin: 'light', hair: 'buns', hairColor: '#2b1d16', mask: 'domino', cape: 'scarf', sleeves: true, emblem: 'gust', pattern: 'streaks', armor: 'none' },
+    special1: { name: 'Updraft', blurb: 'Rising spin on a column of wind; beats jump-ins.' },
+    special2: { name: 'Gale Dive', blurb: 'Leaps and dives feet first across the screen.' },
+    crownArt: { name: 'Eye of the Storm', blurb: 'A gust carries the rival up for a flurry of kicks.' },
+  },
+  {
+    id: 'helia', name: 'Helia', title: 'The Daystar', build: 'medium', prop: 'a woman in deep plum with an orange rising-sun emblem, a long cape and hands that glow',
+    blurb: 'Keeps rivals away with slow orbs of light, then burns them up close.',
+    walk: 3.3, jump: 2.4, health: 1,
+    palette: { primary: '#4a1f4f', secondary: '#2a0f2e', accent: '#ff9d2e', skin: '#7a4d33', glow: '#ffc46b' },
+    costume: { body: 'female', height: 1, bulk: 1, skin: 'dark', hair: 'long', hairColor: '#15110f', mask: 'none', cape: 'full', sleeves: true, emblem: 'sun', pattern: 'rays', armor: 'none' },
+    special1: { name: 'Sunspot', blurb: 'A slow orb of light that drifts across the stage.' },
+    special2: { name: 'Flare', blurb: 'A burst at arm’s length; short range, big push.' },
+    crownArt: { name: 'Daybreak', blurb: 'A long beam of light that hits five times.' },
+  },
+  {
+    id: 'foldwalker', name: 'Foldwalker', title: 'The Shortcut', build: 'tall', prop: 'a tall thin man in deep teal crossed by bright cyan star lines, with a close hood and glowing lenses',
+    blurb: 'The longest reach in Halden, and he is never where you last saw him.',
+    walk: 3.1, jump: 2.3, health: 0.95,
+    palette: { primary: '#123a45', secondary: '#0b2229', accent: '#7ef0ff', skin: '#f0c9a8', glow: '#9ad1ff' },
+    costume: { body: 'male', height: 1.06, bulk: 0.9, skin: 'light', hair: 'none', hairColor: '#111111', mask: 'cowl', cape: 'none', sleeves: true, emblem: 'fold', pattern: 'stars', armor: 'none' },
+    special1: { name: 'Long Step', blurb: 'A thrust that reaches through a fold in space.' },
+    special2: { name: 'Shortcut', blurb: 'Steps through a fold and appears behind the rival.' },
+    crownArt: { name: 'Blind Corner', blurb: 'Pins the rival, then strikes from everywhere at once.' },
+  },
+  {
+    id: 'tessel', name: 'Tessel', title: 'The Mosaic', build: 'medium', prop: 'an engineer in graphite with glowing magenta hexagons and a visor; her suit sheds little flying tiles',
+    blurb: 'Fills the stage with drone tiles and waits for a mistake.',
+    walk: 3.2, jump: 2.4, health: 1,
+    palette: { primary: '#2b2d33', secondary: '#17181c', accent: '#ff3fa4', skin: '#b9825a', glow: '#ff7ac6' },
+    costume: { body: 'female', height: 0.98, bulk: 1, skin: 'light', hair: 'buzzed', hairColor: '#ff3fa4', mask: 'visor', cape: 'none', sleeves: true, emblem: 'hex', pattern: 'hexes', armor: 'light' },
+    special1: { name: 'Tile Swarm', blurb: 'A slow cloud of tiles that follows the rival for a moment.' },
+    special2: { name: 'Scatter Step', blurb: 'Hops back leaving a cloud of tiles that stings on contact.' },
+    crownArt: { name: 'Full Mosaic', blurb: 'Every tile at once: a wide wall crosses the stage.' },
+  },
+  {
+    id: 'ramjack', name: 'Ramjack', title: 'The Engine', build: 'machine', prop: 'a man in heavy orange and gunmetal power armour with a helmet, piston gauntlets and a glowing chest core',
+    blurb: 'A walking engine. Slow to start, impossible to stop.',
+    walk: 2.8, jump: 2.0, health: 1.1,
+    palette: { primary: '#e8641b', secondary: '#33383f', accent: '#ffd23f', skin: '#c9b27c', glow: '#ff7b54' },
+    costume: { body: 'male', height: 1.05, bulk: 1.1, skin: 'light', hair: 'none', hairColor: '#111111', mask: 'helmet', cape: 'none', sleeves: true, emblem: 'piston', pattern: 'plates', armor: 'heavy' },
+    special1: { name: 'Lob Charge', blurb: 'Lobs a spinning charge in a high arc.' },
+    special2: { name: 'Pile Driver', blurb: 'Four rapid piston punches that push the rival to the wall.' },
+    crownArt: { name: 'Full Throttle', blurb: 'Full power: a long unstoppable run through the rival.' },
+  },
+];
+
+/** Outfits. The last one tints the cloth with the colour the player picked on the home page. */
+export const OUTFITS = [
+  { name: 'Classic', blurb: 'The suit they are known for' },
+  { name: 'Midnight', blurb: 'Dark cloth, bright trim' },
+  { name: 'Sunrise', blurb: 'Warm, pale cloth' },
+  { name: 'My colour', blurb: 'Cloth in your player colour' },
+];
+
+/** What a player can pick, packed like every look (see platform/ui/looks.ts): fighter in bits 0-2, outfit in bits 3-4. */
+export const FIGHTER_GROUPS: LookGroup[] = [
+  { key: 'fighter', label: 'Fighter', bits: 3, choices: FIGHTERS.map((f) => ({ name: f.name, blurb: `${f.title}. ${f.blurb}`, swatch: f.palette.accent })) },
+  { key: 'outfit', label: 'Outfit', bits: 2, choices: OUTFITS },
+];
+
+export interface FighterPick { fighter: number; outfit: number }
+
+/** Read a packed look. -1, or anything out of range, gives `fallback` in the classic suit. */
+export function unpackPick(look: number | undefined, fallback: number): FighterPick {
+  const n = FIGHTERS.length;
+  const safe = ((Math.floor(fallback) % n) + n) % n;
+  if (typeof look !== 'number' || !(look >= 0)) return { fighter: safe, outfit: 0 };
+  const v = Math.floor(look), fighter = v & 7, outfit = (v >>> 3) & 3;
+  return fighter < n ? { fighter, outfit: outfit < OUTFITS.length ? outfit : 0 } : { fighter: safe, outfit: 0 };
+}
+
+export const packPick = (p: FighterPick) => (p.fighter & 7) | ((p.outfit & 3) << 3);

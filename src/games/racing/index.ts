@@ -21,7 +21,7 @@ const racing: GameModule = {
   art: RACING_ART,
   accent: '#ff3d9a',
   tags: ['Racing', 'Drift', 'Power-ups'],
-  looks: { label: 'Your car', groups: PART_GROUPS },
+  looks: { label: 'Your car', groups: PART_GROUPS, screen: 'Garage', note: 'Parts change how the car looks, never how fast it is.', hint: 'Drag to turn the car' },
   async preview() {
     return (await import('./view/garage')).createPreview;
   },

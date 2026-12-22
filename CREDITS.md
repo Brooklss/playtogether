@@ -45,6 +45,10 @@ Vite (MIT), TypeScript (Apache-2.0), Vitest (MIT), `@gltf-transform/*` (MIT), `d
 * **STUN**: Google (`stun.l.google.com`) and Cloudflare (`stun.cloudflare.com`), both free.
 * **Optional TURN relay**: see [docs/NETWORKING.md](docs/NETWORKING.md).
 
+## Crownbreakers hero bodies
+
+* **Universal Base Characters** (Standard version) by Quaternius — CC0 1.0 (public domain), from <https://quaternius.com> / <https://quaternius.itch.io/universal-base-characters>. The two superhero-proportioned bodies, their skin textures and six hair pieces, shrunk into `public/duel/heroes/` by `scripts/build-duel-heroes.mjs`. The suits, masks, capes, armour, emblems and the heroes themselves are original to this game.
+
 ## Fonts
 
 * **Barlow** and **Barlow Condensed** by Jeremy Tribby — SIL Open Font License 1.1. Bundled through the `@fontsource/barlow` and `@fontsource/barlow-condensed` packages (latin subset), served from this site.

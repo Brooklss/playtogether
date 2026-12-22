@@ -51,14 +51,14 @@ export function renderMenu(root: HTMLElement, profile: Profile, games: GameModul
     const cur = look >= 0 ? getPart(look, groups, 0) : -1;
     const fitted = look >= 0 ? extras(look, groups) : 0;
     looksLabel.textContent = def.label;
-    looksNote.textContent = cur < 0 ? 'A different one every race' : `${main.choices[cur].blurb ?? ''}${fitted ? ` · ${fitted} custom ${fitted === 1 ? 'part' : 'parts'}` : ''}`;
+    looksNote.textContent = cur < 0 ? 'A different one every time' : `${main.choices[cur].blurb ?? ''}${fitted ? ` · ${fitted} custom ${fitted === 1 ? 'choice' : 'choices'}` : ''}`;
     looks.setAttribute('aria-label', def.label);
     const pick = (i: number) => { profile.looks = { ...profile.looks, [game.id]: i < 0 ? -1 : setPart(look, groups, 0, i) }; saveProfile(profile); drawLooks(); };
     const chip = (i: number, name: string, fresh?: boolean) => h('button', {
       class: `look${i === cur ? ' on' : ''}`, role: 'radio', 'aria-checked': String(i === cur), onclick: () => pick(i),
     }, name, fresh ? h('span', { class: 'look-new' }, 'New') : null);
     looks.replaceChildren(chip(-1, 'Auto'), ...main.choices.map((c, i) => chip(i, c.name, c.fresh)),
-      ...(groups.length > 1 ? [h('button', { class: 'look garage-open', onclick: () => a.garage(game.id) }, icon('gear'), 'Garage')] : []));
+      ...(groups.length > 1 ? [h('button', { class: 'look garage-open', onclick: () => a.garage(game.id) }, icon('gear'), def.screen ?? 'Customise')] : []));
   };
 
   // ------------------------------------------------------------ join
