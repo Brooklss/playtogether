@@ -25,7 +25,7 @@ import { INPUT_WINDOW, applySnapshot, decodeInputs, encodeInputs, encodeSnapshot
 import { World } from './view/world';
 import { CarView } from './view/carView';
 import { loadCars, type CarAssets } from './view/cars';
-import { CAR_STYLES, styleFor } from './config/cars';
+import { CAR_STYLES, botBuild, buildFor } from './config/cars';
 import { Atmosphere, airFor } from './view/atmosphere';
 import { LiveReflections, Look, REFLECT_LAYER } from './view/shading';
 import { Effects, SkidMarks } from './view/effects';
@@ -291,13 +291,13 @@ export class RacingGame implements GameInstance {
     const botCount = Math.max(0, Math.min(8 - humans.length, Number(o.bots ?? 5)));
     const used = new Set(humans.map((p) => p.color));
     const free = PLAYER_COLORS.filter((c) => !used.has(c));
-    const slots: SlotInfo[] = humans.map((p, i) => ({ index: i, kind: 'human', token: p.token, name: p.name, color: p.color, style: styleFor(p.look, i) }));
+    const slots: SlotInfo[] = humans.map((p, i) => ({ index: i, kind: 'human', token: p.token, name: p.name, color: p.color, style: buildFor(p.look, i) }));
     // The grid stays varied: AI drivers take the cars the players left.
-    const taken = new Set(slots.map((s) => s.style));
+    const taken = new Set(slots.map((s) => (s.style ?? 0) & 7));
     const spare = CAR_STYLES.map((_, i) => i).filter((i) => !taken.has(i));
     const pool = spare.length ? spare : CAR_STYLES.map((_, i) => i);
     for (let b = 0; b < botCount; b++) {
-      slots.push({ index: slots.length, kind: 'bot', token: `bot${b}`, name: `${BOT_NAMES[(b + this.raceCounter) % BOT_NAMES.length]} (CPU)`, color: free[b % free.length] ?? '#888888', style: pool[(b + this.raceCounter) % pool.length] });
+      slots.push({ index: slots.length, kind: 'bot', token: `bot${b}`, name: `${BOT_NAMES[(b + this.raceCounter) % BOT_NAMES.length]} (CPU)`, color: free[b % free.length] ?? '#888888', style: botBuild(pool[(b + this.raceCounter) % pool.length], b * 7 + this.raceCounter * 3 + 1) });
     }
     const skill = { easy: 0.3, normal: 0.6, hard: 0.9 }[String(o.botSkill ?? 'normal')] ?? 0.6;
     this.raceCounter++;
@@ -394,7 +394,7 @@ export class RacingGame implements GameInstance {
       const myToken = this.net.self().token;
       this.mySlot = this.sim.slots.find((s) => s.kind === 'human' && s.token === myToken)?.index ?? -1;
       for (const s of this.sim.slots) {
-        this.carViews.push(new CarView(this.ctx.render, this.scene, this.look, this.cars!, s.color, s.index === this.mySlot ? null : s.name, track, styleFor(s.style, s.index), this.atmo?.env ?? null, s.index));
+        this.carViews.push(new CarView(this.ctx.render, this.scene, this.look, this.cars!, s.color, s.index === this.mySlot ? null : s.name, track, buildFor(s.style, s.index), this.atmo?.env ?? null, s.index));
       }
       this.resetNetState();
       this.cam!.reset();

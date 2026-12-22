@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import type { AssetLoader } from '../../../platform/assets/loader';
 import type { RenderCore } from '../../../platform/render/renderCore';
 import { NOISE, REFLECT_LAYER, extend, swap, useLiveReflections, type Look, type Shader } from './shading';
-import { CAR_STYLES, type CarStyle } from '../config/cars';
+import { CAR_STYLES, FLAMES, GLOW_COLORS, RIM_COLORS, unpackBuild, type CarStyle } from '../config/cars';
 
 type V3 = [number, number, number];
 type BodyId = 'coupe' | 'rally';
@@ -48,9 +48,37 @@ export function paintFor(color: string): THREE.Color {
 }
 export const accentFor = (color: string) => ACCENTS[color.toLowerCase()] ?? '#101114';
 
+/** Bolt-on parts for one body: their mesh and where the rocket nozzles end. */
+interface Addon { trim: THREE.BufferGeometry | null; nozzles: { at: V3; size: number }[] }
+
 export interface CarAssets {
-  bodies: Record<BodyId, { geo: Record<Part, THREE.BufferGeometry[]>; wheels: V3[]; radius: number }>;
+  bodies: Record<BodyId, { geo: Record<Part, THREE.BufferGeometry[]>; wheels: V3[]; radius: number; top: (x: number, z: number) => number }>;
   kits: Record<CarStyle['kit'], { paint: THREE.BufferGeometry | null; trim: THREE.BufferGeometry | null }>;
+  addons: Map<string, Addon>;
+}
+
+/** Height of the bodywork above a spot on the floor plan (0 where there is none). */
+function heightMap(parts: THREE.BufferGeometry[]): (x: number, z: number) => number {
+  // A coarse grid of the highest point in each 8 cm cell.
+  const C = 0.08, NX = 32, NZ = 64, grid = new Float32Array(NX * NZ);
+  for (const g of parts) {
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const ix = Math.floor(p.getX(i) / C + NX / 2), iz = Math.floor(p.getZ(i) / C + NZ / 2);
+      if (ix < 0 || iz < 0 || ix >= NX || iz >= NZ) continue;
+      const y = p.getY(i);
+      if (y > grid[iz * NX + ix]) grid[iz * NX + ix] = y;
+    }
+  }
+  return (x, z) => {
+    let h = 0;
+    const cx = Math.floor(x / C + NX / 2), cz = Math.floor(z / C + NZ / 2);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const ix = cx + dx, iz = cz + dz;
+      if (ix >= 0 && iz >= 0 && ix < NX && iz < NZ) h = Math.max(h, grid[iz * NX + ix]);
+    }
+    return h;
+  };
 }
 
 /** Undo the file's compact number format so shaders see metres. */
@@ -105,10 +133,10 @@ export async function loadCars(assets: AssetLoader, onProgress?: (f: number) => 
       const m = /^(paint|glass|trim|wheel)(\d)$/.exec(o.name);
       if (m && (o as THREE.Mesh).isMesh) geo[m[1] as Part][Number(m[2])] = unpack(o as THREE.Mesh);
     });
-    return { geo, wheels: info!.wheels, radius: info!.radius };
+    return { geo, wheels: info!.wheels, radius: info!.radius, top: heightMap([geo.paint[0], geo.trim[0]].filter(Boolean)) };
   };
   const [coupe, rally] = await Promise.all(ids.map(load));
-  return { bodies: { coupe, rally }, kits: { none: { paint: null, trim: null }, gt: gtKit(), rally: rallyKit(), stock: stockKit() } };
+  return { bodies: { coupe, rally }, kits: { none: { paint: null, trim: null }, gt: gtKit(), rally: rallyKit(), stock: stockKit() }, addons: new Map() };
 }
 
 // ------------------------------------------------------------------ race kits
@@ -204,6 +232,102 @@ function stockKit() {
   // Short ducktail lip on the boot, under the wing.
   k.add(new THREE.BoxGeometry(1.5, 0.07, 0.03), [0, 1.02, -2.19], [-0.5, 0, 0], BLACK, 0.4, 0.15);
   return { paint: null, trim: k.build() };
+}
+
+// ------------------------------------------------------------------ bolt-on parts
+
+const ALONG: V3 = [Math.PI / 2, 0, 0];
+const SHELL: V3 = [0.74, 0.75, 0.77], SOOT: V3 = [0.035, 0.035, 0.04], NOSE: V3 = [0.5, 0.03, 0.03];
+
+/** A rocket lying along the car: nose forward, bell at the back. Returns where the flame starts. */
+function rocket(k: Kit, x: number, y: number, z: number, r: number, len: number, fins: boolean): V3 {
+  k.add(new THREE.CylinderGeometry(r, r, len, 20), [x, y, z], ALONG, SHELL, 0.32, 0.55);
+  k.add(new THREE.ConeGeometry(r, r * 2.6, 20), [x, y, z + len / 2 + r * 1.3], ALONG, NOSE, 0.3, 0.2);
+  for (const o of [0.26, -0.3]) k.add(new THREE.CylinderGeometry(r * 1.06, r * 1.06, 0.035, 20), [x, y, z + len * o], ALONG, SOOT, 0.4, 0.7);
+  k.add(new THREE.CylinderGeometry(r * 0.6, r * 0.98, r * 1.7, 20), [x, y, z - len / 2 - r * 0.85], ALONG, SOOT, 0.38, 0.9);
+  if (fins) for (const a of [0, 2.094, -2.094]) {
+    // Small swept fins that grow out of the casing.
+    k.add(new THREE.BoxGeometry(0.014, r * 0.95, r * 1.7), [x + Math.sin(a) * r * 1.3, y + Math.cos(a) * r * 1.3, z - len / 2 + r * 0.95], [-0.5 * Math.cos(a), 0, -a], NOSE, 0.35, 0.2);
+  }
+  return [x, y, z - len / 2 - r * 1.7];
+}
+
+/** Rockets and wings for a body, placed on its real bodywork. Built once per combination. */
+function addonFor(assets: CarAssets, body: BodyId, rockets: number, wing: number): Addon {
+  const key = `${body}:${rockets}:${wing}`;
+  const known = assets.addons.get(key);
+  if (known) return known;
+  const k = new Kit(), nozzles: Addon['nozzles'] = [];
+  const A = ANCHORS[body], top = assets.bodies[body].top;
+  // Saloons carry rockets on the roof, open cars on the engine cover.
+  const mz = body === 'rally' ? -0.18 : -1.38;
+  const deck = (x: number, half: number) => Math.max(top(x, mz + half), top(x, mz), top(x, mz - half));
+  let used = false;
+  if (rockets === 1) {
+    for (const s of [1, -1]) {
+      const x = s * 0.33, base = deck(x, 0.4), y = base + 0.2;
+      nozzles.push({ at: rocket(k, x, y, mz, 0.115, 0.95, true), size: 1.9 });
+      for (const o of [0.28, -0.28]) k.add(new THREE.BoxGeometry(0.05, 0.16, 0.07), [x, base + 0.05, mz + o], [0, 0, 0], SOOT, 0.45, 0.6);
+    }
+    k.add(new THREE.BoxGeometry(0.72, 0.03, 0.1), [0, deck(0.33, 0.4) + 0.14, mz], [0, 0, 0], SOOT, 0.45, 0.6);
+    used = true;
+  } else if (rockets === 2) {
+    const base = deck(0, 0.45), y = base + 0.36, r = 0.25, len = 1.05;
+    k.add(new THREE.CylinderGeometry(r, r * 0.92, len, 28), [0, y, mz], ALONG, [0.2, 0.21, 0.23], 0.3, 0.85);
+    k.add(new THREE.TorusGeometry(r * 0.94, 0.04, 10, 28), [0, y, mz + len / 2], [0, 0, 0], [0.7, 0.71, 0.73], 0.16, 1);
+    k.add(new THREE.CircleGeometry(r * 0.9, 28), [0, y, mz + len / 2 + 0.004], [0, 0, 0], [0.012, 0.012, 0.014], 0.5, 0.6);
+    k.add(new THREE.ConeGeometry(0.1, 0.24, 18), [0, y, mz + len / 2 + 0.1], ALONG, [0.6, 0.61, 0.63], 0.2, 1);
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2;
+      k.add(new THREE.BoxGeometry(0.02, r * 0.74, 0.012), [Math.sin(a) * r * 0.5, y + Math.cos(a) * r * 0.5, mz + len / 2 + 0.012], [0, 0, -a + 0.5], [0.3, 0.3, 0.32], 0.3, 0.9);
+    }
+    k.add(new THREE.CylinderGeometry(r * 0.66, r * 0.86, 0.3, 28), [0, y, mz - len / 2 - 0.15], ALONG, SOOT, 0.38, 0.9);
+    k.add(new THREE.BoxGeometry(0.14, 0.2, 0.62), [0, base + 0.06, mz], [0, 0, 0], [0.2, 0.21, 0.23], 0.35, 0.8);
+    nozzles.push({ at: [0, y, mz - len / 2 - 0.3], size: 3.3 });
+    used = true;
+  } else if (rockets === 3) {
+    for (const s of [1, -1]) {
+      const x = s * (A.half[0] + 0.1), y = 0.43, z = -0.5;
+      nozzles.push({ at: rocket(k, x, y, z, 0.085, 1.2, false), size: 1.5 });
+      for (const o of [0.35, -0.35]) k.add(new THREE.BoxGeometry(0.18, 0.035, 0.06), [x - s * 0.09, y, z + o], [0, 0, 0], SOOT, 0.45, 0.6);
+    }
+    used = true;
+  }
+  if (wing > 0) {
+    const wz = -A.half[1] + 0.2, span = A.half[0] * 2 - 0.12;
+    const base = Math.max(top(0.42, wz), top(0.42, wz + 0.16), 0.6), wy = Math.max(base + 0.4, A.roof + 0.2);
+    k.add(aerofoil(span, 0.38), [0, wy, wz], [0.12, 0, 0], CARBON, 0.28, 0.25);
+    if (wing === 2) k.add(aerofoil(span, 0.27), [0, wy - 0.2, wz + 0.05], [0.2, 0, 0], CARBON, 0.28, 0.25);
+    for (const s of [1, -1]) {
+      k.add(new THREE.BoxGeometry(0.016, wing === 2 ? 0.44 : 0.24, 0.46), [s * span / 2, wy - (wing === 2 ? 0.1 : 0.01), wz], [0, 0, 0], CARBON, 0.3, 0.2);
+      k.add(new THREE.BoxGeometry(0.03, wy - base + 0.1, 0.13), [s * 0.42, (wy + base) / 2 - 0.04, wz + 0.04], [0.1, 0, 0], CARBON, 0.35, 0.3);
+    }
+    used = true;
+  }
+  const out: Addon = { trim: used ? k.build() : null, nozzles };
+  assets.addons.set(key, out);
+  return out;
+}
+
+let glowTex: THREE.Texture | null = null;
+/** Light spilling out from under the sills: brightest along the edges of the floor. */
+function underglow() {
+  if (glowTex) return glowTex;
+  const W = 64, H = 128;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(W, H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const ux = Math.abs((x + 0.5) / W - 0.5) * 2, uy = Math.abs((y + 0.5) / H - 0.5) * 2;
+    // Distance outside (+) or inside (-) the outline of the car, in half-widths.
+    const d = Math.max(ux - 0.5, (uy - 0.68) * 2);
+    const edge = Math.exp(-((d / 0.17) ** 2)), spill = d > 0 ? Math.exp(-d * 4.5) * 0.5 : 0.34;
+    const v = Math.min(1, edge * 0.8 + spill) * (1 - Math.max(ux, uy) ** 6);
+    img.data.set([255, 255, 255, 255 * v], (y * W + x) * 4);
+  }
+  g.putImageData(img, 0, 0);
+  return (glowTex = new THREE.CanvasTexture(c));
 }
 
 // ------------------------------------------------------------------ materials
@@ -529,9 +653,16 @@ export class CarModel {
   private nextHit = 0;
   private level = -1;
   private paint: THREE.MeshPhysicalMaterial;
+  /** Which car this is (index into CAR_STYLES). */
+  readonly car: number;
 
-  constructor(core: RenderCore, look: Look, assets: CarAssets, styleIndex: number, color: string, private o: { env: THREE.Texture | null; night: boolean; dust: THREE.ColorRepresentation; envStrength: number }) {
-    const style = CAR_STYLES[((styleIndex % CAR_STYLES.length) + CAR_STYLES.length) % CAR_STYLES.length];
+  /** `packed`: the car and its parts as one number (see config/cars.ts). */
+  constructor(core: RenderCore, look: Look, assets: CarAssets, packed: number, color: string, private o: { env: THREE.Texture | null; night: boolean; dust: THREE.ColorRepresentation; envStrength: number }) {
+    const build = unpackBuild(packed);
+    const base = CAR_STYLES[build.car] ?? CAR_STYLES[0];
+    this.car = CAR_STYLES.indexOf(base);
+    const style: CarStyle = { ...base, livery: build.livery ? ((build.livery - 1) as CarStyle['livery']) : base.livery, rim: RIM_COLORS[build.rims] || base.rim };
+    const addon = addonFor(assets, style.body, build.rockets, build.wing);
     const src = assets.bodies[style.body];
     this.anchors = ANCHORS[style.body];
     this.half = this.anchors.half;
@@ -568,6 +699,7 @@ export class CarModel {
       add(src.geo.trim[lod], trim);
       add(src.geo.glass[lod], glass, false);
       add(kit.trim, trim);
+      if (lod < 2) add(addon.trim, trim);
       this.levels.push(g);
       this.body.add(g);
       const w = new THREE.InstancedMesh(src.geo.wheel[lod], wheelMat, 4);
@@ -597,27 +729,43 @@ export class CarModel {
     this.owned.push(sm);
     this.root.add(this.shadow);
 
+    if (build.glow > 0) {
+      const gm = new THREE.MeshBasicMaterial({ map: underglow(), color: new THREE.Color(GLOW_COLORS[build.glow]).multiplyScalar(o.night ? 1.5 : 2.4), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+      this.owned.push(gm);
+      const glow = new THREE.Mesh(quad, gm);
+      glow.rotation.x = -Math.PI / 2;
+      glow.position.y = 0.035;
+      glow.scale.set(this.half[0] * 3.9, this.half[1] * 2.75, 1);
+      glow.renderOrder = 2;
+      if (o.night) glow.layers.enable(REFLECT_LAYER);
+      this.root.add(glow);
+    }
+
     // Flames.
     const fire = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uTime: look.time },
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      uniforms: { uTime: look.time, uCore: { value: new THREE.Vector3(...FLAMES[build.flame].core) }, uMid: { value: new THREE.Vector3(...FLAMES[build.flame].mid) }, uTip: { value: new THREE.Vector3(...FLAMES[build.flame].tip) } },
       vertexShader: 'varying vec3 vN, vV; varying float vT; void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); vN = normalMatrix * normal; vV = -p.xyz; vT = clamp(-position.z / 0.6, 0.0, 1.0); gl_Position = projectionMatrix * p; }',
-      fragmentShader: `varying vec3 vN, vV; varying float vT; uniform float uTime; ${NOISE}
+      fragmentShader: `varying vec3 vN, vV; varying float vT; uniform float uTime; uniform vec3 uCore, uMid, uTip; ${NOISE}
         void main() {
           // Thick in the middle, gone at the edges, torn towards the tip.
           float body = pow(abs(dot(normalize(vN), normalize(vV))), 2.2);
           float torn = smoothstep(vT * 1.1 - 0.35, 1.0, vnoise(vec2(vT * 5.0 + uTime * 42.0, uTime * 9.0)) + (1.0 - vT) * 0.6);
-          vec3 c = mix(vec3(0.75, 0.85, 1.0) * 5.0, vec3(0.16, 0.3, 1.0) * 2.6, smoothstep(0.0, 0.35, vT));
-          c = mix(c, vec3(1.0, 0.42, 0.12) * 1.6, smoothstep(0.45, 1.0, vT));
+          vec3 c = mix(uCore * 5.0, uMid * 2.6, smoothstep(0.0, 0.35, vT));
+          c = mix(c, uTip * 1.6, smoothstep(0.45, 1.0, vT));
           gl_FragColor = vec4(c * body * torn * (1.0 - vT * 0.8), 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
     });
     this.owned.push(fire);
-    for (const e of this.anchors.exhausts) {
+    // Rockets burn much bigger than the exhaust pipes.
+    for (const e of [...this.anchors.exhausts.map((at) => ({ at, size: 1 })), ...addon.nozzles]) {
       const f = new THREE.Group();
-      f.position.set(...e);
-      f.add(new THREE.Mesh(flameGeo, fire));
+      f.position.set(...e.at);
+      const jet = new THREE.Mesh(flameGeo, fire);
+      jet.scale.setScalar(e.size);
+      f.add(jet);
       this.flame.add(f);
     }
     this.flame.visible = false;
@@ -685,6 +833,12 @@ export class CarModel {
   setWheel(i: number, m: THREE.Matrix4) {
     this.wheels[this.level].setMatrixAt(i, m);
     this.wheels[this.level].instanceMatrix.needsUpdate = true;
+  }
+
+  /** Stand still on all four wheels (showroom, no simulation driving it). */
+  park() {
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
+    this.wheelHome.forEach((w, i) => this.setWheel(i, m.compose(new THREE.Vector3(...w), q.setFromAxisAngle(up, i % 2 === 1 ? Math.PI : 0), one)));
   }
 
   /** `amount` 0..1: how smeared the rims look. `mats` = steering/position without spin. */

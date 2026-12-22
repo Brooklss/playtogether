@@ -11,13 +11,14 @@ import { Input } from './input/input';
 import { AudioManager } from './audio/audio';
 import { AssetLoader } from './assets/loader';
 import { loadProfile, loadSettings, saveSettings, type Profile, type Settings } from './storage';
-import { FIXED_DT, type GameContext, type GameInstance, type GameModule, type GameNet, type GameOptions, type PlayerInfo } from './types';
+import { FIXED_DT, type GameContext, type GameInstance, type GameModule, type GameNet, type GameOptions, type LookPreview, type PlayerInfo } from './types';
 import { RoomSession, makeRoomCode, normalizeRoomCode, type JoinStep } from './net/session';
 import type { Transport } from './net/transport';
 import { MemoryTransport } from './net/memoryTransport';
 import { BroadcastTransport } from './net/broadcastTransport';
 import { OnlineTransport } from './net/onlineTransport';
 import { renderMenu } from './ui/menu';
+import { renderGarage } from './ui/garage';
 import { LobbyScreen, defaultsFor } from './ui/lobby';
 import { LoadingScreen, Toasts, pauseMenu } from './ui/overlays';
 import { openSettings } from './ui/settings';
@@ -77,6 +78,7 @@ export class App {
   private gameStarting = false;
   private entering = false;
   private pauseEl: HTMLElement | null = null;
+  private preview: LookPreview | null = null;
 
   private acc = 0;
   private stateAcc = 0;
@@ -163,7 +165,38 @@ export class App {
       join: (code) => void this.enterRoom('join', code, this.lastGameId),
       select: (id) => { this.lastGameId = id; },
       settings: () => this.openSettings(),
+      garage: (id) => this.showGarage(id),
     }));
+  }
+
+  /** The garage: the game draws your look on the canvas, the screen sits over it. */
+  private showGarage(gameId: string) {
+    const game = this.games.find((g) => g.id === gameId);
+    if (!game?.looks) return;
+    this.lastGameId = game.id;
+    let want: { look: number; color: string } | null = null;
+    let closed = false;
+    const done = () => {
+      closed = true;
+      this.preview?.dispose();
+      this.preview = null;
+      this.core.setView(null, null);
+      this.showMenu();
+    };
+    const screen = renderGarage(this.ui, this.profile, game, {
+      change: (look, color) => { want = { look, color }; this.preview?.set(look, color); },
+      done,
+    });
+    this.setScreen(screen);
+    void game.preview?.().then((make) => make({ render: this.core, assets: this.assets, stage: screen.querySelector<HTMLElement>('.garage-stage')! })).then((p) => {
+      if (closed) return p.dispose();
+      this.preview = p;
+      if (want) p.set(want.look, want.color);
+      screen.classList.add('ready');
+    }).catch((e) => {
+      console.error(e);
+      if (!closed) this.toast('The 3D preview could not load; your choices are still saved.', 'warn');
+    });
   }
 
   private openSettings() {
@@ -487,6 +520,7 @@ export class App {
     } else {
       // Keep consuming presses so they don't fire later in-game.
       this.input.consume('pause');
+      if (draw) this.preview?.update(dt);
     }
     if (draw) this.core.render(dt);
     // Next frame's resolution check knows how long this one kept us busy.

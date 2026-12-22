@@ -25,7 +25,7 @@ export interface SlotInfo {
   token: string;
   name: string;
   color: string;
-  /** Which car (index into CAR_STYLES); missing = by grid slot. */
+  /** The car and its parts, packed (see config/cars.ts); missing = a bare car by grid slot. */
   style?: number;
 }
 

@@ -1,6 +1,11 @@
 /**
- * The cars players can pick. Plain data (no 3D code), so the menu can list
- * them without loading the game. `view/cars.ts` turns a style into a model.
+ * The cars players can pick and the parts they can bolt on. Plain data (no 3D
+ * code), so the menu can list them without loading the game. `view/cars.ts`
+ * turns a build into a model.
+ *
+ * A build is one whole number: each part group owns a few bits of it, the car
+ * in the lowest ones. A bare car index (0…4) is therefore a valid build with
+ * every part left as the car comes, and -1 means "let the game pick".
  */
 export interface CarStyle {
   name: string;
@@ -25,11 +30,88 @@ export const CAR_STYLES: CarStyle[] = [
   { name: 'Ricochet', blurb: 'Oval stock car, number 27', body: 'rally', livery: 3, kit: 'stock', rim: '#c9ccd2', flake: 0.3, fresh: true },
 ];
 
+export interface PartChoice { name: string; blurb?: string; fresh?: boolean; swatch?: string }
+export interface PartGroup { key: string; label: string; bits: number; choices: PartChoice[] }
+
+/** Rim colours by choice (index 0 keeps the car's own). */
+export const RIM_COLORS = ['', '#c9ccd2', '#101114', '#d9a520', '#f4f4f2', '#c8141e', '#1d6fe0'];
+/** Underglow colours by choice (index 0 = off). */
+export const GLOW_COLORS = ['', '#22e3ff', '#ff2bd0', '#59ff5c', '#ff8a1f', '#f4f6ff', '#8f5bff', '#ff2d46'];
+/** Boost flame: bright core and cooler tip, by choice. */
+export const FLAMES: { core: [number, number, number]; mid: [number, number, number]; tip: [number, number, number]; swatch: string }[] = [
+  { core: [0.75, 0.85, 1], mid: [0.16, 0.3, 1], tip: [1, 0.42, 0.12], swatch: '#4f8bff' },
+  { core: [0.8, 1, 0.8], mid: [0.1, 0.9, 0.3], tip: [0.7, 1, 0.1], swatch: '#3ddc5c' },
+  { core: [0.95, 0.8, 1], mid: [0.6, 0.15, 1], tip: [1, 0.2, 0.8], swatch: '#a24bff' },
+  { core: [1, 0.9, 0.75], mid: [1, 0.25, 0.08], tip: [1, 0.08, 0.02], swatch: '#ff4a1f' },
+];
+
+/**
+ * Everything a player can choose, in the order it is packed. Parts are looks
+ * only: no part makes a car faster.
+ */
+export const PART_GROUPS: PartGroup[] = [
+  { key: 'car', label: 'Car', bits: 3, choices: CAR_STYLES.map((c) => ({ name: c.name, blurb: c.blurb, fresh: c.fresh })) },
+  { key: 'livery', label: 'Livery', bits: 3, choices: [
+    { name: 'Standard', blurb: 'As the car comes' }, { name: 'Plain' }, { name: 'Twin stripes' }, { name: 'Two-tone' }, { name: 'Race sweep', blurb: 'With number 27' },
+  ] },
+  { key: 'rims', label: 'Rims', bits: 3, choices: [
+    { name: 'Standard' }, { name: 'Silver', swatch: RIM_COLORS[1] }, { name: 'Black', swatch: RIM_COLORS[2] }, { name: 'Gold', swatch: RIM_COLORS[3] },
+    { name: 'White', swatch: RIM_COLORS[4] }, { name: 'Red', swatch: RIM_COLORS[5] }, { name: 'Blue', swatch: RIM_COLORS[6] },
+  ] },
+  { key: 'rockets', label: 'Rockets', bits: 2, choices: [
+    { name: 'None' }, { name: 'Twin rockets', blurb: 'Two boosters that light when you boost', fresh: true },
+    { name: 'Jet turbine', blurb: 'One big engine on the back', fresh: true }, { name: 'Side boosters', blurb: 'Slim rockets along the sills', fresh: true },
+  ] },
+  { key: 'wing', label: 'Wing', bits: 2, choices: [{ name: 'Standard' }, { name: 'Tall wing' }, { name: 'Double wing' }] },
+  { key: 'glow', label: 'Underglow', bits: 3, choices: [
+    { name: 'Off' }, { name: 'Cyan', swatch: GLOW_COLORS[1] }, { name: 'Pink', swatch: GLOW_COLORS[2] }, { name: 'Green', swatch: GLOW_COLORS[3] },
+    { name: 'Orange', swatch: GLOW_COLORS[4] }, { name: 'White', swatch: GLOW_COLORS[5] }, { name: 'Violet', swatch: GLOW_COLORS[6] }, { name: 'Red', swatch: GLOW_COLORS[7] },
+  ] },
+  { key: 'flame', label: 'Boost flame', bits: 2, choices: [
+    { name: 'Blue', swatch: FLAMES[0].swatch }, { name: 'Green', swatch: FLAMES[1].swatch }, { name: 'Violet', swatch: FLAMES[2].swatch }, { name: 'Red', swatch: FLAMES[3].swatch },
+  ] },
+];
+
+export interface CarBuild { car: number; livery: number; rims: number; rockets: number; wing: number; glow: number; flame: number }
+
 /** The picker's first entry: the game hands out a car by grid slot. */
 export const AUTO_CAR = -1;
 
-/** The style a slot drives: the player's pick, or one by grid position. */
-export function styleFor(pick: number | undefined, index: number): number {
+/** Read a packed build. Anything out of range falls back to the standard part. */
+export function unpackBuild(n: number): CarBuild {
+  const out: Record<string, number> = {};
+  let shift = 0;
+  const v = Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+  for (const g of PART_GROUPS) {
+    const part = (v >>> shift) & ((1 << g.bits) - 1);
+    out[g.key] = part < g.choices.length ? part : 0;
+    shift += g.bits;
+  }
+  return out as unknown as CarBuild;
+}
+
+export function packBuild(b: Partial<CarBuild>): number {
+  let n = 0, shift = 0;
+  for (const g of PART_GROUPS) {
+    const part = (b as Record<string, number | undefined>)[g.key] ?? 0;
+    n |= (part >= 0 && part < g.choices.length ? part : 0) << shift;
+    shift += g.bits;
+  }
+  return n;
+}
+
+/** The build a slot drives: the player's own, or a bare car by grid position. */
+export function buildFor(pick: number | undefined, index: number): number {
   const n = CAR_STYLES.length;
-  return typeof pick === 'number' && pick >= 0 && pick < n ? Math.floor(pick) : ((index % n) + n) % n;
+  if (typeof pick === 'number' && pick >= 0 && (Math.floor(pick) & 7) < n) return packBuild(unpackBuild(pick));
+  return ((index % n) + n) % n;
+}
+
+/** AI drivers turn up with parts of their own, so the grid is never plain. */
+export function botBuild(car: number, seed: number): number {
+  const r = (k: number) => { const x = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
+  return packBuild({
+    car, rims: r(1) < 0.5 ? 0 : 1 + Math.floor(r(2) * 6), rockets: r(3) < 0.6 ? 0 : 1 + Math.floor(r(4) * 3),
+    wing: r(5) < 0.7 ? 0 : 1 + Math.floor(r(6) * 2), glow: r(7) < 0.55 ? 0 : 1 + Math.floor(r(8) * 7), flame: Math.floor(r(9) * 4),
+  });
 }

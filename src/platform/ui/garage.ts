@@ -1,0 +1,84 @@
+/**
+ * Garage: every choice a game offers for your look, with the game's own live
+ * preview behind it (the 3D canvas shows through this screen).
+ */
+import { h } from './dom';
+import { icon } from './icons';
+import { getPart, setPart } from './looks';
+import { PLAYER_COLORS, saveProfile, type Profile } from '../storage';
+import type { GameModule } from '../types';
+
+export interface GarageActions {
+  /** Called with the look and colour whenever either changes. */
+  change(look: number, color: string): void;
+  done(): void;
+}
+
+export function renderGarage(root: HTMLElement, profile: Profile, game: GameModule, a: GarageActions): HTMLElement {
+  const groups = game.looks!.groups;
+  let look = profile.looks?.[game.id] ?? -1;
+  if (!(look >= 0)) look = 0;
+  const title = h('h1');
+  const blurb = h('p', { class: 'garage-blurb' });
+  const body = h('div', { class: 'garage-groups' });
+
+  const commit = () => {
+    profile.looks = { ...profile.looks, [game.id]: look };
+    saveProfile(profile);
+    a.change(look, profile.color);
+    draw();
+  };
+
+  const draw = () => {
+    const main = groups[0].choices[getPart(look, groups, 0)];
+    title.textContent = main.name;
+    blurb.textContent = main.blurb ?? '';
+    body.replaceChildren(
+      h('div', { class: 'field' }, h('span', {}, 'Colour'),
+        h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Colour' }, ...PLAYER_COLORS.map((c) => h('button', {
+          class: `swatch${c === profile.color ? ' sel' : ''}`, style: `--c:${c}`, role: 'radio', 'aria-checked': String(c === profile.color), 'aria-label': `Colour ${c}`,
+          onclick: () => { profile.color = c; commit(); },
+        })))),
+      ...groups.map((g, gi) => {
+        const cur = getPart(look, groups, gi);
+        const note = g.choices[cur].blurb && gi > 0 ? g.choices[cur].blurb : '';
+        return h('div', { class: 'field' },
+          h('div', { class: 'looks-head' }, h('span', {}, g.label), h('span', { class: 'looks-note' }, note)),
+          h('div', { class: 'looks', role: 'radiogroup', 'aria-label': g.label }, ...g.choices.map((c, ci) => h('button', {
+            class: `look${ci === cur ? ' on' : ''}`, role: 'radio', 'aria-checked': String(ci === cur),
+            onclick: () => { look = setPart(look, groups, gi, ci); commit(); },
+          }, c.swatch ? h('span', { class: 'look-dot', style: `--c:${c.swatch}` }) : null, c.name, c.fresh ? h('span', { class: 'look-new' }, 'New') : null))));
+      }),
+    );
+  };
+
+  const reset = () => { look = setPart(0, groups, 0, getPart(look, groups, 0)); commit(); };
+  const screen = h('div', { class: 'screen garage' },
+    h('header', { class: 'topbar' },
+      h('button', { class: 'ghost', onclick: () => a.done() }, icon('back'), 'Back'),
+      h('div', { class: 'grow' }),
+      h('span', { class: 'garage-tag' }, 'Garage'),
+    ),
+    h('main', { class: 'garage-main' },
+      h('section', { class: 'garage-panel panel' },
+        h('div', { class: 'garage-head' }, title, blurb),
+        body,
+        h('div', { class: 'note' }, 'Parts change how the car looks, never how fast it is.'),
+        h('div', { class: 'garage-actions' },
+          h('button', { class: 'primary big', onclick: () => a.done() }, 'Done'),
+          h('button', { class: 'big', onclick: reset }, 'Reset parts'),
+        ),
+      ),
+      h('div', { class: 'garage-stage', 'aria-hidden': 'true' }, h('span', { class: 'garage-hint' }, 'Drag to turn the car')),
+    ),
+  );
+  const onKey = (e: KeyboardEvent) => {
+    if (!screen.isConnected) return removeEventListener('keydown', onKey);
+    if (e.key === 'Escape' && !document.querySelector('.modal-back')) a.done();
+  };
+  addEventListener('keydown', onKey);
+  draw();
+  root.appendChild(screen);
+  a.change(look, profile.color);
+  return screen;
+}

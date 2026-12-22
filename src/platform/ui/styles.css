@@ -140,6 +140,10 @@ button.look.on::before { background: #fff; border-color: #fff; }
 button.look:focus-visible { outline: none; }
 button.look:focus-visible::before { outline: 2px solid var(--accent2); outline-offset: 2px; }
 .look-new { font-family: var(--font); font-style: normal; font-size: 10px; font-weight: 700; letter-spacing: .1em; padding: 1px 6px; margin-left: 2px; border-radius: 3px; background: var(--accent); color: #fff; }
+.look-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1.5px rgba(255,255,255,.55); flex: none; }
+button.look.garage-open { color: #fff; }
+button.look.garage-open::before { background: linear-gradient(100deg, rgba(255,45,70,.5), rgba(255,138,31,.5)); border-color: rgba(255,255,255,.4); }
+button.look.garage-open .ic svg { width: 16px; height: 16px; }
 .cta { display: flex; gap: 14px; flex-wrap: wrap; padding: 0 6px; }
 .cta .primary { flex: 1 1 240px; }
 .cta button { flex: 1 1 150px; white-space: nowrap; }
@@ -194,6 +198,30 @@ button.look:focus-visible::before { outline: 2px solid var(--accent2); outline-o
 }
 @media (max-width: 600px) and (max-height: 700px) { .tags { display: none; } }
 @media (prefers-reduced-motion: reduce) { .backdrop .game-pic, .boot-bar div { transition: none; animation: none; } }
+
+/* ------------------------------------------------------------ garage */
+.garage { background: none; }
+.garage::before { content: ''; position: fixed; inset: 0; background: var(--bg); transition: opacity .5s; pointer-events: none; }
+.garage.ready::before { opacity: 0; }
+.garage-tag { font-family: var(--display); font-style: italic; font-weight: 800; font-size: 26px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
+.garage-main { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 470px) minmax(0, 1fr); gap: 20px;
+  padding: 4px clamp(12px, 3vw, 40px) max(clamp(12px, 3vh, 28px), env(safe-area-inset-bottom)); }
+.garage-panel { display: flex; flex-direction: column; gap: 14px; padding: 20px; overflow-y: auto; touch-action: pan-y; scrollbar-width: thin; min-height: 0; background: rgba(8,10,15,.8); }
+.garage-head h1 { margin: 0; font-family: var(--display); font-style: italic; font-weight: 800; font-size: clamp(44px, 6vw, 72px); line-height: .9; text-transform: uppercase; }
+.garage-blurb { margin: 6px 0 0; color: var(--muted); font-weight: 500; }
+.garage-groups { display: flex; flex-direction: column; gap: 14px; }
+.garage-actions { display: flex; gap: 14px; padding: 4px 6px 0; margin-top: auto; }
+.garage-actions .primary { flex: 1; }
+.garage-stage { position: relative; min-height: 0; cursor: grab; touch-action: none; }
+.garage-stage:active { cursor: grabbing; }
+.garage-hint { position: absolute; left: 0; right: 0; bottom: 6px; text-align: center; font-size: 12px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); pointer-events: none; }
+@media (max-width: 860px), (orientation: portrait) {
+  .garage-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 40%) minmax(0, 1fr); }
+  .garage-stage { order: -1; }
+  .garage-head h1 { font-size: 40px; }
+  .garage-panel { padding: 14px; gap: 10px; }
+  .garage-groups { gap: 10px; }
+}
 
 /* ------------------------------------------------------------ lobby */
 .lobby-screen .backdrop .game-pic { bottom: 0; }

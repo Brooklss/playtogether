@@ -319,3 +319,24 @@ describe('racing protocol', () => {
     if (host.entities.length > 0) expect(mirror.nextEntityId).toBeGreaterThan(host.entities[host.entities.length - 1].id);
   });
 });
+
+describe('car builds', () => {
+  it('packs and unpacks every part', async () => {
+    const { PART_GROUPS, packBuild, unpackBuild, buildFor, botBuild, CAR_STYLES } = await import('../src/games/racing/config/cars');
+    const b = { car: 4, livery: 2, rims: 6, rockets: 3, wing: 2, glow: 7, flame: 3 };
+    expect(unpackBuild(packBuild(b))).toEqual(b);
+    // The whole build fits the range the lobby accepts from other players.
+    expect(PART_GROUPS.reduce((n, g) => n + g.bits, 0)).toBeLessThanOrEqual(30);
+    for (const g of PART_GROUPS) expect(g.choices.length).toBeLessThanOrEqual(1 << g.bits);
+    // A bare car number is a build with standard parts, as saved before parts existed.
+    expect(unpackBuild(3)).toEqual({ car: 3, livery: 0, rims: 0, rockets: 0, wing: 0, glow: 0, flame: 0 });
+    // No pick, or one for a car that does not exist: a bare car by grid slot.
+    expect(buildFor(-1, 7)).toBe(7 % CAR_STYLES.length);
+    expect(buildFor(undefined, 1)).toBe(1);
+    expect(buildFor(7, 2)).toBe(2);
+    expect(buildFor(packBuild(b), 0)).toBe(packBuild(b));
+    // Parts sent by another player that do not exist fall back to standard.
+    expect(unpackBuild(packBuild({ car: 1 }) | (7 << 3)).livery).toBe(0);
+    expect(unpackBuild(botBuild(2, 11)).car).toBe(2);
+  });
+});

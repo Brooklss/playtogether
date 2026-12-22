@@ -5,7 +5,7 @@
 import type { GameModule } from '../../platform/types';
 import { MAPS } from './maps';
 import { RACING_ART } from './cover';
-import { CAR_STYLES } from './config/cars';
+import { PART_GROUPS } from './config/cars';
 
 // Dev-only test switch (see game.ts). Captured here because the menu clears the URL.
 if (import.meta.env.DEV) {
@@ -21,7 +21,10 @@ const racing: GameModule = {
   art: RACING_ART,
   accent: '#ff3d9a',
   tags: ['Racing', 'Drift', 'Power-ups'],
-  looks: { label: 'Your car', choices: CAR_STYLES.map((c) => ({ name: c.name, blurb: c.blurb, fresh: c.fresh })) },
+  looks: { label: 'Your car', groups: PART_GROUPS },
+  async preview() {
+    return (await import('./view/garage')).createPreview;
+  },
   minPlayers: 1,
   maxPlayers: 8,
   stateRate: 20,

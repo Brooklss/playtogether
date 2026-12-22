@@ -28,6 +28,22 @@ export interface PlayerInfo {
   isHost: boolean;
 }
 
+/** One set of choices of a look; it owns `bits` bits of the look number (see ui/looks.ts). */
+export interface LookGroup {
+  key: string;
+  label: string;
+  bits: number;
+  choices: { name: string; blurb?: string; fresh?: boolean; swatch?: string }[];
+}
+
+/** A game's 3D picture of a look, drawn on the shared canvas behind the garage. */
+export interface LookPreview {
+  set(look: number, color: string): void;
+  update(dt: number): void;
+  dispose(): void;
+}
+export type LookPreviewFactory = (ctx: { render: RenderCore; assets: AssetLoader; stage: HTMLElement }) => Promise<LookPreview>;
+
 /** A lobby option the host can change (e.g. number of bots, laps). */
 export type GameOptionDef =
   | { key: string; label: string; type: 'select'; choices: { value: string; label: string }[]; default: string }
@@ -49,8 +65,13 @@ export interface GameModule {
   accent?: string;
   /** Optional short tags shown on the card, e.g. ['Racing', 'Drift']. */
   tags?: string[];
-  /** Optional looks a player can pick on the home page (cars, characters…). */
-  looks?: { label: string; choices: { name: string; blurb?: string; fresh?: boolean }[] };
+  /**
+   * Optional looks a player can pick (cars, characters…). The first group is
+   * the main choice, shown on the home page; the others are in the garage.
+   */
+  looks?: { label: string; groups: LookGroup[] };
+  /** Optional live picture of a look for the garage; loaded on demand. */
+  preview?: () => Promise<LookPreviewFactory>;
   minPlayers: number;
   maxPlayers: number;
   /** Lobby options shown to the host. */

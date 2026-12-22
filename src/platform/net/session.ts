@@ -97,12 +97,12 @@ export function unpackBinary(bytes: Uint8Array): { type: string; payload: Uint8A
 /** What a peer tells us about itself. */
 interface Hello { token: string; name: string; color: string; looks: Record<string, number> }
 
-/** Picked looks per game id, as sent by a peer: a few small whole numbers. */
+/** Picked looks per game id, as sent by a peer: a few whole numbers. */
 function cleanLooks(v: unknown): Record<string, number> {
   const out: Record<string, number> = {};
   if (!v || typeof v !== 'object') return out;
   for (const [k, n] of Object.entries(v as Record<string, unknown>).slice(0, 16)) {
-    if (typeof n === 'number' && Number.isFinite(n)) out[cleanText(k, 24)] = Math.max(-1, Math.min(63, Math.floor(n)));
+    if (typeof n === 'number' && Number.isFinite(n)) out[cleanText(k, 24)] = Math.max(-1, Math.min(0x3fffffff, Math.floor(n)));
   }
   return out;
 }

@@ -1,0 +1,31 @@
+/**
+ * A player's look for a game is one whole number: every group of choices
+ * (`GameModule.looks.groups`) owns a few bits of it, the first group the
+ * lowest. -1 means "let the game decide".
+ */
+import type { LookGroup } from '../types';
+
+function shiftOf(groups: LookGroup[], i: number) {
+  let s = 0;
+  for (let k = 0; k < i; k++) s += groups[k].bits;
+  return s;
+}
+
+/** Which choice of group `i` a look holds (0 when out of range). */
+export function getPart(look: number, groups: LookGroup[], i: number): number {
+  if (!(look >= 0)) return 0;
+  const part = (Math.floor(look) >>> shiftOf(groups, i)) & ((1 << groups[i].bits) - 1);
+  return part < groups[i].choices.length ? part : 0;
+}
+
+export function setPart(look: number, groups: LookGroup[], i: number, part: number): number {
+  const s = shiftOf(groups, i), mask = ((1 << groups[i].bits) - 1) << s;
+  return ((look >= 0 ? Math.floor(look) : 0) & ~mask) | ((part << s) & mask);
+}
+
+/** How many groups differ from their first ("standard") choice, the first group aside. */
+export function extras(look: number, groups: LookGroup[]): number {
+  let n = 0;
+  for (let i = 1; i < groups.length; i++) if (getPart(look, groups, i) > 0) n++;
+  return n;
+}
