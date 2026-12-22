@@ -44,3 +44,7 @@ Vite (MIT), TypeScript (Apache-2.0), Vitest (MIT), `@gltf-transform/*` (MIT), `d
 * **Public MQTT-over-WebSocket relays** (`broker.hivemq.com`, `broker.emqx.io`, `test.mosquitto.org`) for room discovery and encrypted relay fallback when direct peer-to-peer is blocked.
 * **STUN**: Google (`stun.l.google.com`) and Cloudflare (`stun.cloudflare.com`), both free.
 * **Optional TURN relay**: see [docs/NETWORKING.md](docs/NETWORKING.md).
+
+## Fonts
+
+* **Barlow** and **Barlow Condensed** by Jeremy Tribby — SIL Open Font License 1.1. Bundled through the `@fontsource/barlow` and `@fontsource/barlow-condensed` packages (latin subset), served from this site.

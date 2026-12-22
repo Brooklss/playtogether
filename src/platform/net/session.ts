@@ -64,7 +64,7 @@ export interface ChatMessage {
 }
 
 type SysMsg =
-  | { t: 'hello'; v: number; token: string; name: string; color: string }
+  | { t: 'hello'; v: number; token: string; name: string; color: string; looks?: Record<string, number> }
   | { t: 'lobby'; s: LobbyState }
   | { t: 'ready'; ready: boolean }
   | { t: 'profile'; name: string; color: string }
@@ -94,6 +94,19 @@ export function unpackBinary(bytes: Uint8Array): { type: string; payload: Uint8A
   };
 }
 
+/** What a peer tells us about itself. */
+interface Hello { token: string; name: string; color: string; looks: Record<string, number> }
+
+/** Picked looks per game id, as sent by a peer: a few small whole numbers. */
+function cleanLooks(v: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!v || typeof v !== 'object') return out;
+  for (const [k, n] of Object.entries(v as Record<string, unknown>).slice(0, 16)) {
+    if (typeof n === 'number' && Number.isFinite(n)) out[cleanText(k, 24)] = Math.max(-1, Math.min(63, Math.floor(n)));
+  }
+  return out;
+}
+
 function cleanText(s: unknown, max: number): string {
   return String(s ?? '').replace(/[\u0000-\u001f]/g, '').slice(0, max).trim();
 }
@@ -118,7 +131,7 @@ export class RoomSession {
   readonly onGameMessage = new Emitter<[string, any, string]>();
 
   /** Hellos received from peers (used by the host, and after migration). */
-  private hellos = new Map<string, { token: string; name: string; color: string }>();
+  private hellos = new Map<string, Hello>();
   /** Players who left recently, by token, so they can reclaim their join order. */
   private departed = new Map<string, PlayerInfo>();
   private pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -209,7 +222,7 @@ export class RoomSession {
       gameId,
       options,
       seed: (Math.random() * 2 ** 31) | 0,
-      players: [this.makeSelf(0, true)],
+      players: [this.makeSelf(0, true, gameId)],
       nextJoinOrder: 1,
       since: Date.now(),
     };
@@ -229,12 +242,13 @@ export class RoomSession {
     await this.transport.leave();
   }
 
-  private makeSelf(joinOrder: number, isHost: boolean): PlayerInfo {
+  private makeSelf(joinOrder: number, isHost: boolean, gameId: string): PlayerInfo {
     return {
       id: this.selfId,
       token: this.profile.token,
       name: this.profile.name,
       color: this.profile.color,
+      look: this.profile.looks?.[gameId] ?? -1,
       ready: true,
       joinOrder,
       isHost,
@@ -269,7 +283,7 @@ export class RoomSession {
   }
 
   private sayHello(id: string) {
-    this.sendSys({ t: 'hello', v: PROTOCOL_VERSION, token: this.profile.token, name: this.profile.name, color: this.profile.color }, id);
+    this.sendSys({ t: 'hello', v: PROTOCOL_VERSION, token: this.profile.token, name: this.profile.name, color: this.profile.color, looks: this.profile.looks }, id);
   }
 
   private sendSys(msg: SysMsg, target?: string | string[]) {
@@ -286,7 +300,7 @@ export class RoomSession {
           this.systemChat(`A player with a different game version tried to join. Ask them to refresh.`);
           return;
         }
-        const info = { token: cleanText(msg.token, 40), name: cleanText(msg.name, 16) || 'Player', color: cleanText(msg.color, 9) };
+        const info: Hello = { token: cleanText(msg.token, 40), name: cleanText(msg.name, 16) || 'Player', color: cleanText(msg.color, 9), looks: cleanLooks(msg.looks) };
         this.hellos.set(from, info);
         if (this.isHost) this.hostAddPlayer(from, info);
         break;
@@ -387,7 +401,7 @@ export class RoomSession {
 
   // ---------------------------------------------------------------- host side
 
-  private hostAddPlayer(id: string, info: { token: string; name: string; color: string }) {
+  private hostAddPlayer(id: string, info: Hello) {
     if (id === this.selfId) return;
     if (this.player(id)) {
       // Already in: they only lost the connection for a moment.
@@ -403,7 +417,7 @@ export class RoomSession {
     if (this.state.players.some((p) => p.token === token)) token = `${token}~${id.slice(0, 4)}`;
     const back = this.departed.get(token);
     const joinOrder = back ? back.joinOrder : this.state.nextJoinOrder;
-    const player: PlayerInfo = { id, token, name: this.uniqueName(info.name, id), color: info.color, ready: true, joinOrder, isHost: false };
+    const player: PlayerInfo = { id, token, name: this.uniqueName(info.name, id), color: info.color, look: info.looks[this.state.gameId] ?? -1, ready: true, joinOrder, isHost: false };
     this.state = {
       ...this.state,
       players: [...this.state.players, player],
@@ -474,7 +488,11 @@ export class RoomSession {
   /** Host: change game / options while in the lobby. */
   configure(gameId: string, options: GameOptions) {
     if (!this.isHost) return;
-    this.state = { ...this.state, gameId, options };
+    // Another game: everyone's picked look for that game applies.
+    const players = gameId === this.state.gameId ? this.state.players : this.state.players.map((p) => ({
+      ...p, look: (p.id === this.selfId ? this.profile.looks : this.hellos.get(p.id)?.looks)?.[gameId] ?? -1,
+    }));
+    this.state = { ...this.state, gameId, options, players };
     this.broadcastLobby();
   }
 

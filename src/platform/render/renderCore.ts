@@ -71,6 +71,13 @@ export class RenderCore {
   private lastAdjust = 0;
   private lowStreak = 0;
   private lastDecrease = -1e9;
+  /** Milliseconds of our own work in the last frame (set by the main loop). */
+  frameWork = 0;
+  private workTimes: number[] = [];
+  /** Frame rate and scale before the last step down, to see if the step helped. */
+  private trial: { fps: number; scale: number } | null = null;
+  /** Until then the browser sets the pace and resolution stays put. */
+  private paced = 0;
   private readonly listeners: ((p: QualityPreset) => void)[] = [];
 
   constructor(container: HTMLElement, private settings: Settings) {
@@ -96,6 +103,8 @@ export class RenderCore {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    // A frame is many draws (shadows, mirrors, glow): count them all, not the last.
+    this.renderer.info.autoReset = false;
 
     this.stats = new StatsOverlay(container);
     this.stats.visible = settings.showFps;
@@ -354,35 +363,55 @@ export class RenderCore {
       'res scale': this.scale.toFixed(2),
       gpu: this.gpu.slice(0, 40),
     });
+    this.renderer.info.reset();
   }
 
   /**
    * Dynamic resolution: lower the render scale if we miss the target frame
    * rate, raise it slowly when there is headroom. If even the minimum scale is
-   * too slow and quality is on Auto, drop to the next lower preset.
+   * too slow and quality is on Auto, drop to the next lower preset. A step
+   * down that makes nothing faster is taken back.
    */
   private trackPerformance(dt: number) {
     // Ignore background/throttled tabs and hitches: browsers slow down pages
     // you can't see, and that must not lower the quality for when you come back.
     if (dt <= 0 || dt > 0.2 || document.hidden) {
-      if (dt > 0.2) this.frameTimes.length = 0;
+      if (dt > 0.2) { this.frameTimes.length = 0; this.workTimes.length = 0; this.trial = null; }
       return;
     }
     this.frameTimes.push(dt);
+    this.workTimes.push(this.frameWork);
     const now = performance.now();
     if (now - this.lastAdjust < 1000) return;
     this.lastAdjust = now;
-    const times = this.frameTimes.splice(0);
+    const times = this.frameTimes.splice(0), work = this.workTimes.splice(0);
     if (times.length < 10 || !this.settings.dynamicResolution) return;
     times.sort((a, b) => a - b);
+    work.sort((a, b) => a - b);
     // Use the 75th percentile frame time so a single hitch doesn't react.
     const fps = 1 / times[Math.floor(times.length * 0.75)];
     const target = this.settings.targetFps;
     let next = this.scale;
-    if (fps < target * 0.9) {
+
+    // Did the last step down buy anything? If fewer pixels made it no faster,
+    // pixels are not what holds the frame rate back.
+    const trial = this.trial;
+    this.trial = null;
+    if (trial && fps < trial.fps * 1.06) {
+      // Our own work fits the frame easily, so the browser is pacing us (a
+      // battery saver's 30 fps, a window in the background): stay sharp and
+      // leave the quality alone. Otherwise the processor is the limit, and
+      // only a simpler scene helps.
+      const busy = work[work.length >> 1] > (1000 / target) * 0.6;
+      if (busy) this.lowStreak += 2;
+      else { this.paced = now + 30000; this.lowStreak = 0; }
+      next = trial.scale;
+    } else if (fps < target * 0.9) {
+      if (now < this.paced) return;
       next = Math.max(this.preset.minScale, this.scale - (fps < target * 0.7 ? 0.15 : 0.08));
       this.lastDecrease = now;
-      if (next === this.scale && fps < target * 0.75) this.lowStreak++;
+      if (next < this.scale) this.trial = { fps, scale: this.scale };
+      else if (fps < target * 0.75) this.lowStreak++;
     } else {
       this.lowStreak = 0;
       if (fps >= target * 0.97 && now - this.lastDecrease > 6000) next = Math.min(1, this.scale + 0.05);

@@ -25,6 +25,8 @@ export interface SlotInfo {
   token: string;
   name: string;
   color: string;
+  /** Which car (index into CAR_STYLES); missing = by grid slot. */
+  style?: number;
 }
 
 export interface Slot extends SlotInfo {

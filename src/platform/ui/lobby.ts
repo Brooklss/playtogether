@@ -109,6 +109,7 @@ export class LobbyScreen {
         h('div', { class: 'player' },
           h('span', { class: 'dot', style: `--c:${p.color}` }),
           h('span', { class: 'name' }, p.name, p.id === ses.selfId ? h('span', { class: 'muted' }, ' (you)') : null),
+          game.looks && (p.look ?? -1) >= 0 && game.looks.choices[p.look!] ? h('span', { class: 'look-name' }, game.looks.choices[p.look!].name) : null,
           p.id !== ses.selfId ? h('span', { class: 'ping', 'data-ping': p.id }) : null,
           p.isHost && !this.solo ? h('span', { class: 'badge' }, 'Host') : null,
           isHost && p.id !== ses.selfId ? h('button', { class: 'small ghost', title: `Remove ${p.name}`, 'aria-label': `Remove ${p.name}`, onclick: () => ses.kick(p.id) }, '✕') : null,

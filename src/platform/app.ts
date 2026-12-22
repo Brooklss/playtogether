@@ -451,6 +451,7 @@ export class App {
 
   /** One loop iteration. `draw` is false for background ticks (tab hidden). */
   private tick(now: number, draw: boolean) {
+    const began = performance.now();
     const dt = Math.min(0.25, Math.max(0, (now - this.lastTime) / 1000));
     this.lastTime = now;
     this.input.update();
@@ -488,5 +489,7 @@ export class App {
       this.input.consume('pause');
     }
     if (draw) this.core.render(dt);
+    // Next frame's resolution check knows how long this one kept us busy.
+    if (draw) this.core.frameWork = performance.now() - began;
   }
 }

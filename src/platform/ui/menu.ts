@@ -34,6 +34,27 @@ export function renderMenu(root: HTMLElement, profile: Profile, games: GameModul
     })));
   drawSwatches();
 
+  // ------------------------------------------------------------ look (car, character…)
+  const looks = h('div', { class: 'looks', role: 'radiogroup' });
+  const looksLabel = h('span');
+  const looksNote = h('span', { class: 'looks-note' });
+  const looksField = h('div', { class: 'field looks-field' }, h('div', { class: 'looks-head' }, looksLabel, looksNote), looks);
+  const drawLooks = () => {
+    const def = game.looks;
+    looksField.classList.toggle('hidden', !def);
+    if (!def) return;
+    const picked = profile.looks?.[game.id] ?? -1;
+    const cur = picked >= 0 && picked < def.choices.length ? picked : -1;
+    looksLabel.textContent = def.label;
+    looksNote.textContent = cur < 0 ? 'A different one every race' : def.choices[cur].blurb ?? '';
+    looks.setAttribute('aria-label', def.label);
+    const chip = (i: number, name: string, fresh?: boolean) => h('button', {
+      class: `look${i === cur ? ' on' : ''}`, role: 'radio', 'aria-checked': String(i === cur),
+      onclick: () => { profile.looks = { ...profile.looks, [game.id]: i }; saveProfile(profile); drawLooks(); },
+    }, name, fresh ? h('span', { class: 'look-new' }, 'New') : null);
+    looks.replaceChildren(chip(-1, 'Auto'), ...def.choices.map((c, i) => chip(i, c.name, c.fresh)));
+  };
+
   // ------------------------------------------------------------ join
   const codeInput = h('input', {
     type: 'text', placeholder: 'CODE', 'aria-label': 'Room code or invite link', class: 'code-input', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false,
@@ -82,6 +103,7 @@ export function renderMenu(root: HTMLElement, profile: Profile, games: GameModul
           h('label', { class: 'field' }, h('span', {}, 'Your name'), nameInput),
           h('div', { class: 'field' }, h('span', {}, 'Your colour'), swatches),
         ),
+        looksField,
         h('div', { class: 'cta' },
           h('button', { class: 'primary big', onclick: () => a.create(game.id) }, icon('users'), 'Play with friends'),
           h('button', { class: 'big', onclick: () => a.solo(game.id) }, icon('play'), 'Play solo'),
@@ -104,7 +126,8 @@ export function renderMenu(root: HTMLElement, profile: Profile, games: GameModul
   }
   function draw() {
     screen.style.setProperty('--game', game.accent ?? '#ff3d6e');
-    tags.textContent = [...(game.tags ?? []).slice(0, 2), playersText(game)].join('  ·  ');
+    tags.replaceChildren(...[...(game.tags ?? []).slice(0, 2), playersText(game)].map((t) => h('span', {}, t)));
+    drawLooks();
     title.textContent = game.name;
     tagline.textContent = game.tagline;
     cards.forEach((c, i) => {

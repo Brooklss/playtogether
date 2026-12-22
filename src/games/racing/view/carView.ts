@@ -353,7 +353,7 @@ function makeTag(name: string, color: string): THREE.Sprite {
   c.width = 320;
   c.height = 64;
   const g = c.getContext('2d')!;
-  g.font = '600 30px "Inter", "Segoe UI", system-ui, sans-serif';
+  g.font = 'italic 700 34px "Barlow Condensed", "Segoe UI", system-ui, sans-serif';
   const label = name.length > 16 ? `${name.slice(0, 15)}…` : name;
   const w = Math.min(312, g.measureText(label).width + 52);
   g.fillStyle = 'rgba(8,10,14,0.55)';

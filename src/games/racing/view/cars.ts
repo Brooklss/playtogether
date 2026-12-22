@@ -1,6 +1,6 @@
 /**
  * The cars you see: two detailed 3D bodies (built by scripts/build-racing-cars.mjs)
- * turned into four looks, with physically based metallic paint under a clear
+ * turned into five looks, with physically based metallic paint under a clear
  * coat, tinted glass, working lights, and bodywork that dents and scratches
  * where it was actually hit.
  */
@@ -8,28 +8,13 @@ import * as THREE from 'three';
 import type { AssetLoader } from '../../../platform/assets/loader';
 import type { RenderCore } from '../../../platform/render/renderCore';
 import { NOISE, REFLECT_LAYER, extend, swap, useLiveReflections, type Look, type Shader } from './shading';
+import { CAR_STYLES, type CarStyle } from '../config/cars';
 
 type V3 = [number, number, number];
 type BodyId = 'coupe' | 'rally';
 type Part = 'paint' | 'glass' | 'trim' | 'wheel';
 
-export interface CarStyle {
-  name: string;
-  body: BodyId;
-  /** 0 plain, 1 twin centre stripes, 2 two-tone sides. */
-  livery: 0 | 1 | 2;
-  kit: 'none' | 'gt' | 'rally';
-  rim: THREE.ColorRepresentation;
-  /** How metallic the paint looks. */
-  flake: number;
-}
-
-export const CAR_STYLES: CarStyle[] = [
-  { name: 'Vento', body: 'coupe', livery: 0, kit: 'none', rim: '#b9bcc4', flake: 1 },
-  { name: 'Kaido', body: 'rally', livery: 0, kit: 'none', rim: '#8a6a34', flake: 0.8 },
-  { name: 'Vento GT', body: 'coupe', livery: 1, kit: 'gt', rim: '#17181b', flake: 0.55 },
-  { name: 'Kaido RS', body: 'rally', livery: 2, kit: 'rally', rim: '#d9dadd', flake: 0.6 },
-];
+export { CAR_STYLES, type CarStyle };
 
 /** Where lights, exhausts and corners are on each body. */
 interface Anchors { heads: V3[]; tails: V3[]; exhausts: V3[]; half: [number, number]; roof: number }
@@ -123,7 +108,7 @@ export async function loadCars(assets: AssetLoader, onProgress?: (f: number) => 
     return { geo, wheels: info!.wheels, radius: info!.radius };
   };
   const [coupe, rally] = await Promise.all(ids.map(load));
-  return { bodies: { coupe, rally }, kits: { none: { paint: null, trim: null }, gt: gtKit(), rally: rallyKit() } };
+  return { bodies: { coupe, rally }, kits: { none: { paint: null, trim: null }, gt: gtKit(), rally: rallyKit(), stock: stockKit() } };
 }
 
 // ------------------------------------------------------------------ race kits
@@ -199,6 +184,28 @@ function rallyKit() {
   return { paint: null, trim: k.build() };
 }
 
+/** Oval-racing parts for the saloon: air dam, skirts, side pipes, roof rails. */
+function stockKit() {
+  const k = new Kit();
+  const STEEL: V3 = [0.5, 0.5, 0.52], BLACK: V3 = [0.014, 0.014, 0.016];
+  // Deep front air dam with a splitter lip under it.
+  k.add(new THREE.BoxGeometry(1.66, 0.17, 0.05), [0, 0.215, 2.21], [0.16, 0, 0], BLACK, 0.45, 0.1);
+  k.add(new THREE.BoxGeometry(1.74, 0.02, 0.26), [0, 0.125, 2.16], [0, 0, 0], BLACK, 0.4, 0.15);
+  for (const s of [1, -1]) {
+    k.add(new THREE.BoxGeometry(0.035, 0.11, 2.05), [s * 0.905, 0.2, -0.12], [0, 0, s * 0.12], BLACK, 0.45, 0.1);
+    // Side-exit exhaust just ahead of the rear wheel.
+    k.add(new THREE.CylinderGeometry(0.052, 0.052, 0.3, 14), [s * 0.84, 0.19, -0.72], [0, 0, Math.PI / 2 + s * 0.12], STEEL, 0.25, 1);
+    k.add(new THREE.CylinderGeometry(0.04, 0.04, 0.02, 14), [s * 0.99, 0.172, -0.72], [0, 0, Math.PI / 2 + s * 0.12], [0.004, 0.004, 0.004], 0.9, 0);
+    // Roof rails keep the car on the ground when it goes sideways.
+    k.add(new THREE.BoxGeometry(0.018, 0.024, 0.95), [s * 0.3, 1.452, -0.14], [0, 0, 0], BLACK, 0.4, 0.2);
+    // Tow straps.
+    k.add(new THREE.BoxGeometry(0.05, 0.016, 0.16), [s * 0.5, 0.33, 2.25], [0.5, 0, 0], [0.5, 0.03, 0.02], 0.7, 0);
+  }
+  // Short ducktail lip on the boot, under the wing.
+  k.add(new THREE.BoxGeometry(1.5, 0.07, 0.03), [0, 1.02, -2.19], [-0.5, 0, 0], BLACK, 0.4, 0.15);
+  return { paint: null, trim: k.build() };
+}
+
 // ------------------------------------------------------------------ materials
 
 export const MAX_HITS = 8;
@@ -268,7 +275,16 @@ function paintMaterial(core: RenderCore, look: Look, u: CarUniforms, style: CarS
     s.uniforms.uAccent = accent;
     s.uniforms.uLivery = { value: style.livery };
     s.uniforms.uFlake = { value: style.flake };
-    s.fragmentShader = swap(s.fragmentShader, 'uniform vec3 diffuse;', 'uniform vec3 diffuse; uniform vec3 uAccent; uniform float uLivery; uniform float uFlake; float gWear, gDust;');
+    s.fragmentShader = swap(s.fragmentShader, 'uniform vec3 diffuse;', /* glsl */ `uniform vec3 diffuse; uniform vec3 uAccent; uniform float uLivery; uniform float uFlake; float gWear, gDust;
+      float seg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)); }
+      /** Distance to the strokes of a painted "27", in metres around its middle. */
+      float raceNumber(vec2 p) {
+        vec2 q = p + vec2(0.105, 0.0);
+        float d = min(min(seg(q, vec2(-0.07, 0.085), vec2(-0.035, 0.135)), seg(q, vec2(-0.035, 0.135), vec2(0.04, 0.135))), min(seg(q, vec2(0.04, 0.135), vec2(0.072, 0.09)), seg(q, vec2(0.072, 0.09), vec2(0.06, 0.03))));
+        d = min(d, min(seg(q, vec2(0.06, 0.03), vec2(-0.075, -0.135)), seg(q, vec2(-0.075, -0.135), vec2(0.078, -0.135))));
+        q = p - vec2(0.105, 0.0);
+        return min(d, min(seg(q, vec2(-0.075, 0.135), vec2(0.075, 0.135)), seg(q, vec2(0.075, 0.135), vec2(-0.02, -0.135))));
+      }`);
     s.fragmentShader = swap(s.fragmentShader, '#include <color_fragment>', /* glsl */ `
       {
         float accent = 0.0;
@@ -285,6 +301,28 @@ function paintMaterial(core: RenderCore, look: Look, u: CarUniforms, style: CarS
           accent *= step(0.45, vBody.y);
         }
         diffuseColor.rgb = mix(diffuseColor.rgb, uAccent, accent);
+        if (uLivery > 2.5) {
+          // Stock car: a sweep that widens towards the tail, an off-centre
+          // stripe over the top, and number roundels on doors and roof.
+          float side = step(0.6, abs(vBody.x)) * step(vBody.y, 1.0), top = step(0.86, vBody.y) * step(abs(vBody.x), 0.78);
+          float back = smoothstep(2.0, -2.1, vBody.z);
+          float mid = 0.4 + 0.24 * back, wide = mix(0.02, 0.17, back * back);
+          float dy = abs(vBody.y - mid), w = fwidth(vBody.y) + 1e-4;
+          float sweep = (1.0 - smoothstep(wide - w, wide + w, dy)) + (1.0 - smoothstep(0.011 - w, 0.011 + w, abs(dy - wide - 0.045)));
+          float wx = fwidth(vBody.x) + 1e-4;
+          float stripe = smoothstep(0.2 - wx, 0.2 + wx, vBody.x) * (1.0 - smoothstep(0.44 - wx, 0.44 + wx, vBody.x)) + smoothstep(0.49 - wx, 0.49 + wx, vBody.x) * (1.0 - smoothstep(0.52 - wx, 0.52 + wx, vBody.x));
+          diffuseColor.rgb = mix(diffuseColor.rgb, uAccent, saturate(sweep * side + stripe * top * (1.0 - side)));
+          // Doors read from outside the car, the roof from the driver's side.
+          vec2 door = vec2(-sign(vBody.x) * (vBody.z + 0.2), vBody.y - 0.74), roof = vec2(-(vBody.z + 0.25), -vBody.x);
+          float onRoof = step(1.28, vBody.y);
+          vec2 np = mix(door, roof * 0.82, onRoof);
+          float r = length(np), wr = fwidth(r) + 1e-4, show = max(side, onRoof);
+          float disc = (1.0 - smoothstep(0.285 - wr, 0.285 + wr, r)) * show;
+          float ring = disc * smoothstep(0.255 - wr, 0.255 + wr, r);
+          float nd = raceNumber(np), ink = (1.0 - smoothstep(0.027 - wr, 0.027 + wr, nd)) * disc;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.9, 0.88), disc);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.012, 0.014), max(ring, ink));
+        }
         // Bare metal and primer where something scraped along the body.
         float across = vBody.y + vBody.x * 0.83;
         float fine = vnoise(vec2(vBody.z * 2.6, across * 170.0)), broad = vnoise(vec2(vBody.z * 1.7 + 4.0, across * 46.0));

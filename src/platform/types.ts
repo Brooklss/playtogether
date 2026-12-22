@@ -20,6 +20,8 @@ export interface PlayerInfo {
   token: string;
   name: string;
   color: string;
+  /** Picked look for games that offer one (see `GameModule.looks`); -1 or missing = the game decides. */
+  look?: number;
   ready: boolean;
   /** Order players joined the room in; used to pick the next host. */
   joinOrder: number;
@@ -47,6 +49,8 @@ export interface GameModule {
   accent?: string;
   /** Optional short tags shown on the card, e.g. ['Racing', 'Drift']. */
   tags?: string[];
+  /** Optional looks a player can pick on the home page (cars, characters…). */
+  looks?: { label: string; choices: { name: string; blurb?: string; fresh?: boolean }[] };
   minPlayers: number;
   maxPlayers: number;
   /** Lobby options shown to the host. */

@@ -96,8 +96,10 @@ export class LiveReflections {
   private cube: THREE.CubeCamera;
   private face = 0;
   private filled = 0;
+  private tick = 0;
 
-  constructor(private core: RenderCore, private look: Look, size: number, private facesPerFrame: number, far: number) {
+  /** `every`: redraw a face only each n-th frame (weaker graphics chips). */
+  constructor(private core: RenderCore, private look: Look, size: number, private facesPerFrame: number, far: number, private every = 1) {
     this.rt = new THREE.WebGLCubeRenderTarget(size, {
       type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
     });
@@ -112,6 +114,8 @@ export class LiveReflections {
 
   /** Redraw the next face(s) as seen from `x, y, z`. */
   update(scene: THREE.Scene, x: number, y: number, z: number) {
+    // Once every face has been drawn, a slower beat is invisible in the paint.
+    if (this.filled >= 6 && ++this.tick % this.every !== 0) return;
     const r = this.core.renderer;
     this.cube.position.set(x, y, z);
     this.cube.updateMatrixWorld(true);
