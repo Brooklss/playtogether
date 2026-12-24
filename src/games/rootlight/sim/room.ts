@@ -1,6 +1,6 @@
 /** One room at play time: its machines and everything about them that can change. */
 import { FOE, syncCombat, type Foe, type Perch, type Rope, type Shot, type Target, type Thicket, type Torch } from './combat';
-import { DT, type EntDef, type Expr } from './defs';
+import { DT, HERO_G, type EntDef, type Expr } from './defs';
 import type { Box, Chamber, Placed } from './level';
 import type { StateIO } from './state';
 
@@ -75,7 +75,7 @@ export class Room {
       case 'bud': {
         const to = d.to ? at.get(d.to) : undefined;
         if (d.to && !to) throw new Error(`nerve goes to "${d.to}", which is not in the drawing`);
-        const v2 = 2 * 46 * (d.high ?? 5.5);
+        const v2 = 2 * HERO_G * (d.high ?? 5.5);
         put(this.buds, { def: d, x, y, cx: b.x, cy: b.y, tx: to ? to.x + to.w / 2 : x, ty: to ? to.y + to.h / 2 : y, sig: d.sig ? this.id(d.sig) : 0, from: this.maybe(d.from), high: Math.sqrt(v2), order: 0, p: 0, dark: 0, squash: 0 }, 'bud');
         break;
       }
@@ -110,7 +110,7 @@ export class Room {
       }
       case 'latch': this.latches.push({ when: this.expr(d.when), sig: this.id(d.sig), on: false }); break;
       case 'warden': put(this.wardens, { x, y: b.y, w: b.w, sig: this.id(d.sig), phase: 0, t: 0, hx: x, side: 1, hits: 0, from: x, wave: -1 }, 'warden'); break;
-      case 'foe': put(this.foes, { def: d, sig: d.sig ? this.id(d.sig) : 0, x0: x, y0: b.y, x, y: b.y, vx: 0, vy: 0, dir: d.dir ?? 1, here: false, when: d.when ? this.expr(d.when) : null, hp: 0, state: 0, t: 0, stun: 0, root: 0, hit: 0, turn: 0 }, 'foe'); break;
+      case 'foe': put(this.foes, { def: d, sig: d.sig ? this.id(d.sig) : 0, x0: x, y0: b.y, x, y: b.y, vx: 0, vy: 0, dir: d.dir ?? 1, here: false, when: d.when ? this.expr(d.when) : null, hp: 0, state: 0, t: 0, stun: 0, root: 0, hit: 0, turn: 0, stop: 0 }, 'foe'); break;
       case 'thicket': put(this.thickets, { box: b, hp: 2, hard: !!d.hard, burn: 0 }, 'thicket'); break;
       case 'target': put(this.targets, { x, y, sig: this.id(d.sig), on: false, left: 0, hold: d.hold ?? 0 }, 'target'); break;
       case 'torch': put(this.torches, { x, y, sig: d.sig ? this.id(d.sig) : 0, on: !!d.on, left: 0, hold: d.hold ?? 0, r: d.r ?? 5.2, start: !!d.on }, 'torch'); break;
@@ -129,7 +129,7 @@ export class Room {
     for (const l of this.lifts) { l.u = 0; l.dir = 1; l.rest = 0; l.dx = l.dy = 0; this.placeLift(l); }
     for (const c of this.crates) { c.x = c.x0; c.y = c.y0; c.vx = c.vy = 0; c.ground = false; c.hung = false; }
     for (const o of this.ropes) { o.cut = false; this.crates[o.crate].hung = true; }
-    this.foes.forEach((f, i) => { f.x = f.x0; f.y = f.y0; f.vx = f.vy = 0; f.dir = f.def.dir ?? 1; f.hp = f.def.hp ?? FOE[f.def.kind].hp; f.here = !f.when; f.state = f.stun = f.root = f.hit = f.turn = 0; f.t = (i * 23) % 60; });
+    this.foes.forEach((f, i) => { f.x = f.x0; f.y = f.y0; f.vx = f.vy = 0; f.dir = f.def.dir ?? 1; f.hp = f.def.hp ?? FOE[f.def.kind].hp; f.here = !f.when; f.state = f.stun = f.root = f.hit = f.turn = f.stop = 0; f.t = (i * 23) % 60; });
     for (const t of this.thickets) { t.hp = 2; t.burn = 0; }
     for (const t of this.targets) { t.on = false; t.left = 0; }
     for (const t of this.torches) { t.on = t.start; t.left = 0; }

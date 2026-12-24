@@ -8,7 +8,7 @@
  * one picture. So movement feels like a game on one computer even at 150 ms.
  */
 import { BinReader, BinWriter } from '../../../platform/net/codec';
-import type { Ev, HeroId, SimEvent } from '../sim/defs';
+import { AIM, AIM_AT, KEY_MASK, type Ev, type HeroId, type SimEvent } from '../sim/defs';
 import type { World } from '../sim/world';
 
 const RING = 256;
@@ -36,9 +36,9 @@ export class Rollback {
   stats = { redone: 0, back: 0, skipped: 0 };
   onMismatch: (() => void) | null = null;
 
-  private mine = new Uint16Array(RING);
-  private theirs = new Uint16Array(RING);
-  private used = new Uint16Array(RING);
+  private mine = new Uint32Array(RING);
+  private theirs = new Uint32Array(RING);
+  private used = new Uint32Array(RING);
   private states: (Float64Array | null)[] = new Array(RING).fill(null);
   private events: Ev[][] = Array.from({ length: RING }, () => []);
   private fired = new Map<string, number>();
@@ -80,11 +80,18 @@ export class Rollback {
     return out;
   }
 
+  /** Play one more frame, look at it, and take it back: what the picture is about to show. */
+  peek(look: () => void) {
+    const w = this.world, s = w.save(), me = this.mine[this.frame % RING], other = this.guess(this.frame);
+    if (this.me === 0) w.step(me, other); else w.step(other, me);
+    look(); w.load(s); w.events.length = 0;
+  }
+
   /** My friend's keys for a frame, or the best guess. */
   private guess(f: number): number {
     if (f < this.sure) return this.theirs[f % RING];
-    // Holding on to movement is a good guess; power and reset presses are not repeated.
-    return this.sure > 0 ? this.theirs[(this.sure - 1) % RING] & 0b1010111111 : 0;
+    // Holding on to movement and aim is a good guess; power and reset presses are not repeated.
+    return this.sure > 0 ? this.theirs[(this.sure - 1) % RING] & GUESS : 0;
   }
 
   private play(f: number, out: Ev[], again: boolean) {
@@ -143,9 +150,9 @@ export class Rollback {
   private post() {
     const last = this.frame + DELAY; // keys known up to here (exclusive)
     const n = Math.min(MAX_KEYS, last - this.acked);
-    const b = new BinWriter(40 + n * 2);
+    const b = new BinWriter(40 + n * 3);
     b.u8(this.epoch & 255).u32(last).u32(this.sure).u32(this.frame).i8(clamp(this.lead)).u8(n);
-    for (let f = last - n; f < last; f++) b.u16(this.mine[f % RING]);
+    for (let f = last - n; f < last; f++) { const k = this.mine[f % RING]; b.u16(k & 65535).u8(k >>> 16); }
     let c = -1;
     for (const f of this.myChecks.keys()) c = Math.max(c, f);
     b.u32(c + 1).u32(c >= 0 ? this.myChecks.get(c)! : 0);
@@ -157,13 +164,13 @@ export class Rollback {
     const r = new BinReader(bytes);
     if (r.u8() !== (this.epoch & 255)) return;
     const last = r.u32(), ack = r.u32(), theirFrame = r.u32(), theirLead = r.i8(), n = r.u8();
-    if (n > MAX_KEYS || r.remaining < n * 2 + 8 || last > this.frame + RING / 2) return;
+    if (n > MAX_KEYS || r.remaining < n * 3 + 8 || last > this.frame + RING / 2) return;
     this.acked = Math.max(this.acked, Math.min(ack, this.frame + DELAY));
     this.theirLead = theirLead;
     const ahead = this.frame - (theirFrame + (pingMs / 2) * 0.06);
     this.lead += (ahead - this.lead) * 0.12;
     for (let f = last - n; f < last; f++) {
-      const k = r.u16() & 1023;
+      const k = (r.u16() | (r.u8() << 16)) & KEY_MASK;
       if (f !== this.sure) continue; // known already, or a hole that a later message fills
       const i = f % RING;
       this.theirs[i] = k;
@@ -175,6 +182,7 @@ export class Rollback {
   }
 }
 
+const GUESS = 0b1010111111 | AIM | (255 << AIM_AT);
 const clamp = (v: number) => Math.max(-100, Math.min(100, Math.round(v)));
 
 /** Short number that is (almost certainly) different for different states. */
