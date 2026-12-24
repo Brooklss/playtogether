@@ -58,6 +58,21 @@ const SFX: Record<string, Layer[]> = {
   fall: [{ wave: 'triangle', f0: 700, f1: 150, dur: 0.5, gain: 0.25 }],
   lever: [{ wave: 'square', f0: 220, dur: 0.05, gain: 0.15 }, { wave: 'square', f0: 330, dur: 0.06, gain: 0.15, delay: 0.07 }],
   boing: [{ wave: 'sine', f0: 180, f1: 720, dur: 0.3, gain: 0.35 }, { wave: 'triangle', f0: 360, f1: 1440, dur: 0.25, gain: 0.12 }],
+  // Crownbreakers
+  duelLight: [{ wave: 'noise', f0: 2200, f1: 300, dur: 0.09, gain: 0.45, filter: 'lowpass', q: 1.2 }, { wave: 'sine', f0: 190, f1: 80, dur: 0.08, gain: 0.35 }],
+  duelHeavy: [{ wave: 'noise', f0: 1500, f1: 110, dur: 0.22, gain: 0.6, filter: 'lowpass', q: 1.4 }, { wave: 'sine', f0: 130, f1: 42, dur: 0.24, gain: 0.6 }, { wave: 'square', f0: 240, f1: 90, dur: 0.06, gain: 0.08 }],
+  duelBlock: [{ wave: 'square', f0: 1100, f1: 700, dur: 0.05, gain: 0.12 }, { wave: 'noise', f0: 3200, dur: 0.08, gain: 0.22, filter: 'highpass', q: 1 }, { wave: 'sine', f0: 320, f1: 200, dur: 0.07, gain: 0.15 }],
+  duelWhoosh: [{ wave: 'noise', f0: 450, f1: 2400, dur: 0.14, gain: 0.14, filter: 'bandpass', q: 1.6, attack: 0.03 }],
+  duelSpecial: [{ wave: 'sawtooth', f0: 220, f1: 660, dur: 0.28, gain: 0.1 }, { wave: 'noise', f0: 1200, f1: 4200, dur: 0.32, gain: 0.22, filter: 'bandpass', q: 2 }, { wave: 'triangle', f0: 880, f1: 1320, dur: 0.2, gain: 0.08, delay: 0.06 }],
+  duelCrown: [{ wave: 'sine', f0: 110, f1: 55, dur: 1.1, gain: 0.55 }, { wave: 'triangle', f0: 440, f1: 880, dur: 0.6, gain: 0.16 }, { wave: 'triangle', f0: 660, f1: 1320, dur: 0.6, gain: 0.12, delay: 0.12 }, { wave: 'noise', f0: 600, f1: 5000, dur: 0.9, gain: 0.2, filter: 'bandpass', q: 1.2 }],
+  duelThrow: [{ wave: 'noise', f0: 700, f1: 140, dur: 0.26, gain: 0.4, filter: 'lowpass' }, { wave: 'sine', f0: 210, f1: 60, dur: 0.28, gain: 0.4 }],
+  duelThud: [{ wave: 'sine', f0: 95, f1: 32, dur: 0.38, gain: 0.6 }, { wave: 'noise', f0: 650, f1: 80, dur: 0.3, gain: 0.35, filter: 'lowpass' }],
+  duelShot: [{ wave: 'triangle', f0: 720, f1: 300, dur: 0.24, gain: 0.16 }, { wave: 'noise', f0: 900, f1: 2600, dur: 0.22, gain: 0.12, filter: 'bandpass', q: 2.5 }],
+  duelKo: [{ wave: 'sine', f0: 170, f1: 38, dur: 1.3, gain: 0.7 }, { wave: 'noise', f0: 2600, f1: 70, dur: 1.1, gain: 0.45, filter: 'lowpass' }, { wave: 'square', f0: 330, f1: 110, dur: 0.4, gain: 0.08 }],
+  duelBell: [{ wave: 'sine', f0: 660, dur: 1.5, gain: 0.3, attack: 0.004 }, { wave: 'sine', f0: 1694, dur: 0.9, gain: 0.12, attack: 0.004 }, { wave: 'triangle', f0: 990, dur: 1.2, gain: 0.09 }, { wave: 'noise', f0: 5000, dur: 0.05, gain: 0.12, filter: 'highpass' }],
+  duelFight: [{ wave: 'sawtooth', f0: 330, f1: 660, dur: 0.22, gain: 0.12 }, { wave: 'square', f0: 660, dur: 0.32, gain: 0.12, delay: 0.1 }, { wave: 'noise', f0: 900, f1: 3500, dur: 0.35, gain: 0.16, filter: 'bandpass', q: 1.2 }],
+  duelTimeUp: [{ wave: 'square', f0: 440, f1: 220, dur: 0.5, gain: 0.16 }, { wave: 'square', f0: 330, f1: 165, dur: 0.6, gain: 0.12, delay: 0.18 }],
+  duelReady: [{ wave: 'triangle', f0: 880, f1: 1760, dur: 0.2, gain: 0.16 }, { wave: 'sine', f0: 1760, f1: 2640, dur: 0.25, gain: 0.1, delay: 0.08 }],
 };
 
 export class AudioManager {

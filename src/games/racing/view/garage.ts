@@ -86,9 +86,11 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
       // The stage is the free part of the screen: keep the car in the middle of it.
       const r = stage.getBoundingClientRect();
       const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
-      const narrow = r.width < 60;
-      const cx = narrow ? 0 : ((r.left + r.width / 2) / w - 0.5) * 2, cy = narrow ? -0.45 : 0.06;
-      const fit = narrow ? 1 : Math.max(0.5, Math.min(1, r.width / w / 0.55));
+      // The stage is beside the panel on wide screens and above it on tall ones.
+      const free = r.width > 60 && r.height > 60;
+      const cx = free ? ((r.left + r.width / 2) / w - 0.5) * 2 : 0;
+      const cy = free ? ((r.top + r.height / 2) / h - 0.5) * 2 + 0.06 : 0.06;
+      const fit = free ? Math.max(0.35, Math.min(1, r.width / w / 0.55, r.height / h / 0.5)) : 1;
       camera.aspect = w / h;
       camera.fov = 34;
       const dist = (h > w ? 15.5 : 10.4) / fit;
