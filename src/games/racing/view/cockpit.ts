@@ -33,6 +33,8 @@ export interface CockpitFrame {
   steer: number;
   kmh: number;
   rpm: number;
+  /** Where this engine's red zone starts. */
+  redline: number;
   gear: number;
   reverse: boolean;
   boost: boolean;
@@ -41,7 +43,6 @@ export interface CockpitFrame {
   driftLevel: number;
 }
 
-const REDLINE = 7000, MAX_RPM = 8000;
 const SOFT = '#3b3d42', HARD = '#232529', LINING = '#66676b', METAL = '#8d9096', STITCH = '#7a7d84';
 
 /** Collects simple shapes into one mesh with a colour, roughness and metalness each. */
@@ -195,7 +196,7 @@ export class Cockpit {
     frame.add(back, HARD, 0.5);
     mesh(frame, mirror);
     this.root.add(mirror);
-    this.update({ steer: 0, kmh: 0, rpm: 900, gear: 1, reverse: false, boost: false, drift: 0, driftLevel: 0 }, 1);
+    this.update({ steer: 0, kmh: 0, rpm: 900, redline: 7000, gear: 1, reverse: false, boost: false, drift: 0, driftLevel: 0 }, 1);
   }
 
   /** Everything that doesn't move. */
@@ -283,11 +284,13 @@ export class Cockpit {
     // Redrawing the display is cheap but not free: 25 times a second is plenty.
     if ((this.wait -= dt) > 0) return;
     this.wait = 0.04;
-    const kmh = Math.round(f.kmh), rev = Math.round((Math.min(f.rpm, MAX_RPM) / MAX_RPM) * 120) / 120;
-    const key = `${kmh}|${rev}|${f.gear}|${f.reverse}|${f.boost}|${f.driftLevel}|${Math.round(f.drift * 40)}`;
+    // The scale ends a little above where this engine's red zone starts.
+    const top = Math.ceil(f.redline / 1000 + 0.4), max = top * 1000;
+    const kmh = Math.round(f.kmh), rev = Math.round((Math.min(f.rpm, max) / max) * 120) / 120;
+    const key = `${top}|${kmh}|${rev}|${f.gear}|${f.reverse}|${f.boost}|${f.driftLevel}|${Math.round(f.drift * 40)}`;
     if (key === this.lastDraw) return;
     this.lastDraw = key;
-    const g = this.g, W = 512, red = REDLINE / MAX_RPM;
+    const g = this.g, W = 512, red = f.redline / max;
     g.fillStyle = '#04060a';
     g.fillRect(0, 0, W, 208);
     // Rev bar.
@@ -300,9 +303,9 @@ export class Cockpit {
     g.textBaseline = 'alphabetic';
     g.textAlign = 'center';
     g.font = '600 15px system-ui, sans-serif';
-    for (let i = 0; i <= 8; i++) {
-      g.fillStyle = i >= REDLINE / 1000 ? '#ff6b6b' : '#8fa0b8';
-      g.fillText(String(i), 26 + (i / 8) * 460, 86);
+    for (let i = 0; i <= top; i += top > 10 ? 2 : 1) {
+      g.fillStyle = i >= f.redline / 1000 ? '#ff6b6b' : '#8fa0b8';
+      g.fillText(String(i), 26 + (i / top) * 460, 86);
     }
     g.fillStyle = rev > red ? '#ff5050' : '#ffffff';
     g.font = '800 92px system-ui, sans-serif';

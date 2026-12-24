@@ -159,6 +159,7 @@ export interface HudFrame {
   itemRoll: number;
   /** Forward speed, m/s. */
   speed: number;
+  gear: number;
   driftLevel: number;
   drifting: boolean;
   driftCharge: number;
@@ -194,8 +195,6 @@ export function formatTime(t: number) {
   return `${m}:${s.toFixed(2).padStart(5, '0')}`;
 }
 
-/** Speed (m/s) at which each gear runs out; the same steps as the engine sound. */
-const GEARS = [13, 21, 29, 37, 45, 62];
 /** The dial reads 0…DIAL_MAX km/h over a 240° sweep; red from DIAL_RED. */
 const DIAL_MAX = 420, DIAL_RED = 330, DIAL_R = 96, DIAL_C = [118, 112];
 const DRIFT_COLORS = ['#ffffff', '#4fc3ff', '#ff9f1c', '#c86bff'];
@@ -273,7 +272,6 @@ export class RaceHud {
   private lastItemKey = '';
   private rollTick = 0;
   private mapXf = { ox: 0, oz: 0, s: 1 };
-  private gearNow = 1;
   /** What is on screen now, so nothing is written to the page twice. */
   private shown: Record<string, string | number | boolean> = {};
 
@@ -361,11 +359,7 @@ export class RaceHud {
     const kmh = Math.round(Math.abs(f.speed) * SPEEDO);
     this.put('kmh', kmh, (v) => (this.speedNum.textContent = String(v)));
     this.put('arc', Math.round(Math.min(100, (kmh / DIAL_MAX) * 100) * 2) / 2, (v) => this.speedArc.setAttribute('stroke-dasharray', `${v} 100`));
-    // Change up a little late and down a little early, like the engine note.
-    const v = Math.abs(f.speed);
-    if (this.gearNow < 6 && v > GEARS[this.gearNow - 1] * 1.02) this.gearNow++;
-    else if (this.gearNow > 1 && v < GEARS[this.gearNow - 2] * 0.82) this.gearNow--;
-    this.put('gear', f.speed < -0.3 ? 'R' : kmh < 1 ? 'N' : String(this.gearNow), (g) => (this.gear.textContent = g));
+    this.put('gear', f.speed < -0.3 ? 'R' : kmh < 1 ? 'N' : String(f.gear), (g) => (this.gear.textContent = g));
     this.put('hot', f.boosting, (b) => { this.speed.classList.toggle('hot', b); this.boost.classList.toggle('on', b); });
 
     this.put('drifting', f.drifting, (d) => this.driftBox.classList.toggle('on', d));
