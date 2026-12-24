@@ -378,6 +378,8 @@ export class RacingGame implements GameInstance {
     if (this.setup?.raceId !== setup.raceId) this.loadedPeers.clear();
     this.setup = setup;
     const loading = this.ctx.loading;
+    // Only the cars on this grid; after a rematch usually nothing is missing.
+    const loadBodies = async (progress?: (f: number) => void) => { this.cars = await loadCars(this.ctx.assets, setup.slots.map((s) => buildFor(s.style, s.index)), progress, this.cars); };
     try {
       if (!sameMap) {
         loading.show(mapById(setup.mapId)?.name ?? 'Loading track');
@@ -387,7 +389,7 @@ export class RacingGame implements GameInstance {
         this.disposeRace();
         this.ctx.render.hold = true;
         loading.progress(0.08, 'Loading cars');
-        this.cars ??= await loadCars(this.ctx.assets, (f) => loading.progress(0.08 + f * 0.1, 'Loading cars'));
+        await loadBodies((f) => loading.progress(0.08 + f * 0.1, 'Loading cars'));
         if (token !== this.loadToken) return;
         loading.progress(0.2, 'Shaping the landscape');
         await tick();
@@ -402,6 +404,8 @@ export class RacingGame implements GameInstance {
         if (token !== this.loadToken) return;
         this.hud.buildMinimap(track);
       } else {
+        await loadBodies();
+        if (token !== this.loadToken) return;
         for (const v of this.carViews) v.dispose();
         this.carViews = [];
       }

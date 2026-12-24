@@ -26,6 +26,12 @@ export interface CockpitShape {
   /** Roof lining height, and height / half width of the bottom edge of the side windows. */
   roof: number;
   belt: [number, number];
+  /** Inside of the shell: height of the floor, front and back wall. */
+  tub?: [number, number, number];
+  /** No back seats. */
+  twoSeats?: boolean;
+  /** Single-seater: no doors, dashboard or roof; the display sits in the steering wheel. */
+  open?: boolean;
 }
 
 export interface CockpitFrame {
@@ -110,7 +116,8 @@ export class Cockpit {
       parent.add(m);
     };
 
-    this.shell(s, accent, (p) => mesh(p, this.root));
+    if (s.open) this.openShell(s, (p) => mesh(p, this.root));
+    else this.shell(s, accent, (p) => mesh(p, this.root));
 
     // Steering wheel: tilted towards the driver, slightly flat at the bottom.
     const hub: V3 = [s.eye[0], s.dash - 0.17, s.eye[2] + 0.45];
@@ -148,9 +155,17 @@ export class Cockpit {
     const screenMat = new THREE.MeshBasicMaterial({ map: this.tex, color: new THREE.Color().setScalar(night ? 0.55 : 0.95) });
     const screenGeo = new THREE.PlaneGeometry(0.235, 0.0955);
     const screen = new THREE.Mesh(screenGeo, screenMat);
-    screen.position.set(s.eye[0], s.dash + 0.047, s.eye[2] + 0.645);
-    screen.rotation.set(0.2, Math.PI, 0, 'YXZ');
-    this.root.add(screen);
+    if (s.open) {
+      // On the steering wheel itself, as in every single-seater.
+      screen.position.set(0, 0.012, -0.034);
+      screen.rotation.y = Math.PI;
+      screen.scale.setScalar(0.82);
+      column.add(screen);
+    } else {
+      screen.position.set(s.eye[0], s.dash + 0.047, s.eye[2] + 0.645);
+      screen.rotation.set(0.2, Math.PI, 0, 'YXZ');
+      this.root.add(screen);
+    }
     this.owned.push(this.tex, screenMat, screenGeo);
 
     // Mirror: bent a little so it shows a wide strip of the live surroundings.
@@ -175,11 +190,12 @@ export class Cockpit {
     const glassMat = extend(core, new THREE.MeshStandardMaterial({ color: 0xc9ced6, metalness: 1, roughness: 0, envMap: env }), 'car-mirror', (sh) => useLiveReflections(sh, look));
     const glass = new THREE.Mesh(glassGeo, glassMat);
     mirror.add(glass);
+    mirror.visible = !s.open;
     this.owned.push(glassGeo, glassMat);
-    const wingGeo = new THREE.SphereGeometry(1, 24, 8, 0, Math.PI * 2, 0, 0.5).rotateX(-Math.PI / 2).scale(0.235, 0.14, 0.35);
+    const wingGeo = new THREE.SphereGeometry(1, 24, 8, 0, Math.PI * 2, 0, 0.5).rotateX(-Math.PI / 2).scale(s.open ? 0.125 : 0.235, s.open ? 0.062 : 0.14, s.open ? 0.2 : 0.35);
     this.owned.push(wingGeo);
     for (const k of [1, -1]) {
-      const at = new THREE.Vector3(k * s.wing[0], s.wing[1], s.wing[2] + 0.232);
+      const at = new THREE.Vector3(k * s.wing[0], s.wing[1], s.wing[2] + (s.open ? 0.124 : 0.232));
       const m = new THREE.Mesh(wingGeo, glassMat);
       m.position.copy(at);
       m.rotation.y = k * 0.1;
@@ -197,6 +213,22 @@ export class Cockpit {
     mesh(frame, mirror);
     this.root.add(mirror);
     this.update({ steer: 0, kmh: 0, rpm: 900, redline: 7000, gear: 1, reverse: false, boost: false, drift: 0, driftLevel: 0 }, 1);
+  }
+
+  /** The rim of a single-seater's cockpit: padding, side switches and the tub around your legs. */
+  private openShell(s: CockpitShape, done: (p: Parts) => void) {
+    const p = new Parts(), [by, bx] = s.belt, [, , ez] = s.eye;
+    for (const k of [1, -1]) {
+      p.add(tube([[k * (bx - 0.1), by + 0.03, ez + 0.66], [k * (bx - 0.02), by + 0.03, ez + 0.42], [k * bx, by + 0.02, ez + 0.1], [k * bx, by, ez - 0.3]], 0.026), SOFT, 0.92);
+      p.add(loft([[k * (bx - 0.015), by + 0.02], [k * (bx - 0.02), by - 0.12], [k * (bx - 0.03), by - 0.4]].map(([x, y]): V3[] => [[x - k * 0.08, y, ez + 0.66], [x, y, ez + 0.35], [x, y, ez - 0.35]])), HARD, 0.8);
+      for (let i = 0; i < 3; i++) p.add(new THREE.CylinderGeometry(0.008, 0.008, 0.012, 12), ['#c8141e', '#d9a520', '#2f7be0'][i], 0.4, 0, [k * (bx - 0.032), by - 0.05, ez + 0.34 - i * 0.045], [0, 0, Math.PI / 2]);
+    }
+    p.add(new THREE.PlaneGeometry(bx * 2, 0.5), '#08080a', 1, 0, [0, by - 0.22, ez + 0.68], [0, Math.PI, 0]);
+    p.add(new THREE.PlaneGeometry(bx * 2, 1.2), '#08080a', 1, 0, [0, by - 0.4, ez + 0.1], [-Math.PI / 2, 0, 0]);
+    // Grips and body of the wheel, behind the display.
+    const hub: V3 = [s.eye[0], s.dash - 0.17, ez + 0.45];
+    p.add(new THREE.BoxGeometry(0.2, 0.1, 0.03), HARD, 0.45, 0.1, [hub[0], hub[1] + 0.012, hub[2] + 0.004], [0.36, 0, 0]);
+    done(p);
   }
 
   /** Everything that doesn't move. */

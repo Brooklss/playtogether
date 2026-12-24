@@ -5,11 +5,12 @@
  */
 import * as THREE from 'three';
 import type { LookPreviewFactory } from '../../../platform/types';
-import { CarModel, loadCars } from './cars';
+import { CarModel, bodyOf, loadCars } from './cars';
 import { Look } from './shading';
 
 export const createPreview: LookPreviewFactory = async ({ render: core, assets, stage }) => {
-  const cars = await loadCars(assets);
+  // The car on the turntable loads first; the others follow while you look at it.
+  const cars = await loadCars(assets, []);
   const look = new Look();
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0a0d14);
@@ -45,6 +46,7 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
 
   let model: CarModel | null = null;
   let shown = '';
+  let wanted: [number, string] | null = null, gone = false;
   let fire = 0;
   let angle = 0.9, spin = 0.32, tilt = 0.2;
   let dragging = false, lastX = 0, lastY = 0, idle = 0;
@@ -68,10 +70,21 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
   core.renderer.toneMappingExposure = 1;
   core.setView(scene, camera);
 
-  return {
-    set(packed, color) {
+  const show = {
+    set(packed: number, color: string) {
       const key = `${packed}|${color}`;
       if (key === shown) return;
+      if (!cars.bodies[bodyOf(packed)]) {
+        // Still on its way: show it as soon as it is here, unless another was picked meanwhile.
+        wanted = [packed, color];
+        void loadCars(assets, [packed], undefined, cars).then(() => {
+          if (gone) return;
+          if (wanted?.[0] === packed && wanted[1] === color) { wanted = null; show.set(packed, color); }
+          void loadCars(assets, null, undefined, cars).catch(() => {});
+        }, (e) => console.warn('[garage]', e));
+        return;
+      }
+      wanted = null;
       // Whatever changed, show it burning for a moment.
       if (shown) fire = 1.6;
       shown = key;
@@ -81,7 +94,7 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
       model.setBeams(false);
       turntable.add(model.root);
     },
-    update(dt) {
+    update(dt: number) {
       dt = Math.min(dt, 0.05);
       // The stage is the free part of the screen: keep the car in the middle of it.
       const r = stage.getBoundingClientRect();
@@ -123,6 +136,7 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
       }
     },
     dispose() {
+      gone = true;
       stage.removeEventListener('pointerdown', down);
       stage.removeEventListener('pointermove', move);
       stage.removeEventListener('pointerup', up);
@@ -133,4 +147,5 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
       core.finish = null;
     },
   };
+  return show;
 };

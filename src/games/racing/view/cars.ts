@@ -1,6 +1,6 @@
 /**
- * The cars you see: two detailed 3D bodies (built by scripts/build-racing-cars.mjs)
- * turned into five looks, with physically based metallic paint under a clear
+ * The cars you see: five detailed 3D bodies (built by scripts/build-racing-cars.mjs
+ * and scripts/build-own-racing-cars.mjs) turned into eight looks, with physically based metallic paint under a clear
  * coat, tinted glass, working lights, and bodywork that dents and scratches
  * where it was actually hit.
  */
@@ -13,7 +13,7 @@ import { NOISE, REFLECT_LAYER, extend, swap, useLiveReflections, type Look, type
 import { CAR_STYLES, FLAMES, GLOW_COLORS, RIM_COLORS, unpackBuild, type CarStyle } from '../config/cars';
 
 type V3 = [number, number, number];
-type BodyId = 'coupe' | 'rally';
+type BodyId = CarStyle['body'];
 type Part = 'paint' | 'glass' | 'trim' | 'wheel';
 
 export { CAR_STYLES, type CarStyle };
@@ -23,6 +23,9 @@ interface Anchors { heads: V3[]; tails: V3[]; exhausts: V3[]; half: [number, num
 const ANCHORS: Record<BodyId, Anchors> = {
   coupe: { heads: [[0.72, 0.66, 1.92], [-0.72, 0.66, 1.92]], tails: [[0.68, 0.84, -2.2], [-0.68, 0.84, -2.2]], exhausts: [[0.12, 0.31, -2.32], [0, 0.31, -2.32], [-0.12, 0.31, -2.32]], half: [0.98, 2.3], roof: 1.24 },
   rally: { heads: [[0.62, 0.68, 2.12], [-0.62, 0.68, 2.12]], tails: [[0.66, 0.86, -2.16], [-0.66, 0.86, -2.16]], exhausts: [[0.5, 0.3, -2.3], [-0.5, 0.3, -2.3]], half: [0.9, 2.2], roof: 1.45 },
+  muscle: { heads: [[0.58, 0.665, 2.36], [-0.58, 0.665, 2.36]], tails: [[0.5, 0.775, -2.42], [-0.5, 0.775, -2.42]], exhausts: [[0.46, 0.255, -2.47], [-0.46, 0.255, -2.47]], half: [0.97, 2.43], roof: 1.34 },
+  pickup: { heads: [[0.65, 1.03, 2.3], [-0.65, 1.03, 2.3]], tails: [[0.81, 1.02, -2.43], [-0.81, 1.02, -2.43]], exhausts: [[0.5, 2.09, -0.97], [-0.5, 2.09, -0.97]], half: [1.02, 2.45], roof: 1.95 },
+  formula: { heads: [[0.115, 0.38, 2.0], [-0.115, 0.38, 2.0]], tails: [[0, 0.33, -2.22]], exhausts: [[0, 0.532, -2.24]], half: [0.95, 2.45], roof: 1.05 },
 };
 
 /** Where cameras are mounted on each body, and what the cabin has to fit into. */
@@ -30,6 +33,9 @@ export interface Mounts { bonnet: V3; bumper: V3; rear: V3; cabin: CockpitShape 
 const MOUNTS: Record<BodyId, Mounts> = {
   coupe: { bonnet: [0, 1.14, 0.98], bumper: [0, 0.6, 2.56], rear: [0, 0.98, -2.5], cabin: { eye: [0.35, 1.05, -0.03], base: [0.7, 0.85, 1.12], pillar: [0.83, 0.88, 0.86], top: [0.62, 1.17, 0.42], wing: [1.03, 0.92, 0.64], dash: 0.86, roof: 1.21, belt: [0.9, 0.84] } },
   rally: { bonnet: [0, 1.24, 0.94], bumper: [0, 0.66, 2.52], rear: [0, 1.12, -2.45], cabin: { eye: [0.35, 1.23, -0.05], base: [0.75, 1.02, 1.05], pillar: [0.84, 1.02, 0.88], top: [0.68, 1.4, 0.45], wing: [1.03, 1.09, 0.72], dash: 1.03, roof: 1.45, belt: [1.0, 0.84] } },
+  muscle: { bonnet: [0, 1.4, 0.62], bumper: [0, 0.6, 2.64], rear: [0, 1.12, -2.55], cabin: { eye: [0.35, 1.125, -0.1], base: [0.72, 0.965, 0.84], pillar: [0.75, 0.975, 0.72], top: [0.58, 1.235, 0.28], wing: [1.0, 1.0, 0.56], dash: 0.965, roof: 1.3, belt: [0.965, 0.83], tub: [0.24, 0.9, -1.2] } },
+  pickup: { bonnet: [0, 1.6, 1.25], bumper: [0, 1.0, 2.66], rear: [0, 1.5, -2.6], cabin: { eye: [0.38, 1.6, -0.02], base: [0.77, 1.32, 1.02], pillar: [0.8, 1.33, 0.9], top: [0.67, 1.755, 0.46], wing: [1.045, 1.42, 0.78], dash: 1.33, roof: 1.84, belt: [1.33, 0.86], tub: [0.62, 1.0, -0.66], twoSeats: true } },
+  formula: { bonnet: [0, 1.16, -0.34], bumper: [0, 0.46, 2.0], rear: [0, 1.12, -2.45], cabin: { eye: [0, 0.8, -0.03], base: [0.3, 0.66, 0.6], pillar: [0.3, 0.66, 0.5], top: [0.2, 0.93, 0.4], wing: [0.52, 0.735, 0.44], dash: 0.78, roof: 1, belt: [0.62, 0.26], open: true } },
 };
 
 /** Second colour of two-tone cars. */
@@ -60,8 +66,10 @@ export const accentFor = (color: string) => ACCENTS[color.toLowerCase()] ?? '#10
 /** Bolt-on parts for one body: their mesh and where the rocket nozzles end. */
 interface Addon { trim: THREE.BufferGeometry | null; nozzles: { at: V3; size: number }[] }
 
+interface Body { geo: Record<Part, THREE.BufferGeometry[]>; wheels: V3[]; radius: number; /** Width of the front and rear wheels against the model. */ wide?: [number, number]; /** Where the rim is when the wheel spins too fast to see: how far out, and its radius. */ disc?: [number, number]; top: (x: number, z: number) => number }
 export interface CarAssets {
-  bodies: Record<BodyId, { geo: Record<Part, THREE.BufferGeometry[]>; wheels: V3[]; radius: number; top: (x: number, z: number) => number }>;
+  /** Filled as cars are needed (see loadCars). */
+  bodies: Partial<Record<BodyId, Body>>;
   kits: Record<CarStyle['kit'], { paint: THREE.BufferGeometry | null; trim: THREE.BufferGeometry | null }>;
   addons: Map<string, Addon>;
 }
@@ -116,10 +124,18 @@ function unpack(mesh: THREE.Mesh): THREE.BufferGeometry {
   return out;
 }
 
-export async function loadCars(assets: AssetLoader, onProgress?: (f: number) => void): Promise<CarAssets> {
-  const ids: BodyId[] = ['coupe', 'rally'];
+/** Which body a build needs. */
+export const bodyOf = (packed: number): BodyId => (CAR_STYLES[unpackBuild(packed).car] ?? CAR_STYLES[0]).body;
+
+/**
+ * Load the bodies that `builds` need (all of them by default). Pass what was
+ * loaded before as `into`: only missing ones are fetched.
+ */
+export async function loadCars(assets: AssetLoader, builds: number[] | null = null, onProgress?: (f: number) => void, into?: CarAssets | null): Promise<CarAssets> {
+  const cars: CarAssets = into ?? { bodies: {}, kits: { none: { paint: null, trim: null }, gt: gtKit(), rally: rallyKit(), stock: stockKit() }, addons: new Map() };
+  const ids = [...new Set(builds ? builds.map(bodyOf) : CAR_STYLES.map((c) => c.body))].filter((id) => !cars.bodies[id]);
   let done = 0;
-  const load = async (id: BodyId) => {
+  const load = async (id: BodyId): Promise<Body> => {
     const url = `racing/cars/${id}.glb`;
     // Phones on weak connections: give each file a few chances.
     let gltf;
@@ -136,16 +152,16 @@ export async function loadCars(assets: AssetLoader, onProgress?: (f: number) => 
     const scene = gltf.scene;
     scene.updateMatrixWorld(true);
     const geo: Record<Part, THREE.BufferGeometry[]> = { paint: [], glass: [], trim: [], wheel: [] };
-    let info: { wheels: V3[]; radius: number } | null = null;
+    let info: { wheels: V3[]; radius: number; wide?: [number, number]; disc?: [number, number] } | null = null;
     scene.traverse((o) => {
       if (o.userData.wheels) info = o.userData as typeof info;
       const m = /^(paint|glass|trim|wheel)(\d)$/.exec(o.name);
       if (m && (o as THREE.Mesh).isMesh) geo[m[1] as Part][Number(m[2])] = unpack(o as THREE.Mesh);
     });
-    return { geo, wheels: info!.wheels, radius: info!.radius, top: heightMap([geo.paint[0], geo.trim[0]].filter(Boolean)) };
+    return { geo, wheels: info!.wheels, radius: info!.radius, wide: info!.wide, disc: info!.disc, top: heightMap([geo.paint[0], geo.trim[0]].filter(Boolean)) };
   };
-  const [coupe, rally] = await Promise.all(ids.map(load));
-  return { bodies: { coupe, rally }, kits: { none: { paint: null, trim: null }, gt: gtKit(), rally: rallyKit(), stock: stockKit() }, addons: new Map() };
+  await Promise.all(ids.map(async (id) => { cars.bodies[id] = await load(id); }));
+  return cars;
 }
 
 // ------------------------------------------------------------------ race kits
@@ -182,7 +198,7 @@ function cabinFor(body: BodyId, color: string): THREE.BufferGeometry {
   let g = cabins.get(key);
   if (!g) {
     const k = new Kit(), shape = MOUNTS[body].cabin, team = new THREE.Color(paintFor(color));
-    if (body === 'rally') buildSaloon(k, shape, team);
+    if (body !== 'coupe' && !shape.open) buildSaloon(k, shape, team);
     buildDriver(k, shape, team);
     cabins.set(key, (g = k.build()));
   }
@@ -281,9 +297,9 @@ function addonFor(assets: CarAssets, body: BodyId, rockets: number, wing: number
   const known = assets.addons.get(key);
   if (known) return known;
   const k = new Kit(), nozzles: Addon['nozzles'] = [];
-  const A = ANCHORS[body], top = assets.bodies[body].top;
-  // Saloons carry rockets on the roof, open cars on the engine cover.
-  const mz = body === 'rally' ? -0.18 : -1.38;
+  const A = ANCHORS[body], top = assets.bodies[body]!.top;
+  // Saloons carry rockets on the roof, open cars on the engine cover, the pickup in its bed.
+  const mz = { coupe: -1.38, rally: -0.18, muscle: -0.3, pickup: -1.55, formula: -0.95 }[body];
   const deck = (x: number, half: number) => Math.max(top(x, mz + half), top(x, mz), top(x, mz - half));
   let used = false;
   if (rockets === 1) {
@@ -357,6 +373,9 @@ function underglow() {
 
 export const MAX_HITS = 8;
 
+const KINDS: BodyId[] = ['coupe', 'rally', 'muscle', 'pickup', 'formula'];
+const LIFT: Record<BodyId, number> = { coupe: 0, rally: 0, muscle: -0.06, pickup: 0.33, formula: -0.38 };
+
 /** Per-car shader values. */
 interface CarUniforms {
   uHits: { value: THREE.Vector4[] };
@@ -368,8 +387,11 @@ interface CarUniforms {
   uCrush: { value: THREE.Vector4 };
   /** 1 = that part has come off (see PART_OF). */
   uGone: { value: number[] };
-  /** Which body this is (0 coupe, 1 rally). */
+  /** Which body this is (see KINDS), and how much higher its flanks are than on the first two. */
   uKind: { value: number };
+  uLift: { value: number };
+  uPartLo: { value: THREE.Vector3[] };
+  uPartHi: { value: THREE.Vector3[] };
   /** Draw only this part (one that is flying off); -1 = the whole car. */
   uPart: { value: number };
 }
@@ -380,15 +402,52 @@ export const PARTS = 6;
 const PART_AT: Record<BodyId, V3[]> = {
   coupe: [[0, 0.4, 2.15], [0, 0.74, 1.75], [0, 0.45, -2.1], [1.04, 0.92, 0.65], [-1.04, 0.92, 0.65], [0, 0.98, -1.5]],
   rally: [[0, 0.45, 2.2], [0, 0.96, 1.6], [0, 0.48, -2.1], [1.04, 1.08, 0.72], [-1.04, 1.08, 0.72], [0, 1.15, -1.95]],
+  muscle: [[0, 0.4, 2.3], [0, 0.9, 1.6], [0, 0.45, -2.3], [1, 1, 0.56], [-1, 1, 0.56], [0, 1.0, -2.1]],
+  pickup: [[0, 0.8, 2.25], [0, 1.3, 1.6], [0, 0.75, -2.3], [1.04, 1.42, 0.78], [-1.04, 1.42, 0.78], [0, 1.1, -2.38]],
+  formula: [[0, 0.22, 2.25], [0, 0.85, -0.7], [0, 0.4, -2.0], [0.52, 0.735, 0.44], [-0.52, 0.735, 0.44], [0, 0.8, -2.15]],
+};
+/** The space each part takes up, as [smallest, largest] corner; x counts from the middle to either side. */
+const FAR = 9;
+const PART_BOX: Record<BodyId, [V3, V3][]> = {
+  coupe: [[[0, -1, 1.92], [FAR, 0.55, FAR]], [[0, 0.66, 1.24], [0.6, FAR, 2.2]], [[0, -1, -FAR], [FAR, 0.6, -1.95]], [[0.94, 0.79, 0.3], [FAR, FAR, 1.15]], [[0.94, 0.79, 0.3], [FAR, FAR, 1.15]], [[0, 0.8, -2.0], [0.5, FAR, -1.1]]],
+  rally: [[[0, -1, 1.98], [FAR, 0.66, FAR]], [[0, 0.8, 1.14], [0.6, FAR, 2.08]], [[0, -1, -FAR], [FAR, 0.68, -1.95]], [[0.965, 0.9, 0.3], [FAR, FAR, 1.15]], [[0.965, 0.9, 0.3], [FAR, FAR, 1.15]], [[0, 1.0, -FAR], [FAR, FAR, -1.72]]],
+  muscle: [[[0, -1, 2.16], [FAR, 0.55, FAR]], [[0, 0.82, 1.0], [0.6, FAR, 2.24]], [[0, -1, -FAR], [FAR, 0.64, -2.1]], [[0.9, 0.93, 0.4], [FAR, FAR, 0.75]], [[0.9, 0.93, 0.4], [FAR, FAR, 0.75]], [[0, 0.93, -FAR], [0.66, FAR, -1.62]]],
+  pickup: [[[0, -1, 2.05], [FAR, 0.92, FAR]], [[0, 1.18, 1.04], [0.64, FAR, 2.16]], [[0, -1, -FAR], [FAR, 0.9, -2.1]], [[0.93, 1.28, 0.65], [FAR, FAR, 0.92]], [[0.93, 1.28, 0.65], [FAR, FAR, 0.92]], [[0, 0.9, -FAR], [0.72, FAR, -2.3]]],
+  formula: [[[0, -1, 1.95], [FAR, 0.6, FAR]], [[0, 0.72, -1.3], [0.25, FAR, -0.25]], [[0, -1, -FAR], [FAR, 0.5, -1.7]], [[0.43, 0.69, 0.34], [FAR, FAR, 0.52]], [[0.43, 0.69, 0.34], [FAR, FAR, 0.52]], [[0, 0.5, -FAR], [FAR, FAR, -1.8]]],
 };
 const PART_OF = /* glsl */ `
-  float partOf(vec3 p, float k) {
-    if (abs(p.x) > mix(0.94, 0.965, k) && p.y > mix(0.79, 0.9, k) && p.z > 0.3 && p.z < 1.15) return p.x > 0.0 ? 3.0 : 4.0;
-    if (p.z > mix(1.92, 1.98, k) && p.y < mix(0.55, 0.66, k)) return 0.0;
-    if (p.z > mix(1.24, 1.14, k) && p.z < mix(2.2, 2.08, k) && p.y > mix(0.66, 0.8, k) && abs(p.x) < 0.6) return 1.0;
-    if (p.z < -1.95 && p.y < mix(0.6, 0.68, k)) return 2.0;
-    if (k > 0.5 ? (p.y > 1.0 && p.z < -1.72) : (p.y > 0.8 && p.z < -1.1 && p.z > -2.0 && abs(p.x) < 0.5)) return 5.0;
+  uniform vec3 uPartLo[${PARTS}], uPartHi[${PARTS}];
+  bool within(vec3 p, int i) { return all(greaterThan(p, uPartLo[i])) && all(lessThan(p, uPartHi[i])); }
+  float partOf(vec3 p) {
+    vec3 q = vec3(abs(p.x), p.yz);
+    if (within(q, 3)) return p.x > 0.0 ? 3.0 : 4.0;
+    if (within(q, 0)) return 0.0;
+    if (within(q, 1)) return 1.0;
+    if (within(q, 2)) return 2.0;
+    if (within(q, 5)) return 5.0;
     return -1.0;
+  }`;
+/** Gaps between panels of the bodies that don't have them in their shape: distance to the nearest one. */
+const SEAMS = /* glsl */ `
+  float frame(vec2 p, vec2 c, vec2 h, float r) { vec2 d = abs(p - c) - h + r; return abs(length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r); }
+  float seams(vec3 p, float k) {
+    float ax = abs(p.x), d = 1.0;
+    if (k < 1.5) return d;
+    if (k < 2.5) {
+      if (ax > 0.7 && p.y < 0.97) d = min(frame(p.zy, vec2(-0.02, 0.635), vec2(0.66, 0.375), 0.07), abs(p.z + 1.62 + (p.y - 0.8) * 0.4) + step(p.y, 0.62));
+      if (p.y > 0.82 && ax < 0.75) d = min(d, p.z > 0.5 ? frame(p.xz, vec2(0.0, 1.62), vec2(0.6, 0.62), 0.05) : p.z < -1.5 ? frame(p.xz, vec2(0.0, -1.94), vec2(0.66, 0.32), 0.06) : 1.0);
+      if (p.y < 0.6 && ax > 0.6) d = min(d, min(abs(p.z - 2.16), abs(p.z + 2.1)));
+    } else if (k < 3.5) {
+      if (ax > 0.7 && p.y < 1.33) d = min(frame(p.zy, vec2(0.46, 1.02), vec2(0.42, 0.44), 0.06), frame(p.zy, vec2(-0.31, 1.02), vec2(0.35, 0.44), 0.06));
+      if (p.y > 1.15 && p.z > 0.9 && ax < 0.76) d = min(d, frame(p.xz, vec2(0.0, 1.6), vec2(0.64, 0.56), 0.05));
+      if (p.y < 1.36) d = min(d, abs(p.z + 0.78));
+      if (p.z < -2.3) d = min(d, frame(p.xy, vec2(0.0, 1.1), vec2(0.72, 0.18), 0.03));
+    } else {
+      d = p.y < 0.66 ? abs(p.z - 1.95) : 1.0;
+      if (p.y > 0.6 && ax < 0.3 && p.z < -0.3) d = min(d, abs(p.z + 1.3));
+      if (ax > 0.3 && ax < 0.8 && p.z < 0.4 && p.z > -1.7) d = min(d, min(abs(p.z + 0.35 + ax * 0.3), abs(p.z + 1.1)));
+    }
+    return d;
   }`;
 
 /** Vertices near a hit are pushed inwards and crumpled. */
@@ -457,7 +516,7 @@ function paintMaterial(core: RenderCore, look: Look, u: CarUniforms, style: CarS
     s.uniforms.uAccent = accent;
     s.uniforms.uLivery = { value: style.livery };
     s.uniforms.uFlake = { value: style.flake };
-    s.fragmentShader = swap(s.fragmentShader, 'uniform vec3 diffuse;', /* glsl */ `uniform vec3 diffuse; uniform vec3 uAccent; uniform float uLivery; uniform float uFlake; uniform float uGone[${PARTS}]; uniform float uKind, uPart; float gWear, gDust; ${PART_OF}
+    s.fragmentShader = swap(s.fragmentShader, 'uniform vec3 diffuse;', /* glsl */ `uniform vec3 diffuse; uniform vec3 uAccent; uniform float uLivery; uniform float uFlake; uniform float uGone[${PARTS}]; uniform float uKind, uPart, uLift; float gWear, gDust, gSeam; ${PART_OF} ${SEAMS}
       float seg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)); }
       /** Distance to the strokes of a painted "27", in metres around its middle. */
       float raceNumber(vec2 p) {
@@ -469,17 +528,18 @@ function paintMaterial(core: RenderCore, look: Look, u: CarUniforms, style: CarS
       }`);
     s.fragmentShader = swap(s.fragmentShader, '#include <color_fragment>', /* glsl */ `
       {
-        float part = partOf(vBody, uKind);
+        float part = partOf(vBody);
         if (uPart > -0.5 ? abs(part - uPart) > 0.5 : (part > -0.5 && uGone[int(part + 0.5)] > 0.5)) discard;
+        vec3 lb = vec3(vBody.x, vBody.y - uLift, vBody.z);
         float accent = 0.0;
         if (uLivery > 1.5) {
-          float line = 0.56 + vBody.z * 0.055 + 0.05 * smoothstep(-1.8, 1.8, vBody.z);
-          float w = fwidth(vBody.y - line) + 1e-4;
-          accent = 1.0 - smoothstep(-w, w, vBody.y - line);
-          float pin = abs(vBody.y - line - 0.045);
+          float line = 0.56 + lb.z * 0.055 + 0.05 * smoothstep(-1.8, 1.8, lb.z);
+          float w = fwidth(lb.y - line) + 1e-4;
+          accent = 1.0 - smoothstep(-w, w, lb.y - line);
+          float pin = abs(lb.y - line - 0.045);
           accent = max(accent, 1.0 - smoothstep(0.008 - w, 0.008 + w, pin));
         } else if (uLivery > 0.5) {
-          float ax = abs(vBody.x), w = fwidth(vBody.x) + 1e-4;
+          float ax = abs(lb.x), w = fwidth(lb.x) + 1e-4;
           accent = smoothstep(0.055 - w, 0.055 + w, ax) * (1.0 - smoothstep(0.27 - w, 0.27 + w, ax));
           accent = max(accent, smoothstep(0.30 - w, 0.30 + w, ax) * (1.0 - smoothstep(0.318 - w, 0.318 + w, ax)));
           accent *= step(0.45, vBody.y);
@@ -488,17 +548,17 @@ function paintMaterial(core: RenderCore, look: Look, u: CarUniforms, style: CarS
         if (uLivery > 2.5) {
           // Stock car: a sweep that widens towards the tail, an off-centre
           // stripe over the top, and number roundels on doors and roof.
-          float side = step(0.6, abs(vBody.x)) * step(vBody.y, 1.0), top = step(0.86, vBody.y) * step(abs(vBody.x), 0.78);
-          float back = smoothstep(2.0, -2.1, vBody.z);
+          float side = step(0.6, abs(lb.x)) * step(lb.y, 1.0), top = step(0.86, lb.y) * step(abs(lb.x), 0.78);
+          float back = smoothstep(2.0, -2.1, lb.z);
           float mid = 0.4 + 0.24 * back, wide = mix(0.02, 0.17, back * back);
-          float dy = abs(vBody.y - mid), w = fwidth(vBody.y) + 1e-4;
+          float dy = abs(lb.y - mid), w = fwidth(lb.y) + 1e-4;
           float sweep = (1.0 - smoothstep(wide - w, wide + w, dy)) + (1.0 - smoothstep(0.011 - w, 0.011 + w, abs(dy - wide - 0.045)));
-          float wx = fwidth(vBody.x) + 1e-4;
-          float stripe = smoothstep(0.2 - wx, 0.2 + wx, vBody.x) * (1.0 - smoothstep(0.44 - wx, 0.44 + wx, vBody.x)) + smoothstep(0.49 - wx, 0.49 + wx, vBody.x) * (1.0 - smoothstep(0.52 - wx, 0.52 + wx, vBody.x));
+          float wx = fwidth(lb.x) + 1e-4;
+          float stripe = smoothstep(0.2 - wx, 0.2 + wx, lb.x) * (1.0 - smoothstep(0.44 - wx, 0.44 + wx, lb.x)) + smoothstep(0.49 - wx, 0.49 + wx, lb.x) * (1.0 - smoothstep(0.52 - wx, 0.52 + wx, lb.x));
           diffuseColor.rgb = mix(diffuseColor.rgb, uAccent, saturate(sweep * side + stripe * top * (1.0 - side)));
           // Doors read from outside the car, the roof from the driver's side.
-          vec2 door = vec2(-sign(vBody.x) * (vBody.z + 0.2), vBody.y - 0.74), roof = vec2(-(vBody.z + 0.25), -vBody.x);
-          float onRoof = step(1.28, vBody.y);
+          vec2 door = vec2(-sign(lb.x) * (lb.z + 0.2), lb.y - 0.74), roof = vec2(-(lb.z + 0.25), -lb.x);
+          float onRoof = step(1.28, lb.y);
           vec2 np = mix(door, roof * 0.82, onRoof);
           float r = length(np), wr = fwidth(r) + 1e-4, show = max(side, onRoof);
           float disc = (1.0 - smoothstep(0.285 - wr, 0.285 + wr, r)) * show;
@@ -507,6 +567,10 @@ function paintMaterial(core: RenderCore, look: Look, u: CarUniforms, style: CarS
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.9, 0.88), disc);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.012, 0.014), max(ring, ink));
         }
+        // Gaps between the panels: a dark line that stays thin close up and fades out far away.
+        float sd = seams(vBody, uKind), sw = fwidth(sd) + 1e-5;
+        gSeam = (1.0 - smoothstep(0.0024, 0.0024 + max(sw, 0.0012), sd)) * min(1.0, 0.006 / (sw + 0.0024));
+        diffuseColor.rgb *= 1.0 - 0.94 * gSeam;
         // Bare metal and primer where something scraped along the body.
         float across = vBody.y + vBody.x * 0.83;
         float fine = vnoise(vec2(vBody.z * 2.6, across * 170.0)), broad = vnoise(vec2(vBody.z * 1.7 + 4.0, across * 46.0));
@@ -548,7 +612,8 @@ function paintMaterial(core: RenderCore, look: Look, u: CarUniforms, style: CarS
     s.fragmentShader = swap(s.fragmentShader, '#include <lights_physical_fragment>', /* glsl */ `
       #include <lights_physical_fragment>
       #ifdef USE_CLEARCOAT
-        material.clearcoat *= (1.0 - gWear) * (1.0 - gDust * 0.9);
+        material.clearcoat *= (1.0 - gWear) * (1.0 - gDust * 0.9) * (1.0 - gSeam);
+        material.specularColor *= 1.0 - gSeam;
         material.clearcoatRoughness = clamp(material.clearcoatRoughness + gDust * 0.4 + vDent * 0.06, 0.0, 1.0);
       #endif`);
   });
@@ -700,6 +765,9 @@ export class CarModel {
   readonly anchors: Anchors;
   readonly wheelHome: V3[];
   readonly wheelRadius: number;
+  /** Width of the front and rear wheels against the model. */
+  readonly wheelWide: [number, number];
+  readonly rimDisc: [number, number] | undefined;
   readonly u: CarUniforms;
   readonly flame = new THREE.Group();
   readonly shield: THREE.Mesh;
@@ -732,21 +800,26 @@ export class CarModel {
     this.car = CAR_STYLES.indexOf(base);
     const style: CarStyle = { ...base, livery: build.livery ? ((build.livery - 1) as CarStyle['livery']) : base.livery, rim: RIM_COLORS[build.rims] || base.rim };
     const addon = addonFor(assets, style.body, build.rockets, build.wing);
-    const src = assets.bodies[style.body];
+    const src = assets.bodies[style.body]!;
     this.anchors = ANCHORS[style.body];
     this.mounts = MOUNTS[style.body];
     this.half = this.anchors.half;
     this.wheelHome = src.wheels;
     this.wheelRadius = src.radius;
+    this.wheelWide = src.wide ?? [1, 1];
+    this.rimDisc = src.disc;
     this.u = {
       uHits: { value: Array.from({ length: MAX_HITS }, () => new THREE.Vector4(0, 0, 0, 0)) },
       uDirt: { value: 0 },
       uLights: { value: new THREE.Vector4(o.night ? 5 : 0.9, o.night ? 1.6 : 0.25, 0, 0) },
       uRim: { value: new THREE.Color(style.rim) },
       uDust: { value: new THREE.Color(o.dust) },
-      uCrush: { value: new THREE.Vector4() },
+      uCrush: { value: new THREE.Vector4(0, 0, 0, 0) },
       uGone: { value: new Array(PARTS).fill(0) },
-      uKind: { value: style.body === 'rally' ? 1 : 0 },
+      uKind: { value: KINDS.indexOf(style.body) },
+      uLift: { value: LIFT[style.body] },
+      uPartLo: { value: PART_BOX[style.body].map(([lo]) => new THREE.Vector3(...lo)) },
+      uPartHi: { value: PART_BOX[style.body].map(([, hi]) => new THREE.Vector3(...hi)) },
       uPart: { value: -1 },
     };
     const shadows = core.preset.shadows !== 'none';
@@ -781,7 +854,8 @@ export class CarModel {
         mesh.receiveShadow = shadows;
         if (mat === glass) mesh.renderOrder = 2;
         if (lod === 2) mesh.layers.enable(REFLECT_LAYER);
-        if (lod === 0 && mat !== paint) this.notInside.push(mesh);
+        // From an open cockpit the rest of the car is in plain sight.
+        if (lod === 0 && (this.mounts.cabin.open ? geo === cabin : mat !== paint)) this.notInside.push(mesh);
         g.add(mesh);
       };
       add(src.geo.paint[lod], paint);
@@ -808,17 +882,23 @@ export class CarModel {
     const iron = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.55, metalness: 0.7, envMap: o.env });
     core.patchMaterial(iron);
     this.owned.push(iron);
-    const top = style.body === 'rally' ? 0.74 : 0.6;
+    const top = { coupe: 0.6, rally: 0.74, muscle: 0.74, pickup: 1.05, formula: 0.44 }[style.body], up = style.body === 'pickup' ? 0.36 : 0;
     const box = (w: number, h: number, d: number, x: number, y: number, z: number) => {
       const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), iron);
-      b.position.set(x, y, z);
+      b.position.set(x, y + up, z);
       b.receiveShadow = shadows;
       this.innards.add(b);
     };
-    box(1.24, 0.09, 0.07, 0, 0.44, 2.0); box(1.24, 0.09, 0.07, 0, 0.46, -1.98); // bumper beams
-    box(1.1, 0.05, 1.0, 0, 0.3, 1.6); box(1.3, 0.05, 1.0, 0, 0.3, -1.6);
-    box(0.62, top - 0.32, 0.5, 0, (top + 0.32) / 2, 1.5); box(0.4, 0.07, 0.42, 0.04, top + 0.02, 1.5); // engine
-    box(0.9, 0.3, 0.05, 0, 0.5, 1.88); box(0.2, 0.16, 0.26, 0.42, top - 0.06, 1.5); box(0.9, 0.36, 0.7, 0, 0.55, -1.5);
+    if (style.body === 'formula') {
+      box(0.16, 0.12, 0.3, 0, 0.3, 1.86); box(0.2, 0.34, 0.8, 0, 0.66, -0.78); box(0.24, 0.2, 0.5, 0, 0.36, -1.72);
+    } else {
+      const t = top - up;
+      box(1.24, 0.09, 0.07, 0, 0.44, 2.0); box(1.24, 0.09, 0.07, 0, 0.46, -1.98); // bumper beams
+      box(1.1, 0.05, 1.0, 0, 0.3, 1.6); box(1.3, 0.05, 1.0, 0, 0.3, -1.6);
+      box(0.62, t - 0.32, 0.5, 0, (t + 0.32) / 2, 1.5); box(0.4, 0.07, 0.42, 0.04, t + 0.02, 1.5); // engine
+      box(0.9, 0.3, 0.05, 0, 0.5, 1.88); box(0.2, 0.16, 0.26, 0.42, t - 0.06, 1.5);
+      if (style.body !== 'pickup') box(0.9, 0.36, 0.7, 0, 0.55, -1.5);
+    }
     this.body.add(this.innards);
 
     const blurMat = new THREE.MeshStandardMaterial({ map: wheelBlur(), color: new THREE.Color(style.rim).lerp(new THREE.Color('#ffffff'), 0.5), transparent: true, depthWrite: false, roughness: 0.4, metalness: 0.7, envMap: o.env, side: THREE.DoubleSide });
@@ -918,8 +998,8 @@ export class CarModel {
     });
     this.owned.push(shieldMat);
     this.shield = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24), shieldMat);
-    this.shield.scale.set(1.75, 1.25, 2.9);
-    this.shield.position.y = 0.6;
+    this.shield.scale.set(1.75, Math.max(1.25, this.anchors.roof * 0.78), 2.95);
+    this.shield.position.y = this.anchors.roof * 0.45;
     this.shield.renderOrder = 7;
     this.shield.visible = false;
     this.root.add(this.shield);
@@ -965,8 +1045,8 @@ export class CarModel {
 
   /** Stand still on all four wheels (showroom, no simulation driving it). */
   park() {
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
-    this.wheelHome.forEach((w, i) => this.setWheel(i, m.compose(new THREE.Vector3(...w), q.setFromAxisAngle(up, i % 2 === 1 ? Math.PI : 0), one)));
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), size = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    this.wheelHome.forEach((w, i) => this.setWheel(i, m.compose(new THREE.Vector3(...w), q.setFromAxisAngle(up, i % 2 === 1 ? Math.PI : 0), size.set(this.wheelWide[i < 2 ? 0 : 1], 1, 1))));
   }
 
   /** `amount` 0..1: how smeared the rims look. `mats` = steering/position without spin. */

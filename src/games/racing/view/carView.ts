@@ -90,7 +90,8 @@ export class CarView {
       env, night: !!def.sky.night, dust: this.snowy ? '#cfd8e2' : new THREE.Color(def.colors.ground[0]).lerp(new THREE.Color('#8a7a62'), 0.5), envStrength: 1,
     });
     const r = this.model.wheelRadius;
-    this.blurOut = new THREE.Matrix4().makeTranslation(0.118, 0, 0).multiply(new THREE.Matrix4().makeScale(1, r * 0.74, r * 0.74));
+    const [at, size] = this.model.rimDisc ?? [0.118, r * 0.74];
+    this.blurOut = new THREE.Matrix4().makeTranslation(at, 0, 0).multiply(new THREE.Matrix4().makeScale(1, size, size));
     scene.add(this.model.root);
     if (name) {
       this.tag = makeTag(name, color);
@@ -329,7 +330,7 @@ export class CarView {
       E.set(0, (front ? this.steerVis : 0) + (this.slew.x * (front ? 0.9 : 0.9)) + (right ? Math.PI : 0), this.camber(c, i), 'YXZ');
       // Wheels move with the body's slew so they stay in their arches.
       const wx = w[0] * Math.cos(this.slew.x) + w[2] * Math.sin(this.slew.x), wz = w[2] * Math.cos(this.slew.x) - w[0] * Math.sin(this.slew.x);
-      this.flat[i].compose(P.set(wx, w[1] + h[i], wz), Q.setFromEuler(E), ONE);
+      this.flat[i].compose(P.set(wx, w[1] + h[i], wz), Q.setFromEuler(E), WIDE.set(m.wheelWide[front ? 0 : 1], 1, 1));
       this.mats[i].copy(this.flat[i]).multiply(R.makeRotationX((right ? -1 : 1) * this.spin[i]));
       m.setWheel(i, this.mats[i]);
       this.flat[i].multiply(this.blurOut);
@@ -446,7 +447,7 @@ const P = new THREE.Vector3();
 const V = new THREE.Vector3();
 const Q = new THREE.Quaternion();
 const R = new THREE.Matrix4();
-const ONE = new THREE.Vector3(1, 1, 1);
+const ONE = new THREE.Vector3(1, 1, 1), WIDE = new THREE.Vector3();
 
 function makeTag(name: string, color: string): THREE.Sprite {
   const c = document.createElement('canvas');

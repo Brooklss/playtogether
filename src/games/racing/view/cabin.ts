@@ -62,7 +62,7 @@ function seat(k: PartBin, x: number, y: number, z: number, c: V3) {
 
 export function buildSaloon(k: PartBin, s: CockpitShape, team: THREE.Color) {
   const [ex, ey, ez] = s.eye, d = s.dash, [by, bx] = s.belt, c: V3 = [team.r, team.g, team.b];
-  const floor = 0.27, front = 1.02, back = -1.28;
+  const [floor, front, back] = s.tub ?? [0.27, 1.02, -1.28], hz = s.twoSeats ? back + 0.16 : -0.42;
   // The tub: floor, firewall, sides and the wall behind the rear seats.
   k.add(new THREE.BoxGeometry(bx * 2 - 0.1, 0.03, front - back), [0, floor, (front + back) / 2], O, BLACK, 0.95, 0);
   k.add(new THREE.BoxGeometry(bx * 2 - 0.12, d - floor - 0.06, 0.03), [0, (d + floor) / 2 - 0.03, front], O, BLACK, 0.95, 0);
@@ -94,14 +94,16 @@ export function buildSaloon(k: PartBin, s: CockpitShape, team: THREE.Color) {
   const sy = ey - 0.72;
   seat(k, ex, sy, ez - 0.12, c);
   seat(k, -ex, sy, ez - 0.12, c);
-  k.add(new THREE.BoxGeometry(1.24, 0.14, 0.46), [0, floor + 0.2, -0.86], [-0.08, 0, 0], CLOTH, 0.95, 0);
-  k.add(new THREE.BoxGeometry(1.24, 0.5, 0.12), [0, floor + 0.47, -1.14], [-0.2, 0, 0], CLOTH, 0.95, 0);
+  if (!s.twoSeats) {
+    k.add(new THREE.BoxGeometry(1.24, 0.14, 0.46), [0, floor + 0.2, back + 0.42], [-0.08, 0, 0], CLOTH, 0.95, 0);
+    k.add(new THREE.BoxGeometry(1.24, 0.5, 0.12), [0, floor + 0.47, back + 0.14], [-0.2, 0, 0], CLOTH, 0.95, 0);
+  }
   // Roll cage.
   const pipe = (pts: V3[]) => k.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'catmullrom', 0.18), 36, 0.021, 8), O, O, c, 0.45, 0.2);
-  const top = s.roof - 0.075, hx = s.top[0] - 0.07, hz = -0.42;
+  const top = s.roof - 0.075, hx = s.top[0] - 0.07;
   pipe([[bx - 0.12, floor, hz], [bx - 0.13, by - 0.02, hz], [hx, top - 0.03, hz], [hx - 0.1, top, hz], [-hx + 0.1, top, hz], [-hx, top - 0.03, hz], [-bx + 0.13, by - 0.02, hz], [-bx + 0.12, floor, hz]]);
   for (const m of [1, -1]) {
-    pipe([[m * (hx - 0.02), top - 0.01, hz], [m * (hx - 0.05), top - 0.13, -0.9], [m * (hx - 0.05), by - 0.02, -1.32]]);
+    if (!s.twoSeats) pipe([[m * (hx - 0.02), top - 0.01, hz], [m * (hx - 0.05), top - (s.tub ? 0.19 : 0.13), -0.9], [m * (hx - 0.05), by - 0.02, s.tub ? -1.2 : -1.32]]);
     pipe([[m * (hx - 0.03), top - 0.02, hz], [m * (hx - 0.03), top - 0.02, s.top[2] - 0.1], [m * (bx - 0.13), by + 0.0, s.pillar[2] - 0.12], [m * (bx - 0.12), floor, 0.72]]);
     limb(k, [m * (hx - 0.04), top - 0.03, hz - 0.01], [m * (-bx + 0.18), floor + 0.1, hz - 0.03], 0.018, 0.018, c, 0.45, 0.2);
   }
