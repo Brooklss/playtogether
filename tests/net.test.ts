@@ -54,6 +54,36 @@ describe('RoomSession', () => {
     return sessions;
   }
 
+  it('starts again for a player whose page reloaded during the start', async () => {
+    const [host, a] = await room(2);
+    const hub = (host.transport as unknown as { hub: MemoryHub }).hub;
+    let starts = 0;
+    host.onGameStart.on(() => starts++);
+    host.startGame();
+    await flush();
+    await a.leave();
+    const again = new RoomSession(new MemoryTransport(hub, 'p1b'), profile('P1'), 'racing');
+    await again.join('ROOM01');
+    await flush();
+    expect(again.state.phase).toBe('ingame');
+    again.startWithMe();
+    await flush();
+    expect(starts).toBe(2);
+    expect(again.state.sessionId).toBe(2);
+    // Nobody can restart a game they are already part of.
+    again.startWithMe();
+    await flush();
+    expect(starts).toBe(2);
+  });
+
+  it('starts from the lobby when the player who pressed Start is back', async () => {
+    const [host, a] = await room(2);
+    a.startWithMe();
+    await flush();
+    expect(host.state.phase).toBe('ingame');
+    expect(a.state.phase).toBe('ingame');
+  });
+
   it('joins players and syncs the lobby', async () => {
     const [host, a, b] = await room(3);
     expect(host.state.players.map((p) => p.name).sort()).toEqual(['Host', 'P1', 'P2']);

@@ -1,8 +1,10 @@
 import { defineConfig } from 'vite';
+import { oldPages } from './scripts/oldPages.ts';
 
 // base './' makes the build work from any sub-path (e.g. GitHub Pages /repo-name/).
 export default defineConfig({
   base: './',
+  plugins: [oldPages()],
   build: {
     target: 'es2022',
     chunkSizeWarningLimit: 900,

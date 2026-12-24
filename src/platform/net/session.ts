@@ -69,11 +69,15 @@ type SysMsg =
   | { t: 'ready'; ready: boolean }
   | { t: 'profile'; name: string; color: string }
   | { t: 'chat'; text: string }
+  /** "I'm back": their page had to reload while the game was starting. */
+  | { t: 'back' }
   | { t: 'kick' };
 
 const MAX_PLAYERS = 8;
 /** The host repeats the lobby state this often, so any mix-up heals itself. */
 const HEARTBEAT_MS = 4000;
+/** Somebody who misses the start by less than this gets a new start. */
+const RESTART_MS = 30_000;
 
 export function packBinary(type: string, payload: Uint8Array): Uint8Array {
   const typeBytes = new TextEncoder().encode(type);
@@ -137,6 +141,9 @@ export class RoomSession {
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private lastSessionId = 0;
   private lastPhase: LobbyState['phase'] = 'lobby';
+  private startedAt = 0;
+  /** Host: players who came in after the running game started. */
+  private missedStart = new Set<string>();
   /** False while we only assume who the new host is and haven't heard from them. */
   private hostConfirmed = false;
   private lastBeat = 0;
@@ -320,6 +327,12 @@ export class RoomSession {
         if (p && text) this.pushChat({ fromId: from, name: p.name, color: p.color, text });
         break;
       }
+      case 'back':
+        if (this.isHost && this.player(from)) {
+          const missed = this.missedStart.has(from) && performance.now() - this.startedAt < RESTART_MS;
+          if (this.state.phase === 'lobby' || missed) this.startGame();
+        }
+        break;
       case 'kick':
         if (from === this.state.hostId) this.onKicked.emit();
         break;
@@ -357,6 +370,8 @@ export class RoomSession {
     if (this.state.phase === 'ingame' && (this.lastPhase !== 'ingame' || this.state.sessionId !== this.lastSessionId)) {
       this.lastPhase = 'ingame';
       this.lastSessionId = this.state.sessionId;
+      this.startedAt = performance.now();
+      this.missedStart.clear();
       this.onGameStart.emit(this.state);
     } else if (this.state.phase === 'lobby' && this.lastPhase === 'ingame') {
       this.lastPhase = 'lobby';
@@ -424,6 +439,7 @@ export class RoomSession {
       nextJoinOrder: back ? this.state.nextJoinOrder : this.state.nextJoinOrder + 1,
     };
     this.departed.delete(token);
+    if (this.state.phase === 'ingame') this.missedStart.add(id);
     this.systemChat(back ? `${player.name} reconnected` : `${player.name} joined`);
     this.onPlayerJoin.emit(player);
     this.broadcastLobby();
@@ -505,6 +521,13 @@ export class RoomSession {
       seed: (Math.random() * 2 ** 31) | 0,
     };
     this.broadcastLobby();
+  }
+
+  /** Our page had to reload while the game was starting: start (again) with us in it. */
+  startWithMe() {
+    if (this.isHost) {
+      if (this.state.phase === 'lobby') this.startGame();
+    } else this.sendSys({ t: 'back' }, this.state.hostId);
   }
 
   endGame() {

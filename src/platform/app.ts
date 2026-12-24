@@ -79,6 +79,8 @@ export class App {
   private gameModule: GameModule | null = null;
   private gameHandlers = new Map<string, ((data: any, from: string) => void)[]>();
   private gameStarting = false;
+  /** The host started a new round while we were still loading the last one. */
+  private startAgain = false;
   private entering = false;
   private pauseEl: HTMLElement | null = null;
   private preview: LookPreview | null = null;
@@ -291,6 +293,7 @@ export class App {
     }
     this.entering = false;
     if (session.state.phase === 'ingame') {
+      if (back?.start) session.startWithMe();
       void this.startGame();
     } else {
       this.loading.hide();
@@ -418,12 +421,12 @@ export class App {
     return true;
   }
 
-  /** Everyone reloaded at once: whoever hosts now starts the game when the others are here again. */
+  /** We reloaded after somebody pressed Start: start when everyone who was here is back. */
   private async startWhenAllBack(s: RoomSession, players: number) {
     for (let i = 0; i < 40; i++) {
       if (s !== this.session || s.state.phase !== 'lobby') return;
       if (s.state.players.length >= players) {
-        if (s.isHost) s.startGame();
+        s.startWithMe();
         return;
       }
       await new Promise((r) => setTimeout(r, 250));
@@ -455,7 +458,12 @@ export class App {
 
   private async startGame() {
     const s = this.session;
-    if (!s || this.gameStarting) return;
+    if (!s) return;
+    if (this.gameStarting) {
+      this.startAgain = true;
+      return;
+    }
+    this.startAgain = false;
     this.stopGame();
     this.gameStarting = true;
     const module = this.games.find((g) => g.id === s.state.gameId);
@@ -468,13 +476,15 @@ export class App {
     this.setScreen(null);
     this.loading.show(module.name);
     const loadShow = this.loading.shows;
+    const round = s.state.sessionId;
     try {
       const factory: GameFactory = await loadPatiently(() => module.load(), {
         cancelled: () => s !== this.session,
         onOffline: () => this.loading.progress(0.05, 'Your internet dropped for a moment. Still trying…'),
         onRetry: () => this.loading.progress(0.05, 'Trying again…'),
       });
-      if (s !== this.session) return;
+      // They left, or the host ended this round or started another one meanwhile.
+      if (s !== this.session || s.state.phase !== 'ingame' || s.state.sessionId !== round) return;
       this.hud.replaceChildren();
       const ctx: GameContext = {
         hud: this.hud,
@@ -511,6 +521,7 @@ export class App {
     } finally {
       this.gameStarting = false;
       if (this.loading.shows === loadShow) this.loading.hide();
+      if (this.startAgain && this.session?.state.phase === 'ingame') void this.startGame();
     }
   }
 

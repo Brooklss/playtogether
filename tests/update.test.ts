@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { repairFile } from '../scripts/oldPages';
 import { NeedsReload, entryOf, isLoadError, loadPatiently, noteReload, takeResume, type SiteState } from '../src/platform/update';
 
 const lost = () => new TypeError('Failed to fetch dynamically imported module: https://x.io/playtogether/assets/game-BoZNxNMp.js');
@@ -94,5 +95,35 @@ describe('coming back after a reload', () => {
     expect(noteReload(where, store, 5000)).toBe(true);
     expect(noteReload(where, store, 9000)).toBe(false);
     expect(noteReload(where, store, 200_000)).toBe(true);
+  });
+});
+
+describe('pages from before this existed', () => {
+  /** Runs the repair file of one old name inside a pretend old page. */
+  function visit(name: string, app: unknown, store = memoryStore()) {
+    const file = repairFile(name, 'RacingGame');
+    const location = { href: 'https://x.io/playtogether/?room=UTQSW4', replace: (to: string) => { moved = to; } };
+    let moved = '';
+    const body = file.slice(0, file.indexOf('await new Promise'));
+    new Function('window', 'location', 'sessionStorage', body)({ __app: app }, location, store);
+    return { file, moved, store };
+  }
+  const app = { solo: false, session: { state: { gameId: 'racing', options: { laps: 2 }, players: [{}, {}] } } };
+
+  it('move to the newest version, back into the room and on with Start', () => {
+    const { file, moved, store } = visit('game-C9YoLJVq.js', app);
+    expect(file).toContain('export { gone as RacingGame }');
+    expect(moved).toMatch(/\?room=UTQSW4&u=\w+$/);
+    expect(takeResume(store)).toMatchObject({ updated: true, start: true, room: { solo: false, gameId: 'racing', options: { laps: 2 }, players: 2 } });
+  });
+
+  it('also when the page never got as far as starting', () => {
+    expect(takeResume(visit('index-pAPojAai.js', undefined).store)).toMatchObject({ start: false, room: null });
+  });
+
+  it('do not reload in a loop', () => {
+    const store = memoryStore();
+    for (let i = 0; i < 3; i++) visit('game-C9YoLJVq.js', app, store);
+    expect(() => visit('game-C9YoLJVq.js', app, store)).toThrow('out of date');
   });
 });

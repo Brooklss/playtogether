@@ -43,6 +43,6 @@
 
 * Changing graphics quality mid-race fully applies from the next race.
 * WebGPU renderer not used; WebGL 2 runs everywhere we target.
-* Every published version gets new file names and the old files vanish from the site. `src/platform/update.ts` handles pages that were open during an update: they reload themselves and return to the same room, game and options. A dropped connection is retried instead. The small script in `index.html` does the same for the page's own files.
+* Every published version gets new file names and the old files vanish from the site. `src/platform/update.ts` handles pages that were open during an update: they reload themselves and return to the same room, game and options. A dropped connection is retried instead. The small script in `index.html` does the same for the page's own files. Pages from before that (older than 1e01dc7) can't do this, so `scripts/oldPages.ts` puts a small repair file under each of their old file names. Whoever comes back after missing the start by a few seconds gets a new start with everyone in it (`startWithMe` in `session.ts`).
 * Rejoining with the same tab (refresh) reclaims your car; joining from a brand-new tab counts as a new player.
 * Free-roam mode exists but has no extra objectives.
