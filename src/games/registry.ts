@@ -5,10 +5,12 @@
 import type { GameModule } from '../platform/types';
 import racing from './racing';
 import skies from './skies';
+import rootlight from './rootlight';
 import template from './_template';
 
 export const GAMES: GameModule[] = [
   racing,
   skies,
+  rootlight,
   template,
 ];
