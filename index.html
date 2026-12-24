@@ -7,6 +7,41 @@
     <meta name="theme-color" content="#0a0d14" />
     <meta name="description" content="PlayTogether: free browser multiplayer games with friends. No downloads." />
     <title>PlayTogether</title>
+    <script>
+      // If one of the page's own files does not arrive (the site was just updated, or the
+      // connection dropped), get a fresh copy of the page instead of showing an endless bar.
+      (function () {
+        var key = 'pt.boot.v1', busy = false;
+        function say(text) {
+          var b = document.getElementById('boot');
+          if (b) b.innerHTML = '<div class="boot-logo">PlayTogether</div><div style="text-align:center">' + text + '</div>';
+        }
+        function again() {
+          var u = new URL(location.href);
+          u.searchParams.set('u', Date.now().toString(36));
+          fetch(u.href, { cache: 'no-store' }).then(function (r) {
+            if (!r.ok) throw 0;
+            location.replace(u.href);
+          }).catch(function () {
+            say('Waiting for your internet…');
+            setTimeout(again, 2000);
+          });
+        }
+        addEventListener('error', function (e) {
+          var t = e.target;
+          if (busy || window.__app || !t || !(t.tagName === 'SCRIPT' || (t.tagName === 'LINK' && t.rel === 'stylesheet'))) return;
+          busy = true;
+          var tries = 3;
+          try {
+            var old = JSON.parse(sessionStorage.getItem(key) || 'null');
+            tries = old && Date.now() - old.at < 60000 ? old.n + 1 : 1;
+            sessionStorage.setItem(key, JSON.stringify({ n: tries, at: Date.now() }));
+          } catch (_) { /* storage blocked */ }
+          if (tries <= 2) setTimeout(again, 500);
+          else say('The page could not be downloaded completely.<br>Please check your internet and refresh.');
+        }, true);
+      })();
+    </script>
   </head>
   <body>
     <div id="app">

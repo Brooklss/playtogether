@@ -11,7 +11,7 @@ import { Input } from './input/input';
 import { AudioManager } from './audio/audio';
 import { AssetLoader } from './assets/loader';
 import { loadProfile, loadSettings, saveSettings, type Profile, type Settings } from './storage';
-import { FIXED_DT, type GameContext, type GameInstance, type GameModule, type GameNet, type GameOptions, type LookPreview, type PlayerInfo } from './types';
+import { FIXED_DT, type GameContext, type GameFactory, type GameInstance, type GameModule, type GameNet, type GameOptions, type LookPreview, type PlayerInfo } from './types';
 import { RoomSession, makeRoomCode, normalizeRoomCode, type JoinStep } from './net/session';
 import type { Transport } from './net/transport';
 import { MemoryTransport } from './net/memoryTransport';
@@ -24,6 +24,7 @@ import { LoadingScreen, Toasts, pauseMenu } from './ui/overlays';
 import { openSettings } from './ui/settings';
 import { shareInvite } from './ui/invite';
 import { h } from './ui/dom';
+import { NeedsReload, askSite, isLoadError, loadPatiently, noteReload, reloadFresh, takeResume, tidyAddress, type Resume } from './update';
 
 const JOIN_TEXT: Record<JoinStep, [number, string]> = {
   connecting: [0.25, 'Connecting…'],
@@ -54,6 +55,8 @@ function recallRoom(code: string): MyRoom | null {
   }
 }
 
+const soloCode = () => 'SOLO' + Math.floor(Math.random() * 1e6);
+
 export class App {
   readonly settings: Settings = loadSettings();
   readonly profile: Profile = loadProfile();
@@ -79,6 +82,9 @@ export class App {
   private entering = false;
   private pauseEl: HTMLElement | null = null;
   private preview: LookPreview | null = null;
+  /** The game whose files we last fetched ahead of time. */
+  private fetched = '';
+  private lastSiteCheck = 0;
 
   private acc = 0;
   private stateAcc = 0;
@@ -112,6 +118,8 @@ export class App {
     this.core.onPresetChange((p) =>
       this.toast(`Graphics quality set to ${p.name}${this.game ? ' (fully applies from the next race)' : ''}`, 'info'));
     addEventListener('beforeunload', () => void this.session?.leave());
+    // Back in a tab that was left open: the site may have been updated since.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) void this.refreshIfOld(); });
 
     requestAnimationFrame(this.frame);
     this.startBackgroundTicker();
@@ -140,8 +148,12 @@ export class App {
   /** Entry point: join from an invite link or show the menu. */
   start() {
     document.getElementById('boot')?.remove();
+    tidyAddress();
     const code = normalizeRoomCode(new URLSearchParams(location.search).get('room') ?? '');
-    if (code.length === 6) void this.enterRoom('join', code, this.lastGameId);
+    const back = takeResume();
+    if (back?.updated) this.toast('PlayTogether was updated, so the page refreshed itself.');
+    if (code.length === 6) void this.enterRoom('join', code, this.lastGameId, back);
+    else if (back?.room?.solo) void this.enterRoom('solo', soloCode(), back.room.gameId, back);
     else this.showMenu();
   }
 
@@ -162,7 +174,7 @@ export class App {
     history.replaceState(null, '', location.pathname + (this.netParam() ? `?net=${this.netParam()}` : ''));
     this.setScreen(renderMenu(this.ui, this.profile, this.games, this.lastGameId, {
       create: (id) => void this.enterRoom('create', makeRoomCode(), id),
-      solo: (id) => void this.enterRoom('solo', 'SOLO' + Math.floor(Math.random() * 1e6), id),
+      solo: (id) => void this.enterRoom('solo', soloCode(), id),
       join: (code) => void this.enterRoom('join', code, this.lastGameId),
       select: (id) => { this.lastGameId = id; },
       settings: () => this.openSettings(),
@@ -227,16 +239,18 @@ export class App {
 
   // ------------------------------------------------------------------ rooms
 
-  private async enterRoom(mode: 'create' | 'join' | 'solo', code: string, gameId: string) {
+  private async enterRoom(mode: 'create' | 'join' | 'solo', code: string, gameId: string, back: Resume | null = null) {
     this.solo = mode === 'solo';
     // Coming back to a room we opened ourselves (page refresh): same settings,
     // and no need to wait long for another host.
-    const mine = mode === 'join' ? recallRoom(code) : null;
+    const mine = back?.room ?? (mode === 'join' ? recallRoom(code) : null);
     const game = this.games.find((g) => g.id === (mine?.gameId ?? gameId)) ?? this.games[0];
     this.lastGameId = game.id;
     const session = new RoomSession(this.makeTransport(this.solo), this.profile, game.id);
     this.session = session;
     this.entering = true;
+    // Everyone in a room must play the same version. Asked while we connect, so it costs no time.
+    const site = back || this.solo ? null : askSite();
     if (mode !== 'create') {
       this.loading.show(mode === 'solo' ? 'Getting ready' : 'Joining your friends', mode === 'solo' ? undefined : () => void this.leaveRoom());
       this.loading.progress(0.15);
@@ -257,7 +271,7 @@ export class App {
           this.toast('Nobody is here yet. Your friends will join you automatically.');
         }
       } else {
-        await session.create(code, game.id, defaultsFor(game));
+        await session.create(code, game.id, mine?.options ?? defaultsFor(game));
       }
     } catch (e) {
       if (session !== this.session) return; // cancelled
@@ -270,13 +284,20 @@ export class App {
       return;
     }
     if (session !== this.session) return;
-    this.entering = false;
     if (!this.solo) history.replaceState(null, '', `?room=${code}${this.netParam() ? `&net=${this.netParam()}` : ''}`);
+    if (site && session.state.phase === 'ingame') {
+      const answer = await Promise.race([site, new Promise<null>((r) => setTimeout(r, 1500, null))]);
+      if (session !== this.session || (answer === 'updated' && (await this.reload(true, false)))) return;
+    }
+    this.entering = false;
     if (session.state.phase === 'ingame') {
       void this.startGame();
     } else {
       this.loading.hide();
       this.showLobby();
+      // The page had to reload after they pressed Start: carry on from there.
+      if (back?.start) void this.startWhenAllBack(session, back.room?.players ?? 1);
+      else void site?.then((x) => { if (x === 'updated' && session === this.session) void this.refreshIfOld(true); });
     }
   }
 
@@ -284,6 +305,7 @@ export class App {
     s.onState.on(() => {
       if (s !== this.session) return;
       this.lobby?.update(s.state);
+      if (this.lobby) this.fetchAhead(s.state.gameId);
       if (s.isHost && !this.solo) rememberRoom({ code: s.code, gameId: s.state.gameId, options: s.state.options });
     });
     s.transport.onStatus?.((st) => {
@@ -342,6 +364,7 @@ export class App {
     }, this.solo);
     this.lobby = lobby;
     this.setScreen(lobby.el);
+    this.fetchAhead(s.state.gameId);
   }
 
   private async leaveRoom() {
@@ -353,6 +376,58 @@ export class App {
     forgetRoom();
     this.showMenu();
     await s?.leave();
+  }
+
+  // ------------------------------------------------------------------ files
+
+  /** In the lobby: get the picked game's files already, so Start is quick and can't fail. */
+  private fetchAhead(gameId: string) {
+    if (gameId === this.fetched) return;
+    this.fetched = gameId;
+    setTimeout(() => {
+      if (gameId !== this.fetched) return; // still choosing
+      this.games.find((g) => g.id === gameId)?.load().catch(() => {
+        if (gameId === this.fetched) this.fetched = '';
+        void this.refreshIfOld(true);
+      });
+    }, 500);
+  }
+
+  /** Outside a game: if the site has a newer version than this page, move to it. */
+  private async refreshIfOld(now = false) {
+    const free = () => !this.game && !this.gameStarting && !this.entering && !this.preview;
+    if (!free() || (!now && performance.now() - this.lastSiteCheck < 30_000)) return;
+    this.lastSiteCheck = performance.now();
+    if ((await askSite()) === 'updated' && free()) await this.reload(true, false);
+  }
+
+  /**
+   * Reloads the page and comes back to the same place. An online room lives on
+   * with the friends in it, and we rejoin it. False if that was just tried.
+   */
+  private async reload(updated: boolean, start: boolean): Promise<boolean> {
+    const s = this.session;
+    const room = s && { solo: this.solo, gameId: s.state.gameId, options: s.state.options, players: s.state.players.length };
+    if (!noteReload({ updated, start, room })) return false;
+    this.loading.show(updated ? 'Getting the newest version' : 'One moment');
+    this.loading.progress(0.5, 'The page refreshes itself and brings you right back.');
+    this.session = null;
+    // Say goodbye first, so that friends don't wait for us.
+    if (s) await Promise.race([s.leave().catch(() => {}), new Promise((r) => setTimeout(r, 800))]);
+    reloadFresh();
+    return true;
+  }
+
+  /** Everyone reloaded at once: whoever hosts now starts the game when the others are here again. */
+  private async startWhenAllBack(s: RoomSession, players: number) {
+    for (let i = 0; i < 40; i++) {
+      if (s !== this.session || s.state.phase !== 'lobby') return;
+      if (s.state.players.length >= players) {
+        if (s.isHost) s.startGame();
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
   }
 
   // ------------------------------------------------------------------ games
@@ -394,7 +469,11 @@ export class App {
     this.loading.show(module.name);
     const loadShow = this.loading.shows;
     try {
-      const factory = await module.load();
+      const factory: GameFactory = await loadPatiently(() => module.load(), {
+        cancelled: () => s !== this.session,
+        onOffline: () => this.loading.progress(0.05, 'Your internet dropped for a moment. Still trying…'),
+        onRetry: () => this.loading.progress(0.05, 'Trying again…'),
+      });
       if (s !== this.session) return;
       this.hud.replaceChildren();
       const ctx: GameContext = {
@@ -418,10 +497,15 @@ export class App {
       this.acc = 0;
       this.lastTime = performance.now();
     } catch (e) {
+      if (s !== this.session) return; // they left while it was loading
       console.error(e);
-      this.toast(`The game failed to start: ${e instanceof Error ? e.message : e}`, 'error');
-      this.loading.hide();
       this.stopGame();
+      const files = e instanceof NeedsReload || isLoadError(e);
+      if (files && (await this.reload(e instanceof NeedsReload ? e.updated : (await askSite()) === 'updated', true))) return;
+      this.toast(files
+        ? 'The game could not be downloaded. Please check your internet and press Start again.'
+        : `The game failed to start: ${e instanceof Error ? e.message : e}`, 'error');
+      this.loading.hide();
       if (s.isHost) s.endGame();
       else this.showLobby();
     } finally {

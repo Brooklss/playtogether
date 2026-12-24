@@ -43,5 +43,6 @@
 
 * Changing graphics quality mid-race fully applies from the next race.
 * WebGPU renderer not used; WebGL 2 runs everywhere we target.
+* Every published version gets new file names and the old files vanish from the site. `src/platform/update.ts` handles pages that were open during an update: they reload themselves and return to the same room, game and options. A dropped connection is retried instead. The small script in `index.html` does the same for the page's own files.
 * Rejoining with the same tab (refresh) reclaims your car; joining from a brand-new tab counts as a new player.
 * Free-roam mode exists but has no extra objectives.
