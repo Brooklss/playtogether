@@ -259,11 +259,11 @@ export function paintFront(id: BiomeId, size: number): THREE.CanvasTexture {
   for (const k of [-1024, 0, 1024]) {
     const p = new Pen(g, 9), r = rng(41 + id.length); p.ink = f; p.w = 1.5; g.save(); g.translate(k, 0);
     for (let i = 0; i < 9; i++) {
-      const x = (i + r()) * (1024 / 9), h = 60 + r() * 120;
+      const x = (i + r()) * (1024 / 9), h = 42 + r() * 84;
       if (id === 'waterworks' && i % 2) { p.limb([[x, -10], [x, h * 0.8], [x + 60, h * 0.8], [x + 60, -10]], 11, 11, f, { round: 0.05 }); p.flat([[x - 20, h * 0.5], [x - 20, h * 0.5 + 14], [x + 20, h * 0.5 + 14], [x + 20, h * 0.5]], f, 0.05); }
       else if (id === 'hush') { const q: Pt[] = []; let y = -10, u = x; for (let n = 0; n < 6; n++) { q.push([u, y]); if (n > 1) p.flat([[u - 4, y - 6], [u + (n % 2 ? 26 : -26), y + 14], [u + 4, y + 8]], f, 0.1); u += (r() - 0.5) * 50; y += h / 5; } p.limb(q, 12, 2, f, { round: 0.3 }); }
       else fern(p, x, -8, h, f, f, r);
-      for (let n = 0; n < 7; n++) { const u = x + (r() - 0.5) * 120, l = 26 + r() * 60; p.flat([[u - 5, -5], [u + (r() - 0.5) * 24, l], [u + 5, -5]], f, 0.1); }
+      for (let n = 0; n < 7; n++) { const u = x + (r() - 0.5) * 120, l = 20 + r() * 42; p.flat([[u - 5, -5], [u + (r() - 0.5) * 24, l], [u + 5, -5]], f, 0.1); }
     }
     g.restore();
   }

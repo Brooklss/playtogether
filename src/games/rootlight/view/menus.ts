@@ -80,7 +80,7 @@ export class Menus {
   /** The map. `play` null = somebody else decides. */
   map(o: { save: Save; play: ((level: number, chamber: number) => void) | null; crew: string[]; swap: (() => void) | null; waitFor?: string }) {
     const s = o.save, b = el('div', 'rl-map'), head = el('header'), crew = el('div', 'rl-crew');
-    const left = el('div', '', `<h1>The garden</h1><p>${o.play ? 'Every level has three rooms. The next room is a checkpoint.' : `${esc(o.waitFor ?? 'Your friend')} picks the level.`}</p>`);
+    const left = el('div', '', `<h1>The garden</h1><p>${o.play ? 'Every level has four rooms, and every room is a checkpoint.' : `${esc(o.waitFor ?? 'Your friend')} picks the level.`}</p>`);
     crew.innerHTML = o.crew.map((n, i) => `<span style="color:${HERO_COLOR[i]}">${ICONS[i]}${esc(n)}</span>`).join('');
     if (o.swap) { const w = el('button', 'sec', 'Swap heroes'); w.onclick = o.swap; crew.appendChild(w); }
     head.append(left, crew);
