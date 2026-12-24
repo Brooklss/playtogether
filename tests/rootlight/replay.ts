@@ -32,6 +32,17 @@ export const replay = {
     await g.begin({ e: 0, l: LEVELS.findIndex((l) => l.id === id), c: chamber, seeds: 0, time: 0, falls: 0, burr: '' });
     return keys.length;
   },
+  /**
+   * Online with two tabs: call this in both, then start the level in the host's tab. Each side
+   * presses only its own keys of the solution, in real time, even in a tab nobody looks at.
+   */
+  online(id: string) {
+    const g = take(); keys = unpack((solutions as Record<string, string>)[id]) as [number, number][];
+    g.input.read = () => (g.rb ? keys[g.rb.frame + 1]?.[g.me] ?? 0 : 0);
+    const clock = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 8)']))), t0 = performance.now(); let n = 0;
+    clock.onmessage = () => { const want = Math.floor(((performance.now() - t0) * 60) / 1000); if (want - n > 30) n = want - 30; for (; n < want; n++) upd(1 / 60); };
+    return () => { const x = g.world, r = g.rb; return x ? { frame: r?.frame, of: keys.length, room: x.ci, done: x.done, burr: [+x.burr.x.toFixed(2), +x.burr.y.toFixed(2), x.burr.hp], filo: [+x.filo.x.toFixed(2), +x.filo.y.toFixed(2), x.filo.hp], falls: x.burr.falls + x.filo.falls, waited: r?.waiting, ...r?.stats } : 'menu'; };
+  },
   /** Go on to this frame; the last `show` frames are drawn as well. */
   to(frame: number, show = 90) {
     const core = w.__app.core;
@@ -68,6 +79,13 @@ export const replay = {
     c.id = 'sheet'; c.width = 1500; c.height = H * Math.ceil(frames.length / cols); document.getElementById('sheet')?.remove(); c.style.cssText = 'position:fixed;inset:0;width:100vw;height:auto;max-height:100vh;z-index:99999;background:#000'; c.onclick = () => c.remove(); document.body.append(c);
     frames.forEach((f, i) => { this.to(f, 60); w.__app.core.render(1 / 60); const sw = src.width / zoom, sh = src.height / zoom; g.drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, (i % cols) * W, Math.floor(i / cols) * H, W, H); g.fillStyle = '#fff'; g.font = '16px sans-serif'; g.fillText(String(f), (i % cols) * W + 8, Math.floor(i / cols) * H + H - 10); });
     const x = w.__app.game.world; return { at, hp: [x.burr.hp, x.filo.hp], bond: x.bond, foes: x.room.foes.map((q: { hp: number }) => q.hp) };
+  },
+  /** Real keys and touches again, one picture at a time: `hands(20)` goes on 20 frames with whatever is held now. */
+  hands(frames: number) {
+    const g = take(); delete g.input.read;
+    for (let i = 0; i < frames; i++) { upd(1 / 60); if (i > frames - 20) ren(1 / 60, 1); }
+    w.__app.core.render(1 / 60);
+    const x = g.world; return { b: [+x.burr.x.toFixed(1), +x.burr.y.toFixed(1)], f: [+x.filo.x.toFixed(1), +x.filo.y.toFixed(1)], active: g.active, shots: x.room.shots.length, room: x.ci };
   },
   /** Average time per picture in ms, with the graphics card really finished. */
   time(n = 60) {

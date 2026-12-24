@@ -51,7 +51,7 @@ class FoeView {
   constructor(shared: Shared, private f: Foe, i: number, private px: number) {
     const c = document.createElement('canvas'); c.width = Math.round(FoeView.W * px); c.height = Math.round(FoeView.H * px);
     this.pen = new Pen(c.getContext('2d')!, 11 + i);
-    this.tex = new THREE.CanvasTexture(c); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.generateMipmaps = false; this.tex.minFilter = THREE.LinearFilter; this.tex.premultiplyAlpha = true;
+    this.tex = new THREE.CanvasTexture(c); this.tex.generateMipmaps = false; this.tex.minFilter = THREE.LinearFilter; this.tex.premultiplyAlpha = true;
     this.mat = new THREE.ShaderMaterial({ uniforms: { ...(shared as unknown as Record<string, THREE.IUniform>), uPic: { value: this.tex }, uFlash: { value: 0 }, uA: { value: 1 } }, vertexShader: shaders.v, fragmentShader: shaders.f, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
     this.mesh = new THREE.Mesh(plane(FoeView.W, FoeView.H), this.mat); this.mesh.renderOrder = LAYER.creature + 1; this.wait = i % 3; this.dir = f.dir;
   }

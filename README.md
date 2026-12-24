@@ -18,6 +18,13 @@ The second game is **Kindred Skies**, a co-op adventure for two:
 * a boss fight against **the Rustback**, a clockwork crab
 * online (one hero each), **split-screen** on one computer, or solo (swap heroes with Tab)
 
+**Rootlight** is a hand-inked 2D puzzle adventure for two:
+
+* **Burr**, the last Grower: bow, vine, climbing and swimming, and two leaves that wake plants into bridges and ladders
+* **Filo**, the last Lamplighter: sword, dash, riding power lines, and one spark that wakes machines
+* 12 levels with 4 rooms each (every room is a checkpoint) in a sleeping greenhouse, drowned waterworks, a storm city and the Hush, with a last fight against the Warden
+* online, two players on one keyboard, or alone (swap heroes with Q)
+
 **Play now: https://brooklss.github.io/playtogether/**
 
 ---
@@ -47,7 +54,7 @@ Or click **Play solo** to jump in right away.
 | Pause menu | Esc | Start | Pause button (top centre) |
 | Show FPS/network stats | F3 or ` | | |
 
-Change these keys and gamepad buttons in **Settings → Controls** (except the menu, stats, and the gamepad's stick and triggers). Kindred Skies has its own fixed keys.
+Change these keys and gamepad buttons in **Settings → Controls** (except the menu, stats, and the gamepad's stick and triggers). Kindred Skies and Rootlight have their own fixed keys.
 
 **Damage:** crashes bend the car, knock parts off, and make it slower. Press **T** to repair it on the move, which costs a couple of seconds of speed. Leave it too long and the engine catches fire, then the car explodes.
 
@@ -66,6 +73,19 @@ Change these keys and gamepad buttons in **Settings → Controls** (except the m
 | Turn camera | Q / R or mouse | , / . |
 
 Solo: same as Player 1, plus **Tab** to swap heroes. Gamepads and phone touch controls work too.
+
+**Rootlight keys** (two players, one keyboard):
+
+| Action | Player 1 | Player 2 |
+|---|---|---|
+| Move, climb, aim | WASD | Arrows |
+| Jump | Space | Enter |
+| Bow (hold, aim, let go) / sword | F | . |
+| Vine / dash | Left Shift or G | Right Shift |
+| Wake a plant / leave the spark | E | / |
+| Call the other | C | , |
+
+Alone or online: WASD or arrows, J or the left mouse button for the weapon, and **Q** to swap heroes when alone. Hold **R** to start the room again. Gamepads and phone touch controls work too.
 
 **Graphics:** ⚙ Settings → Quality. *Auto* picks a preset for your GPU and smoothly lowers resolution or preset if the frame rate drops.
 

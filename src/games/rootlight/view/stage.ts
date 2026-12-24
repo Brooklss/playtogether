@@ -43,7 +43,7 @@ export class Stage {
     const p = core.preset, low = p.name === 'low';
     this.light = new LightMap(this.shared, low ? 200 : p.name === 'medium' ? 300 : 400, low ? 8 : p.name === 'medium' ? 12 : 16);
     const px = this.px = low ? 70 : p.name === 'medium' ? 88 : p.name === 'ultra' ? 140 : 110;
-    this.heroes = [new HeroView(this.shared, 0, px, low ? 2 : 1), new HeroView(this.shared, 1, px, low ? 2 : 1)];
+    this.heroes = [new HeroView(this.shared, 0, px, low), new HeroView(this.shared, 1, px, low)];
     this.fx = new Fx(this.shared, Math.min(1400, p.particleBudget));
     // The Hush: darkness with a skin. It keeps away from every light that is safe to stand in.
     this.veil = new THREE.Mesh(plane(1, 1), propMaterial(this.shared, `void draw(vec2 q){ vec2 p = vP; float n = texture2D(uNoise, p*.045+vec2(uTime*.011,-uTime*.017)).r, n2 = texture2D(uNoise, p*.13-vec2(uTime*.02,uTime*.03)).g; float d = 99.;

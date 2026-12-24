@@ -14,7 +14,7 @@ const rootlight: GameModule = {
   maxPlayers: 2,
   stateRate: 0,
   options: [
-    { key: 'hostHero', label: 'Host plays', type: 'select', default: '0', choices: [{ value: '0', label: 'Burr (climbs, swims, grows plants)' }, { value: '1', label: 'Filo (dashes, rides wires, gives light)' }] },
+    { key: 'hostHero', label: 'Host plays', type: 'select', default: '0', choices: [{ value: '0', label: 'Burr (bow, climbs, swims, grows plants)' }, { value: '1', label: 'Filo (sword, dashes, rides wires, gives light)' }] },
   ],
   async load() {
     const { RootlightGame } = await import('./game');

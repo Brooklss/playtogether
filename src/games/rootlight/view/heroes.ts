@@ -39,7 +39,9 @@ const W = 4.8, H = 4.5, FEET = 1.05;
 export const shaders = {
   v: 'varying vec2 vU; varying vec2 vP; void main(){ vU = uv; vec4 w = modelMatrix*vec4(position,1.); vP = w.xy; gl_Position = projectionMatrix*viewMatrix*w; }',
   f: `${COMMON}uniform sampler2D uPic; uniform float uFlash, uA; varying vec2 vU; varying vec2 vP;
-void main(){ vec4 c = texture2D(uPic, vU); if (c.a < .004) discard; vec3 l = max(shine(vP), vec3(.46,.44,.52)); c.rgb = mix(c.rgb*l, vec3(1.,.93,.82)*c.a, uFlash); gl_FragColor = c*uA;
+// The browser needs twice as long for a drawing whose colours it has to convert, so that happens here.
+vec3 toLight(vec3 c){ return mix(c/12.92, pow((c+.055)/1.055, vec3(2.4)), step(.04045, c)); }
+void main(){ vec4 c = texture2D(uPic, vU); if (c.a < .004) discard; c.rgb = toLight(c.rgb/c.a)*c.a; vec3 l = max(shine(vP), vec3(.46,.44,.52)); c.rgb = mix(c.rgb*l, vec3(1.,.93,.82)*c.a, uFlash); gl_FragColor = c*uA;
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`,
@@ -60,7 +62,7 @@ export class HeroView {
   private hand = [new THREE.Vector2(), new THREE.Vector2()];
   private blink = 2; private idle = 0; private pop = 1; private wasDead = false; private lastVx = 0; private lastVy = 0; private flip = 1;
   private leaf = [1, 1]; private spread = 0; private on = 1; private tail = 0; private lx = 0; private ly = 0;
-  private armA = -2.5; private armV = 0; private footA = [0, 0]; private talk = 0; private skip = 0;
+  private armA = -2.5; private armV = 0; private footA = [0, 0]; private talk = 0; private turnOf = 0;
   private sp: { x: number; y: number; px: number; py: number }[] = [];
   private vine: Ribbon | null = null; private vineLen = 0;
   private trail: Ribbon; private tp: { x: number; y: number }[] = []; private trailOn = 0;
@@ -68,11 +70,11 @@ export class HeroView {
   /** Middle of the head right now, for speech bubbles and lights. */
   readonly head = new THREE.Vector2();
 
-  constructor(private shared: Shared, readonly id: HeroId, private scale = 100, private every = 1) {
+  constructor(private shared: Shared, readonly id: HeroId, private scale = 100, private thrifty = false) {
     this.canvas.width = Math.round(W * scale); this.canvas.height = Math.round(H * scale);
     this.pen = new Pen(this.canvas.getContext('2d')!, 3 + id);
     this.tex = new THREE.CanvasTexture(this.canvas);
-    this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.generateMipmaps = false; this.tex.minFilter = THREE.LinearFilter; this.tex.premultiplyAlpha = true;
+    this.tex.generateMipmaps = false; this.tex.minFilter = THREE.LinearFilter; this.tex.premultiplyAlpha = true;
     this.pose = { hip: [0, 0.4], lean: 0, head: [0, 1], headA: 0, foot: [[0, 0], [0, 0]], footA: [0, 0], hand: [[0, 0], [0, 0]], tail: 0, cloth: [], ex: 0, ey: 0, open: 1, fear: 0, talk: 0, angry: 0, lit: 1, leaf: [1, 1, 0.45, -0.5], used: [0, 0], spread: 0, arm: 0, stow: 0, draw: -1, cut: [0, 0, 0], t: 0 };
     this.mat = new THREE.ShaderMaterial({ uniforms: { ...(shared as unknown as Record<string, THREE.IUniform>), uPic: { value: this.tex }, uFlash: { value: 0 }, uA: { value: 1 } }, vertexShader: shaders.v, fragmentShader: shaders.f, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
     this.mats.push(this.mat);
@@ -206,7 +208,9 @@ export class HeroView {
     this.halo.position.set(this.head.x + 0.12 * f, this.head.y + 0.15, 0); this.haloOn.value = B ? 0 : this.on * (0.9 + 0.1 * Math.sin(t * 11)); this.halo.visible = !B && this.on > 0.02;
     this.mat.uniforms.uFlash.value = s.hurt > 0.75 ? (s.hurt - 0.75) * 3.4 : 0;
     this.mat.uniforms.uA.value = s.hurt > 0 && s.hurt < 0.75 && Math.sin(t * 48) > 0.2 ? 0.45 : 1;
-    if (++this.skip >= this.every) { this.skip = 0; this.drawPose(Math.abs(turn) / big, big); }
+    // Drawing costs far more than moving the drawing, so the two heroes take turns.
+    const still = this.thrifty && s.ground && Math.abs(s.vx) < 0.2 && !s.act && this.squash > 0.98 && Math.abs(this.flip) > 0.98;
+    if (this.turnOf++ % (still ? 4 : 2) === this.id) this.drawPose(Math.abs(turn) / big, big);
     // Streak behind fast moves.
     const fast = s.dash || s.zip || (B && !!s.hook && l2(s.vx, s.vy) > 9);
     this.trailOn += ((fast ? 1 : 0) - this.trailOn) * (1 - Math.exp(-dt * (fast ? 40 : 7)));
