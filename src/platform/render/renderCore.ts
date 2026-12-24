@@ -245,6 +245,8 @@ export class RenderCore {
     this.film?.dispose();
     this.film = null;
     const p = this.preset;
+    // Without the film pass (Low) the picture goes straight to the screen.
+    this.renderer.toneMapping = this.finish?.paint ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
     if (this.finish && this.scene && this.camera && !this.split && p.name !== 'low') {
       this.film = new FilmPipeline(p.speedBlur ? this.finish : { ...this.finish, motionBlur: 0 }, { samples: Math.max(2, p.msaa), bloom: true });
       return;

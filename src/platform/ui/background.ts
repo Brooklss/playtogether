@@ -5,7 +5,7 @@ import type { GameModule } from '../types';
 const base = import.meta.env.BASE_URL;
 
 /** `public/hero/<game id>.webp`; games without one show their drawn cover. */
-const HERO_IDS = new Set(['racing', 'skies']);
+const HERO_IDS = new Set(['racing', 'rootlight', 'skies']);
 export const heroSrc = (id: string, small = false) => `${base}hero/${id}${small ? '-s' : ''}.webp`;
 
 export function gamePicture(g: GameModule, small = false): HTMLElement {

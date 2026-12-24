@@ -149,13 +149,13 @@ button.look.garage-open .ic svg { width: 16px; height: 16px; }
 .cta button { flex: 1 1 150px; white-space: nowrap; }
 .join-row { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 15px; }
 .join-row .code-input { width: 148px; font-size: 16px; height: 44px; text-transform: uppercase; letter-spacing: .22em; font-weight: 700; text-align: center; }
-.games { justify-self: end; display: flex; gap: 14px; }
-.game-card { position: relative; width: clamp(150px, 14vw, 210px); aspect-ratio: 16 / 10; padding: 0; border-radius: 8px; overflow: hidden; border: 2px solid rgba(255,255,255,.18); opacity: .75; transition: opacity .2s, border-color .2s, transform .12s, box-shadow .2s; }
+.games { justify-self: end; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 14px; min-width: 0; }
+.game-card { position: relative; width: clamp(132px, 9.2vw, 190px); aspect-ratio: 16 / 11; padding: 0; border-radius: 8px; overflow: hidden; border: 2px solid rgba(255,255,255,.18); opacity: .75; transition: opacity .2s, border-color .2s, transform .12s, box-shadow .2s; }
 .game-card:hover:not(:disabled) { opacity: 1; }
 .game-card.on { opacity: 1; border-color: #fff; box-shadow: 0 14px 34px -16px #000, inset 0 -4px 0 var(--accent); }
 .game-card .game-pic { position: absolute; inset: 0; }
 .game-card-text { position: absolute; inset: auto 0 0 0; padding: 26px 12px 10px; display: flex; flex-direction: column; gap: 1px; text-align: left; background: linear-gradient(transparent, rgba(8,11,17,.88)); }
-.game-card-text b { font-family: var(--display); font-style: italic; font-size: 20px; line-height: 1.05; font-weight: 800; text-transform: uppercase; letter-spacing: .02em; }
+.game-card-text b { font-family: var(--display); font-style: italic; font-size: 18px; line-height: 1.05; font-weight: 800; text-transform: uppercase; letter-spacing: .02em; }
 .game-card-text span { font-size: 12px; font-weight: 500; color: var(--muted); }
 /* Upright phones and tablets: picture on top, controls below. */
 @media (max-width: 600px), (max-width: 860px) and (orientation: portrait) {
@@ -163,15 +163,15 @@ button.look.garage-open .ic svg { width: 16px; height: 16px; }
   .backdrop .game-pic { bottom: 46%; }
   .backdrop .game-pic img { object-position: 74% 50%; }
   .home-main { display: flex; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 20px; }
-  .games { order: -1; justify-self: auto; gap: 10px; }
-  .games .game-card { flex: 1 1 0; min-width: 0; width: auto; }
+  .games { order: -1; justify-self: auto; justify-content: flex-start; gap: 8px; }
+  .games .game-card { flex: 1 1 30%; min-width: 0; width: auto; }
 }
 /* Phones on their side and small windows: games in a column on the right. */
 @media (min-width: 601px) and (max-width: 1080px) and (orientation: landscape), (min-width: 601px) and (max-height: 560px) {
   .home-main { grid-template-columns: minmax(0, 500px) minmax(0, 1fr); }
   .you { grid-template-columns: minmax(0, 168px) minmax(0, 1fr); gap: 16px; }
   .you .swatches { gap: 6px; flex-wrap: nowrap; }
-  .games { flex-direction: column; gap: 8px; }
+  .games { flex-flow: column nowrap; gap: 8px; }
   .games .game-card { width: clamp(150px, 24vw, 210px); }
 }
 @media (max-width: 860px), (max-width: 1080px) and (orientation: landscape), (max-height: 560px) {
@@ -191,6 +191,8 @@ button.look.garage-open .ic svg { width: 16px; height: 16px; }
 @media (max-height: 560px) and (min-width: 600px) {
   .topbar { padding-bottom: 0; }
   .pitch { gap: 9px; }
+  .games { gap: 6px; }
+  .games .game-card { height: 44px; }
   .pitch h1 { font-size: 44px; }
   .pitch h1::after, .tagline, .tags, .looks-note { display: none; }
   button.big { min-height: 46px; font-size: 20px; }
@@ -264,8 +266,8 @@ button.look.garage-open .ic svg { width: 16px; height: 16px; }
 .ping.ok { color: var(--warn); }
 .ping.slow { color: var(--bad); }
 .badge { font-size: 12px; padding: 3px 9px; margin-right: 6px; border-radius: 7px; background: rgba(255,210,63,.16); color: var(--warn); font-weight: 650; }
-.game-tabs { display: flex; gap: 10px; }
-.game-card.small { flex: 1; width: auto; aspect-ratio: 16 / 8; }
+.game-tabs { display: flex; flex-wrap: wrap; gap: 10px; }
+.game-card.small { flex: 1 1 118px; max-width: 200px; width: auto; aspect-ratio: 16 / 8; }
 .game-card.small .game-card-text b { font-size: 18px; }
 .options { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .options select { width: 100%; }

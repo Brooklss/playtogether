@@ -23,6 +23,8 @@ interface Song {
   /** Answer to the tune, played the second time round. */
   answer: Note[];
   lead: Wave; dirt: number; bright: number; swing: number;
+  /** Quiet pieces: plucked notes instead of synths, soft bass, slow pads, no build-ups. */
+  calm?: boolean;
 }
 
 const MINOR = [0, 2, 3, 5, 7, 8, 10], DORIAN = [0, 2, 3, 5, 7, 9, 10], DESERT = [0, 1, 4, 5, 7, 8, 10];
@@ -42,6 +44,18 @@ export const SONGS: Record<string, Song> = {
   // Fast and icy drum & bass.
   snow: { bpm: 172, root: 50, scale: DORIAN, chords: [0, 0, 3, 3, 5, 5, 4, 6], kick: 'x.........x.....', snare: '....x.......x...', hats: 'x.xxx.x.x.xxx.xo', bass: '0.....0..0..8...', arp: '0.3.2.4.3.5.2.4.', lead: 'triangle', dirt: 0.35, bright: 1, swing: 0,
     hook: [[0, 11, 10], [12, 9, 4], [16, 8, 12], [32, 9, 10], [44, 11, 4], [48, 7, 14]], answer: [[0, 11, 6], [8, 12, 6], [16, 14, 12], [32, 13, 6], [40, 12, 6], [48, 11, 8], [58, 9, 5]] },
+  // Rootlight: a sleeping greenhouse, flooded pipes, a storm, and the place where it is quiet.
+  rootlight1: { bpm: 84, root: 57, scale: DORIAN, chords: [0, 3, 0, 4, 5, 3, 0, 0], kick: '................', snare: '................', hats: '..x...x...x...x.', bass: '0.......4.......', arp: '0.2.4.3.2.1.3.2.', lead: 'triangle', dirt: 0, bright: 0.55, swing: 0.1, calm: true,
+    hook: [[0, 7, 6], [8, 9, 4], [12, 8, 4], [16, 7, 10], [32, 5, 6], [40, 7, 4], [44, 8, 4], [48, 4, 12]], answer: [[0, 11, 6], [8, 9, 4], [12, 8, 4], [16, 9, 10], [32, 8, 6], [40, 7, 4], [44, 5, 4], [48, 7, 14]] },
+  rootlight2: { bpm: 76, root: 50, scale: MINOR, chords: [0, 0, 5, 6, 3, 3, 4, 4], kick: 'x.......x.......', snare: '................', hats: '....x.......x...', bass: '0.....0.4.......', arp: '0...3.2...4.1...', lead: 'sine', dirt: 0, bright: 0.45, swing: 0, calm: true,
+    hook: [[0, 9, 10], [12, 8, 4], [16, 7, 12], [32, 11, 8], [42, 9, 4], [48, 8, 14]], answer: [[0, 7, 8], [10, 8, 4], [16, 9, 12], [32, 6, 8], [42, 7, 4], [48, 4, 14]] },
+  rootlight3: { bpm: 100, root: 52, scale: MINOR, chords: [0, 5, 2, 6, 0, 5, 3, 4], kick: 'x.....x...x.....', snare: '........x.......', hats: 'x.x.x.x.x.x.x.x.', bass: '0..0..4.0..0..4.', arp: '0.2.4.5.4.2.3.1.', lead: 'triangle', dirt: 0, bright: 0.75, swing: 0.06, calm: true,
+    hook: [[0, 7, 3], [3, 9, 3], [6, 11, 8], [16, 12, 3], [19, 11, 3], [22, 9, 8], [32, 11, 3], [35, 9, 3], [38, 8, 8], [48, 9, 14]], answer: [[0, 14, 6], [8, 13, 3], [11, 12, 3], [16, 11, 10], [32, 9, 6], [40, 11, 3], [43, 8, 3], [48, 7, 14]] },
+  rootlight4: { bpm: 66, root: 49, scale: DESERT, chords: [0, 0, 1, 0, 5, 5, 1, 0], kick: 'x..x............', snare: '................', hats: '................', bass: '0...............', arp: '0.......2...1...', lead: 'sine', dirt: 0, bright: 0.3, swing: 0, calm: true,
+    hook: [[0, 7, 14], [16, 8, 14], [32, 9, 8], [42, 8, 4], [48, 7, 14]], answer: [[0, 11, 14], [16, 9, 14], [32, 8, 14], [48, 4, 14]] },
+  // Something is right behind you.
+  rootlightRun: { bpm: 152, root: 49, scale: MINOR, chords: [0, 0, 5, 5, 3, 3, 4, 4], kick: 'x.....x.x.....x.', snare: '....x.......x...', hats: 'x.x.x.x.x.x.x.x.', bass: '0.0.0.8.0.0.8.4.', arp: '0.1.2.3.4.3.2.1.', lead: 'sawtooth', dirt: 0.45, bright: 0.8, swing: 0,
+    hook: [[0, 7, 3], [4, 7, 3], [8, 8, 3], [12, 9, 4], [16, 11, 10], [32, 9, 3], [36, 9, 3], [40, 8, 3], [44, 7, 4], [48, 6, 12]], answer: [[0, 14, 6], [8, 13, 6], [16, 12, 6], [24, 11, 6], [32, 9, 6], [40, 11, 6], [48, 12, 14]] },
   test: { bpm: 128, root: 55, scale: MINOR, chords: [0, 2, 5, 6], kick: 'x...x...x...x...', snare: '....x.......x...', hats: '..x...x...x...x.', bass: '0..0..0.0..0..8.', arp: '0.2.4.2.0.2.4.3.', lead: 'square', dirt: 0.1, bright: 0.8, swing: 0,
     hook: [[0, 7, 4], [6, 9, 4], [12, 11, 4], [16, 9, 10], [32, 8, 4], [38, 9, 4], [44, 8, 4], [48, 7, 12]], answer: [[0, 11, 4], [6, 9, 4], [12, 8, 4], [16, 9, 10], [32, 7, 4], [38, 8, 4], [44, 9, 4], [48, 11, 12]] },
 };
@@ -183,20 +197,31 @@ export function renderSong(name: string, rate = RATE): [Float32Array<ArrayBuffer
     const a = arrangement(b), t0 = b * bar, chord = s.chords[b % s.chords.length];
     const at = (i: number) => t0 + i * step + (i % 2 ? step * s.swing : 0);
     const open = a.breakdown ? 0.4 + (b - 20) * 0.35 : a.light ? 0.45 + b * 0.12 : 1;
-    if (a.crash) hiss(t0, 1.7, 0.24, 'high', 4200, 0.5, 0.15);
-    if (b === 7) riser(t0, bar, 500, 8000, 0.01, 0.15);
-    if (b === 22) riser(t0, bar, 500, 3000, 0.01, 0.06);
-    if (b === 23) riser(t0, bar, 3000, 8000, 0.06, 0.16);
-    if (b === 23) for (let i = 0; i < 16; i++) if (i >= 8 || i % 2 === 0) snare(at(i), 0.25 + i * 0.045);
+    if (a.crash && !s.calm) hiss(t0, 1.7, 0.24, 'high', 4200, 0.5, 0.15);
+    if (b === 7 && !s.calm) riser(t0, bar, 500, 8000, 0.01, 0.15);
+    if (b === 22 && !s.calm) riser(t0, bar, 500, 3000, 0.01, 0.06);
+    if (b === 23 && !s.calm) riser(t0, bar, 3000, 8000, 0.06, 0.16);
+    if (b === 23 && !s.calm) for (let i = 0; i < 16; i++) if (i >= 8 || i % 2 === 0) snare(at(i), 0.25 + i * 0.045);
     for (let i = 0; i < 16; i++) {
       const t = at(i), hat = s.hats[i];
       if (a.drums) {
-        if (s.kick[i] === 'x' && !(a.fill && i >= 12)) kick(t);
+        if (s.kick[i] === 'x' && s.calm) thump(t, 0.4, 0.55, 110, 48, 0.03, 12);
+        else if (s.kick[i] === 'x' && !(a.fill && i >= 12)) kick(t);
         if (!a.light && s.snare[i] === 'x') snare(t);
-        if (a.fill && i >= 11) snare(t, 0.35 + (i - 11) * 0.13);
-        if (hat === 'x') hiss(t, 0.045, i % 4 === 2 ? 0.17 : 0.1, 'high', 8200, 0.7, -0.2);
+        if (a.fill && i >= 11 && !s.calm) snare(t, 0.35 + (i - 11) * 0.13);
+        if (hat === 'x') hiss(t, s.calm ? 0.025 : 0.045, (i % 4 === 2 ? 0.17 : 0.1) * (s.calm ? 0.35 : 1), 'high', 8200, 0.7, -0.2);
         if (hat === 'o') hiss(t, 0.17, 0.15, 'high', 7200, 0.7, 0.2);
       } else if (i % 4 === 2) hiss(t, 0.05, 0.08, 'high', 8200);
+      if (s.calm) {
+        // A soft upright bass and something between a harp and a music box.
+        if (s.bass[i] !== '.' && b >= 2) voice(t, freq(chord + Number(s.bass[i]), -2), step * 6, { type: 'triangle', vol: 0.5, to: dry, from: 90, peak: 420 });
+        if (s.arp[i] !== '.') {
+          const f = freq(chord + [0, 2, 4, 7, 9, 11][Number(s.arp[i])], 1), pan = i % 4 < 2 ? -0.5 : 0.5, v = b % 8 === 7 ? 0.09 : 0.13;
+          voice(t, f, step * 5, { type: 'triangle', vol: v, to: arps, from: 200, peak: 1800 + 2600 * s.bright, pan, attack: 0.003 });
+          voice(t, f * 2, step * 3, { type: 'sine', vol: v * 0.4, to: arps, from: 400, peak: 7000, pan: -pan, attack: 0.002 });
+        }
+        continue;
+      }
       if (a.bass && s.bass[i] !== '.') {
         const f = freq(chord + (s.bass[i] === '8' ? s.scale.length : 0), -2);
         voice(t, f, step * 1.35, { type: 'sawtooth', vol: 0.4, to: basses, voices: 2, spread: 7, from: 130, peak: (500 + 900 * s.bright) * open, q: 1.6 });
@@ -207,14 +232,14 @@ export function renderSong(name: string, rate = RATE): [Float32Array<ArrayBuffer
         voice(t, freq(deg, 1), step * 0.95, { type: 'sawtooth', vol: a.lead ? 0.055 : 0.085, to: arps, voices: 2, spread: 9, from: 500, peak: (1300 + 3400 * s.bright) * open, pan: i % 4 < 2 ? -0.45 : 0.45, q: 1.3 });
       }
     }
-    if (a.pad) [0, 2, 4, 7].forEach((d, i) => voice(t0, freq(chord + d, 0), bar * 0.99, { type: 'sawtooth', vol: a.breakdown ? 0.06 : 0.042, to: pads, voices: 3, spread: 16, from: 700 + 900 * s.bright, peak: (1200 + 1900 * s.bright) * (a.breakdown ? 0.7 : 1), attack: 0.03, pan: (i - 1.5) * 0.4 }));
+    if (a.pad) [0, 2, 4, 7].forEach((d, i) => voice(t0, freq(chord + d, 0), bar * (s.calm ? 1.25 : 0.99), { type: 'sawtooth', vol: a.breakdown ? 0.06 : 0.042, to: pads, voices: 3, spread: 16, from: (700 + 900 * s.bright) * (s.calm ? 0.45 : 1), peak: (1200 + 1900 * s.bright) * (a.breakdown ? 0.7 : 1) * (s.calm ? 0.5 : 1), attack: s.calm ? bar * 0.35 : 0.03, pan: (i - 1.5) * 0.4 }));
     // Power chords under the dirty tracks.
     if (s.dirt > 0.6 && a.bass && !a.light) for (const i of [0, 3, 6, 10]) for (const d of [0, 4]) voice(at(i), freq(chord + d, -1), step * 1.7, { type: 'sawtooth', vol: 0.12, to: basses, voices: 2, spread: 14, from: 900, peak: 2600 });
     if (a.lead && b % 4 === 0) {
       for (const [i, deg, len] of b % 8 < 4 ? s.hook : s.answer) {
         const t = t0 + i * step, dur = len * step * 0.95;
-        voice(t, freq(deg, 0), dur, { type: s.lead, vol: s.lead === 'triangle' ? 0.22 : s.lead === 'square' ? 0.1 : 0.115, to: leads, voices: 3, spread: 11, from: 1500, peak: 3200 + 2600 * s.bright, attack: 0.012 });
-        if (a.high) voice(t, freq(deg, 1), dur, { type: 'sawtooth', vol: 0.045, to: leads, voices: 3, spread: 15, from: 1800, peak: 6500 });
+        voice(t, freq(deg, 0), dur, { type: s.lead, vol: s.lead === 'triangle' || s.lead === 'sine' ? 0.22 : s.lead === 'square' ? 0.1 : 0.115, to: leads, voices: 3, spread: s.calm ? 6 : 11, from: 1500, peak: 3200 + 2600 * s.bright, attack: s.calm ? 0.06 : 0.012 });
+        if (a.high) voice(t, freq(deg, 1), dur, { type: s.calm ? 'sine' : 'sawtooth', vol: s.calm ? 0.07 : 0.045, to: leads, voices: 3, spread: 15, from: 1800, peak: 6500 });
       }
     }
   }

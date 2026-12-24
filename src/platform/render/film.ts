@@ -20,6 +20,8 @@ export interface FinishLook {
   motionBlur: number;
   /** Glow strength. */
   bloom: number;
+  /** The colours are painted by hand: show them as they are, without the film curve. */
+  paint?: boolean;
 }
 
 /** A solid box that moves by itself (a car), so it blurs by its own motion. */
@@ -40,7 +42,7 @@ const FRAG = /* glsl */ `
   uniform vec3 uBodyC[${MAX_BODIES}], uBodyH[${MAX_BODIES}];
   uniform int uBodies;
   uniform vec4 uGrade; // saturation, contrast, warmth, vignette
-  uniform float uGrain, uShutter, uTime, uSpeed, uBloom;
+  uniform float uGrain, uShutter, uTime, uSpeed, uBloom, uPaint;
   #include <tonemapping_pars_fragment>
 
   vec3 worldAt(vec2 uv) { vec4 w = uInv * vec4(vec3(uv, texture2D(tDepth, uv).r) * 2.0 - 1.0, 1.0); return w.xyz / w.w; }
@@ -90,7 +92,8 @@ const FRAG = /* glsl */ `
 
     if (uBloom > 0.0) col += texture2D(tBloom, vUv).rgb * uBloom;
     col *= vec3(1.0 + uGrade.z * 0.6, 1.0 + uGrade.z * 0.12, 1.0 - uGrade.z * 0.6);
-    col = ACESFilmicToneMapping(clamp(col, 0.0, 80.0));
+    if (uPaint > 0.5) { vec3 over = max(col - 0.8, 0.0); col = min(col, 0.8) + 0.2 * (1.0 - exp(-over * 4.0)); }
+    else col = ACESFilmicToneMapping(clamp(col, 0.0, 80.0));
     col = sRGBTransferOETF(vec4(col, 1.0)).rgb;
     // Contrast pivots on middle grey; shadows cool a touch, highlights warm.
     col = clamp((col - 0.46) * uGrade.y + 0.46, 0.0, 1.0);
@@ -157,7 +160,7 @@ export class FilmPipeline {
     this.mat = quad(FRAG, {
       tDiffuse: { value: null }, tDepth: { value: null }, tBloom: { value: null }, uInv: { value: new THREE.Matrix4() }, uPrev: { value: new THREE.Matrix4() },
       uBodies: { value: 0 }, uBodyInv: { value: list(() => new THREE.Matrix4()) }, uBodyPrev: { value: list(() => new THREE.Matrix4()) }, uBodyC: { value: list(() => new THREE.Vector3()) }, uBodyH: { value: list(() => new THREE.Vector3()) },
-      uGrade: { value: new THREE.Vector4() }, uGrain: { value: 0 }, uShutter: { value: 0 }, uTime: { value: 0 }, uSpeed: { value: 0 }, uBloom: { value: 0 }, toneMappingExposure: { value: 1 },
+      uGrade: { value: new THREE.Vector4() }, uGrain: { value: 0 }, uShutter: { value: 0 }, uTime: { value: 0 }, uSpeed: { value: 0 }, uBloom: { value: 0 }, uPaint: { value: 0 }, toneMappingExposure: { value: 1 },
     });
   }
 
@@ -209,6 +212,7 @@ export class FilmPipeline {
     u.uBloom.value = this.glow.length ? k.bloom : 0;
     u.uGrade.value.set(k.saturation, k.contrast, k.warmth, k.vignette);
     u.uGrain.value = k.grain;
+    u.uPaint.value = k.paint ? 1 : 0;
     u.uTime.value = this.time += dt;
     u.uSpeed.value = this.speed;
     u.toneMappingExposure.value = r.toneMappingExposure;
