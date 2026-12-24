@@ -1,0 +1,395 @@
+{
+ "id": "circuit",
+ "name": "Silverbrook Ring",
+ "description": "A grand-prix circuit in the rain: full grandstands, tyre walls and a mirror-wet track.",
+ "theme": "circuit",
+ "laps": 3,
+ "seed": 4242,
+ "music": "circuit",
+ "track": {
+  "width": 18,
+  "points": [
+   [
+    -100,
+    -380,
+    9
+   ],
+   [
+    60,
+    -380,
+    9
+   ],
+   [
+    220,
+    -380,
+    9
+   ],
+   [
+    380,
+    -374,
+    9
+   ],
+   [
+    505,
+    -338,
+    10
+   ],
+   [
+    556,
+    -255,
+    11
+   ],
+   [
+    520,
+    -178,
+    13
+   ],
+   [
+    430,
+    -150,
+    15
+   ],
+   [
+    330,
+    -165,
+    17
+   ],
+   [
+    238,
+    -135,
+    18
+   ],
+   [
+    222,
+    -55,
+    17
+   ],
+   [
+    290,
+    5,
+    15
+   ],
+   [
+    390,
+    30,
+    13
+   ],
+   [
+    500,
+    45,
+    12
+   ],
+   [
+    600,
+    100,
+    11
+   ],
+   [
+    632,
+    200,
+    10
+   ],
+   [
+    575,
+    285,
+    10
+   ],
+   [
+    470,
+    305,
+    11
+   ],
+   [
+    375,
+    262,
+    13
+   ],
+   [
+    290,
+    205,
+    15
+   ],
+   [
+    200,
+    190,
+    16
+   ],
+   [
+    125,
+    240,
+    15
+   ],
+   [
+    95,
+    325,
+    13
+   ],
+   [
+    20,
+    385,
+    12
+   ],
+   [
+    -75,
+    372,
+    11
+   ],
+   [
+    -128,
+    300,
+    11
+   ],
+   [
+    -138,
+    205,
+    12
+   ],
+   [
+    -105,
+    115,
+    13
+   ],
+   [
+    -108,
+    20,
+    14
+   ],
+   [
+    -180,
+    -35,
+    14
+   ],
+   [
+    -270,
+    -10,
+    13
+   ],
+   [
+    -330,
+    65,
+    12
+   ],
+   [
+    -375,
+    155,
+    11
+   ],
+   [
+    -460,
+    210,
+    10
+   ],
+   [
+    -560,
+    180,
+    9
+   ],
+   [
+    -612,
+    90,
+    8
+   ],
+   [
+    -604,
+    -20,
+    8
+   ],
+   [
+    -562,
+    -125,
+    8
+   ],
+   [
+    -545,
+    -225,
+    8
+   ],
+   [
+    -490,
+    -318,
+    8
+   ],
+   [
+    -390,
+    -368,
+    8
+   ],
+   [
+    -260,
+    -380,
+    9
+   ]
+  ]
+ },
+ "boostPads": [
+  0.05,
+  0.42,
+  0.78
+ ],
+ "itemRows": [
+  0.1,
+  0.27,
+  0.45,
+  0.63,
+  0.8
+ ],
+ "barriers": [
+  [
+   0.965,
+   0.05
+  ]
+ ],
+ "tyres": true,
+ "cones": false,
+ "ramps": [
+  {
+   "at": 0.305,
+   "side": -4.2,
+   "width": 6.4,
+   "length": 17,
+   "height": 2.7
+  },
+  {
+   "at": 0.935,
+   "side": 4.2,
+   "width": 6.4,
+   "length": 17,
+   "height": 2.7
+  }
+ ],
+ "lamps": {
+  "every": 58,
+  "offset": 3.4
+ },
+ "frontage": [
+  {
+   "every": 31,
+   "setback": 15,
+   "kinds": [
+    "grandstand"
+   ],
+   "ranges": [
+    [
+     0.955,
+     0.075
+    ]
+   ],
+   "gaps": 0.04
+  },
+  {
+   "every": 33,
+   "setback": 22,
+   "kinds": [
+    "grandstand"
+   ],
+   "ranges": [
+    [
+     0.27,
+     0.34
+    ],
+    [
+     0.6,
+     0.66
+    ]
+   ],
+   "gaps": 0.25
+  }
+ ],
+ "world": {
+  "size": 1600,
+  "terrain": {
+   "kind": "hills",
+   "amplitude": 7,
+   "scale": 0.0035,
+   "base": 11,
+   "walls": 150
+  }
+ },
+ "scenery": [
+  {
+   "kind": "broadleaf",
+   "density": 7,
+   "minRoadDist": 24,
+   "scale": [
+    0.8,
+    1.5
+   ],
+   "collide": true
+  },
+  {
+   "kind": "pine",
+   "density": 4,
+   "minRoadDist": 40,
+   "scale": [
+    0.9,
+    1.5
+   ],
+   "collide": true
+  },
+  {
+   "kind": "floodlight",
+   "density": 0.9,
+   "minRoadDist": 16,
+   "maxRoadDist": 34,
+   "scale": [
+    0.95,
+    1.1
+   ],
+   "collide": true,
+   "faceRoad": true
+  },
+  {
+   "kind": "neonSign",
+   "density": 2.2,
+   "minRoadDist": 11,
+   "maxRoadDist": 17,
+   "scale": [
+    0.9,
+    1.1
+   ],
+   "collide": true,
+   "faceRoad": true
+  },
+  {
+   "kind": "building",
+   "density": 0.12,
+   "minRoadDist": 60,
+   "maxRoadDist": 260,
+   "scale": [
+    0.8,
+    1.2
+   ],
+   "collide": true,
+   "faceRoad": true
+  }
+ ],
+ "sky": {
+  "top": "#5d6b7a",
+  "horizon": "#aeb8c0",
+  "ground": "#6a7068",
+  "fog": "#a8b2ba",
+  "sunDir": [
+   -0.5,
+   -0.7,
+   0.4
+  ],
+  "sunColor": "#dfe6ee",
+  "sunIntensity": 1.2,
+  "ambient": 1.0,
+  "weather": "rain",
+  "wet": true,
+  "clouds": 0.95
+ },
+ "colors": {
+  "road": "#3c3e44",
+  "roadEdge": "#f2f2f2",
+  "line": "#ffffff",
+  "ground": [
+   "#5d7d42",
+   "#4f7038",
+   "#48663a"
+  ],
+  "cliff": "#6a655c",
+  "water": "#4a6a78"
+ }
+}

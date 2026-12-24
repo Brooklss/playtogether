@@ -53,6 +53,10 @@ These use a **fraction of the lap**: `0` is the start line, `0.5` is half way.
 * `lamps` (optional): `{ "every": 70, "offset": 2.2 }`, alternating street lamps along the road.
 * `cones` (optional): `true` places knockable traffic cones on the outside of corners.
 * `frontage` (optional): rows of road-facing buildings along the main loop (see `coastal.json` and `neon.json`).
+* `avenues` (optional): `[{ "kind": "cherry", "every": 12, "offset": 4.4, "gaps": 0.2 }]`, trees or
+  rocks in rows along both sides, `offset` metres from the road edge. `ranges` limits them to parts of the lap.
+* `gates` (optional): `[0.05, 0.5]`, wooden torii gates standing over the road.
+* `tyres` (optional): `true` puts tyre walls on the outside of tight corners.
 * `arches` (optional): `{ "every": 70, "colors": ["#ff3d9a", "#22d3ee"] }`,
   glowing neon arches over the road every 70 m, colours taking turns. They
   also leave a coloured "wet road" reflection on the asphalt.
@@ -72,6 +76,8 @@ main road. Look at `coastal.json` for an example.
   base height, and how high the land rises away from the road.
 * `terrain.tilt`: e.g. `[0, -0.02]` slopes the land towards the sea.
 * `water`: sea level. Ground below it becomes water.
+* `lava`: `true` turns the water into molten rock.
+* `volcano`: `[x, z, radius, height]`, a cone with a glowing crater and lava streams. Keep it well away from the road.
 
 ### `scenery`: trees, rocks, buildings…
 
@@ -83,7 +89,8 @@ Each rule scatters one kind of object:
 
 Available kinds: `pine`, `snowPine`, `palm`, `broadleaf`, `cactus`, `deadTree`,
 `rock`, `boulder`, `mesa`, `iceRock`, `building`, `tower`, `house`, `lamp`,
-`crate`, `cone`, `snowman`, `skyscraper`, `neonSign`.
+`crate`, `cone`, `snowman`, `skyscraper`, `neonSign`, `cherry`, `pagoda`,
+`basalt`, `grandstand`, `floodlight`, `tyres`.
 
 On night maps, `building`, `tower` and `skyscraper` get lit windows and neon
 roof lines, `lamp` bulbs glow, and `neonSign` shows a glowing sign (use
@@ -100,15 +107,17 @@ Placement is random but the same for every player, based on `"seed"`.
 ### `sky` and `colors`
 
 Colours for the sky gradient, fog, sun and the ground bands from low to high.
-For snowy peaks, set `peakHeight` and `peak`. `weather` can be `snow`, `dust`
-or `none`. `music` picks a built-in music style: `neon`, `coastal`, `canyon`,
-`snow`, `test` or `menu`.
+For snowy peaks, set `peakHeight` and `peak`. `weather` can be `snow`, `dust`,
+`petals`, `ash`, `rain` or `none`. `music` picks a built-in music style: `neon`, `coastal`, `canyon`,
+`snow`, `sakura`, `ember`, `circuit`, `test` or `menu`. `theme` picks the light and the ground: `blossom`,
+`volcano` and `circuit` have their own (`airFor` in `view/atmosphere.ts`).
 
 More sky options:
 
 * `sky.clouds`: cloud cover from `0` (clear) to `1` (overcast). Default `0.35`.
 * `sky.night: true`: stars, glowing windows and signs, wet reflective roads and
   a strong neon glow under every car.
+* `sky.wet: true`: puddles and reflections on the road by day.
 * `sky.retroSun: true`: a big striped synthwave sun on the horizon, in the
   direction the light comes from (`sunDir`).
 
@@ -118,7 +127,8 @@ More colour options (great for night maps):
   right road edges (and on top of guard rails).
 * `colors.grid`: `"#ff2fd0"`, a glowing synthwave grid on the ground.
 
-`neon.json` (Neon Bay) uses all of these.
+`neon.json` (Neon Bay) uses all of these. `sakura.json`, `ember.json` and
+`circuit.json` show the gates, avenues, lava, volcano, tyre walls and rain.
 
 ## Using real 3D models (optional)
 

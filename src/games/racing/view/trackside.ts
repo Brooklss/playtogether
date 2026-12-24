@@ -7,7 +7,9 @@ import type { RenderCore } from '../../../platform/render/renderCore';
 import type { Path, Track } from '../sim/track';
 import type { Atmosphere } from './atmosphere';
 import { flareTexture } from './cars';
-import { kerbMaterial, metalMaterial, type Surfaces } from './ground';
+import { GATE_OUT } from '../sim/track';
+import { kerbMaterial, metalMaterial, propMaterial, type Surfaces } from './ground';
+import { torii } from './rocks';
 import { REFLECT_LAYER, type Look } from './shading';
 import { merge } from './structures';
 
@@ -40,6 +42,7 @@ export class Trackside {
     this.buildRails();
     this.buildGantry();
     if (track.def.arches) this.buildArches(track.def.arches);
+    if (track.def.gates) this.buildGates(track.def.gates);
     this.buildPads();
     this.buildRamps();
     this.buildBoxes();
@@ -91,7 +94,7 @@ export class Trackside {
         g.setAttribute('road', new THREE.Float32BufferAttribute(rd, 4));
         g.setIndex(idx);
         // The road itself is left out of the wet-road mirror (it is the mirror).
-        this.add(g, mat, { reflect: !this.track.def.sky.night });
+        this.add(g, mat, { reflect: !this.sf.wet });
       }
     }
   }
@@ -249,6 +252,17 @@ export class Trackside {
       }
     }
     return out;
+  }
+
+  /** Wooden gates standing over the road. */
+  private buildGates(where: number[]) {
+    const p = this.track.main, geo = torii(p.width / 2 + GATE_OUT), mat = propMaterial(this.core, this.atmo);
+    this.mats.push(mat);
+    for (const f of where) {
+      const i = Math.round(f * p.n) % p.n, m = this.add(geo, mat, { cast: true });
+      m.position.set(p.x[i], p.y[i] - 0.1, p.z[i]);
+      m.rotation.y = Math.atan2(p.tx[i], p.tz[i]);
+    }
   }
 
   private buildGantry() {

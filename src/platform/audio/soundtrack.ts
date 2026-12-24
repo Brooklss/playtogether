@@ -44,6 +44,15 @@ export const SONGS: Record<string, Song> = {
   // Fast and icy drum & bass.
   snow: { bpm: 172, root: 50, scale: DORIAN, chords: [0, 0, 3, 3, 5, 5, 4, 6], kick: 'x.........x.....', snare: '....x.......x...', hats: 'x.xxx.x.x.xxx.xo', bass: '0.....0..0..8...', arp: '0.3.2.4.3.5.2.4.', lead: 'triangle', dirt: 0.35, bright: 1, swing: 0,
     hook: [[0, 11, 10], [12, 9, 4], [16, 8, 12], [32, 9, 10], [44, 11, 4], [48, 7, 14]], answer: [[0, 11, 6], [8, 12, 6], [16, 14, 12], [32, 13, 6], [40, 12, 6], [48, 11, 8], [58, 9, 5]] },
+  // Plucked spring melody over a light, quick beat.
+  sakura: { bpm: 140, root: 57, scale: MINOR, chords: [5, 6, 0, 0, 5, 6, 2, 4], kick: 'x.....x...x.....', snare: '....x.......x..x', hats: 'x.x.xox.x.x.xox.', bass: '0..0..4.0..8..4.', arp: '0.3.1.4.2.5.3.1.', lead: 'triangle', dirt: 0.1, bright: 0.9, swing: 0.05,
+    hook: [[0, 9, 3], [3, 11, 3], [6, 12, 6], [14, 11, 2], [16, 9, 4], [20, 7, 8], [32, 9, 3], [35, 11, 3], [38, 14, 6], [46, 12, 2], [48, 11, 12]], answer: [[0, 14, 3], [3, 16, 3], [6, 14, 6], [14, 12, 2], [16, 11, 4], [20, 9, 8], [32, 7, 3], [35, 9, 3], [38, 11, 6], [46, 9, 2], [48, 7, 14]] },
+  // Heavy and threatening, with half-time drums.
+  ember: { bpm: 146, root: 49, scale: DESERT, chords: [0, 0, 1, 0, 5, 5, 1, 1], kick: 'x..x....x.x.....', snare: '........x.......', hats: 'x.xxx.xxx.xxx.xo', bass: '0.00.0.80.00.1..', arp: '0..1..2..1..3..2', lead: 'sawtooth', dirt: 1, bright: 0.65, swing: 0,
+    hook: [[0, 7, 6], [6, 8, 2], [8, 7, 6], [16, 11, 8], [26, 9, 4], [32, 8, 6], [38, 9, 2], [40, 8, 6], [48, 7, 14]], answer: [[0, 14, 6], [6, 12, 2], [8, 11, 6], [16, 12, 8], [26, 11, 4], [32, 9, 6], [40, 8, 6], [48, 7, 6], [56, 4, 7]] },
+  // Straight, driving race-day rock.
+  circuit: { bpm: 150, root: 52, scale: DORIAN, chords: [0, 0, 3, 3, 6, 6, 0, 4], kick: 'x.x...x.x.x...x.', snare: '....x.......x...', hats: 'x.x.x.x.x.x.x.xo', bass: '0.0.0.0.0.0.0.8.', arp: '0.1.2.1.3.1.2.1.', lead: 'sawtooth', dirt: 0.7, bright: 0.9, swing: 0,
+    hook: [[0, 7, 3], [4, 9, 3], [8, 11, 7], [16, 10, 3], [20, 9, 3], [24, 7, 7], [32, 9, 3], [36, 11, 3], [40, 12, 7], [48, 11, 12]], answer: [[0, 14, 7], [8, 12, 3], [12, 11, 3], [16, 12, 7], [24, 9, 7], [32, 11, 3], [36, 10, 3], [40, 9, 7], [48, 7, 14]] },
   // Rootlight: a sleeping greenhouse, flooded pipes, a storm, and the place where it is quiet.
   rootlight1: { bpm: 84, root: 57, scale: DORIAN, chords: [0, 3, 0, 4, 5, 3, 0, 0], kick: '................', snare: '................', hats: '..x...x...x...x.', bass: '0.......4.......', arp: '0.2.4.3.2.1.3.2.', lead: 'triangle', dirt: 0, bright: 0.55, swing: 0.1, calm: true,
     hook: [[0, 7, 6], [8, 9, 4], [12, 8, 4], [16, 7, 10], [32, 5, 6], [40, 7, 4], [44, 8, 4], [48, 4, 12]], answer: [[0, 11, 6], [8, 9, 4], [12, 8, 4], [16, 9, 10], [32, 8, 6], [40, 7, 4], [44, 5, 4], [48, 7, 14]] },

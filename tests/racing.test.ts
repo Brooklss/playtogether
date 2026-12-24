@@ -324,7 +324,7 @@ describe('racing protocol', () => {
 describe('car builds', () => {
   it('packs and unpacks every part', async () => {
     const { PART_GROUPS, packBuild, unpackBuild, buildFor, botBuild, CAR_STYLES } = await import('../src/games/racing/config/cars');
-    const b = { car: 4, livery: 2, rims: 6, rockets: 3, wing: 2, glow: 7, flame: 3 };
+    const b = { car: 7, livery: 2, rims: 6, rockets: 3, wing: 2, glow: 7, flame: 3 };
     expect(unpackBuild(packBuild(b))).toEqual(b);
     // The whole build fits the range the lobby accepts from other players.
     expect(PART_GROUPS.reduce((n, g) => n + g.bits, 0)).toBeLessThanOrEqual(30);
@@ -334,11 +334,53 @@ describe('car builds', () => {
     // No pick, or one for a car that does not exist: a bare car by grid slot.
     expect(buildFor(-1, 7)).toBe(7 % CAR_STYLES.length);
     expect(buildFor(undefined, 1)).toBe(1);
-    expect(buildFor(7, 2)).toBe(2);
+    expect(buildFor(7, 2)).toBe(7);
+    expect(buildFor(Number.NaN, 2)).toBe(2);
     expect(buildFor(packBuild(b), 0)).toBe(packBuild(b));
     // Parts sent by another player that do not exist fall back to standard.
     expect(unpackBuild(packBuild({ car: 1 }) | (7 << 3)).livery).toBe(0);
     expect(unpackBuild(botBuild(2, 11)).car).toBe(2);
+  });
+});
+
+describe('every car is complete', () => {
+  it('has a look, specs, an engine and a model', async () => {
+    const { CAR_STYLES } = await import('../src/games/racing/config/cars');
+    const { ENGINES } = await import('../src/games/racing/config/engines');
+    expect(CAR_SPECS.length).toBe(CAR_STYLES.length);
+    expect(ENGINES.length).toBe(CAR_STYLES.length);
+    // The car takes three bits of a build.
+    expect(CAR_STYLES.length).toBeLessThanOrEqual(8);
+    expect(new Set(CAR_STYLES.map((c) => c.name)).size).toBe(CAR_STYLES.length);
+    for (const c of CAR_STYLES) expect(readFileSync(new URL(`../public/racing/cars/${c.body}.glb`, import.meta.url)).length).toBeGreaterThan(50_000);
+  });
+
+  it('sounds: revs up through the gears and stays within limits', async () => {
+    const { ENGINES } = await import('../src/games/racing/config/engines');
+    const { EngineVoice } = await import('../src/games/racing/sound/engineVoice');
+    const { Drivetrain } = await import('../src/games/racing/sound/drivetrain');
+    ENGINES.forEach((spec, car) => {
+      const drive = new Drivetrain(car), voice = new EngineVoice(16000, spec, car + 1);
+      const a = new Float32Array(400), b = new Float32Array(400);
+      let gear = 0, peak = 0, power = 0;
+      for (let i = 0; i < 160; i++) {
+        // Flat out up to top speed, then off the accelerator.
+        const speed = Math.min(1, i / 130) * 46 * CAR_SPECS[car].top, load = i < 140 ? 1 : 0;
+        drive.step({ speed, load, grounded: true, slip: 0 }, 0.025);
+        expect(drive.gear).toBeGreaterThanOrEqual(gear);
+        gear = drive.gear;
+        expect(drive.rpm).toBeGreaterThan(spec.idle * 0.5);
+        expect(drive.rpm).toBeLessThan(spec.redline * 1.1);
+        Object.assign(voice.want, { rpm: drive.rpm, load: drive.load, speed, cut: drive.cut });
+        voice.process(a, b);
+        for (let k = 0; k < a.length; k++) { peak = Math.max(peak, Math.abs(a[k]), Math.abs(b[k])); power += a[k] * a[k]; }
+      }
+      // The highest gear is there for boosts.
+      expect(gear).toBeGreaterThanOrEqual(spec.gears.length - 1);
+      expect(Number.isFinite(power)).toBe(true);
+      expect(peak).toBeLessThanOrEqual(1.5);
+      expect(Math.sqrt(power / (160 * 400))).toBeGreaterThan(0.02);
+    });
   });
 });
 

@@ -1,133 +1,85 @@
 /**
- * Car sounds, all calculated in the browser: engines built from individual
- * exhaust pulses, tyre squeal, wind, gravel, and crashes that sound different
+ * Car sounds, all calculated in the browser: engines (engineSound.ts), tyre squeal, wind, gravel, and crashes that sound different
  * every time and heavier the harder you hit.
  */
 import type { AudioManager } from '../../../platform/audio/audio';
+import { Drivetrain } from '../sound/drivetrain';
+import { EngineSound } from './engineSound';
 
-const BASE_RPM = 3000;
-const GEARS = [0, 13, 21, 29, 37, 45, 62];
+/** Loudness of your own engine against everything else. */
+const ENGINE = 1.05;
 
-/** One looped recording of an engine at 3000 rpm. */
-function engineLoop(ctx: AudioContext, type: 'v8' | 'flat4', harsh: number): AudioBuffer {
-  const sr = ctx.sampleRate, revs = 32, n = Math.round((sr * revs * 60) / BASE_RPM);
-  const buf = ctx.createBuffer(1, n, sr), d = buf.getChannelData(0);
-  const pattern = type === 'v8' ? [1, 0.72, 0.9, 0.62, 0.97, 0.8, 0.66, 0.86] : [1, 0.52, 0.92, 0.6];
-  const fires = (revs / 2) * pattern.length, gap = n / fires;
-  let seed = type === 'v8' ? 5 : 9;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const low = type === 'v8' ? 95 : 118;
-  for (let k = 0; k < fires; k++) {
-    const at = Math.round(k * gap + (rnd() - 0.5) * gap * 0.03 + (type === 'flat4' && k % 2 ? gap * 0.06 : 0));
-    const amp = pattern[k % pattern.length] * (0.94 + rnd() * 0.12);
-    const len = Math.round(sr * 0.05);
-    let nz = 0;
-    for (let i = 0; i < len; i++) {
-      const t = i / sr;
-      nz += (rnd() * 2 - 1 - nz) * (0.22 + harsh * 0.4);
-      const v = Math.sin(6.2832 * low * t) * Math.exp(-t * 62) + 0.55 * Math.sin(6.2832 * low * 2.7 * t + 0.4) * Math.exp(-t * 95)
-        + (0.25 + harsh * 0.4) * Math.sin(6.2832 * low * 6.3 * t) * Math.exp(-t * 170) + nz * (0.3 + harsh * 0.55) * Math.exp(-t * 130);
-      d[(at + i + n) % n] += v * amp;
-    }
+export interface Rival { id: number; car: number; x: number; z: number; yaw: number; speed: number; grounded: boolean }
+
+/** An engine somewhere else on the track. The pedals of the others are not known, so they are read from how the car moves. */
+class OtherEngine {
+  private sound: EngineSound; private drive: Drivetrain;
+  id = -1;
+  private car = 0; private last = 0; private load = 0.5; private wait = 0;
+  constructor(ctx: AudioContext, bus: AudioNode, seed: number) {
+    this.sound = new EngineSound(ctx, bus, 0, seed);
+    this.drive = new Drivetrain(0);
   }
-  // Mechanical whine on top.
-  for (let i = 0; i < n; i++) d[i] += Math.sin((6.2832 * i * revs * 11) / n) * 0.035 * harsh;
-  let peak = 0;
-  for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(d[i]));
-  for (let i = 0; i < n; i++) d[i] /= peak;
-  return buf;
+
+  set(r: Rival | undefined, dt: number, o: { x: number; z: number; right: [number, number]; volume: number }) {
+    this.wait -= dt;
+    if (r && r.id !== this.id) {
+      // Someone else came closer: let the previous car fade away first.
+      if (this.id >= 0 && this.wait > 0) r = undefined;
+      else { this.id = r.id; this.car = r.car; this.last = r.speed; this.drive.swap(r.car); }
+    } else if (r) this.wait = 0.25;
+    if (!r) { this.sound.set(this.car, this.drive, 0, { volume: 0, pan: 0, distance: 40, inside: 0, behind: 1 }); if (this.wait < -1) this.id = -1; return; }
+    const pull = dt > 0 ? (r.speed - this.last) / dt : 0;
+    this.last = r.speed;
+    this.load += ((pull > -3 ? (r.speed > 1.5 ? 0.9 : 0.15) : 0) - this.load) * Math.min(1, dt * 7);
+    this.drive.step({ speed: r.speed, load: this.load, grounded: r.grounded, slip: 0 }, dt);
+    const dx = r.x - o.x, dz = r.z - o.z, d = Math.max(2, Math.hypot(dx, dz));
+    this.sound.set(this.car, this.drive, r.speed, {
+      volume: o.volume * ENGINE * 0.8 * Math.min(1, 6.5 / d) * Math.min(1, Math.max(0, (100 - d) / 25)),
+      pan: Math.max(-0.85, Math.min(0.85, (dx * o.right[0] + dz * o.right[1]) / d)),
+      distance: d, inside: 0,
+      behind: 0.5 + 0.5 * (Math.sin(r.yaw) * dx + Math.cos(r.yaw) * dz) / d,
+    });
+  }
+  stop() { this.sound.stop(); }
 }
 
-function drive(amount: number) {
-  const c = new Float32Array(1024);
-  for (let i = 0; i < 1024; i++) { const x = (i / 511.5 - 1) * amount; c[i] = Math.tanh(x); }
-  return c;
+export interface CarSoundFrame {
+  car: number;
+  drive: Drivetrain;
+  speed: number; slip: number; grounded: boolean; offroad: boolean; scrape: boolean; kerb: number;
+  volume: number; x: number; z: number; right: [number, number];
+  /** 0 = the camera follows the car … 1 = you sit in it. */
+  inside: number;
+  rivals: Rival[];
 }
-
-class Engine {
-  private low: AudioBufferSourceNode; private high: AudioBufferSourceNode;
-  private gl: GainNode; private gh: GainNode; private lp: BiquadFilterNode;
-  readonly out: GainNode; private pan: StereoPannerNode;
-  rpm = 1000;
-  gear = 1;
-  private cut = 0;
-
-  constructor(private ctx: AudioContext, bus: AudioNode, a: AudioBuffer, b: AudioBuffer) {
-    const src = (buf: AudioBuffer) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(0, Math.random() * buf.duration); return s; };
-    this.low = src(a); this.high = src(b);
-    this.gl = ctx.createGain(); this.gh = ctx.createGain();
-    const shape = ctx.createWaveShaper();
-    shape.curve = drive(2.2);
-    const body = ctx.createBiquadFilter();
-    body.type = 'peaking'; body.frequency.value = 190; body.gain.value = 6; body.Q.value = 0.9;
-    this.lp = ctx.createBiquadFilter();
-    this.lp.type = 'lowpass'; this.lp.Q.value = 0.8;
-    this.out = ctx.createGain();
-    this.out.gain.value = 0;
-    this.pan = ctx.createStereoPanner();
-    this.low.connect(this.gl).connect(shape);
-    this.high.connect(this.gh).connect(shape);
-    shape.connect(body).connect(this.lp).connect(this.out).connect(this.pan).connect(bus);
-  }
-
-  /** speed m/s, load 0..1; returns true when it just changed up. */
-  set(speed: number, load: number, dt: number, grounded: boolean, slip: number, vol: number, pan: number, doppler: number): boolean {
-    let shifted = false;
-    const v = Math.abs(speed);
-    if (this.gear < 6 && v > GEARS[this.gear] * 1.02) { this.gear++; this.cut = 0.11; shifted = true; }
-    else if (this.gear > 1 && v < GEARS[this.gear - 1] * 0.82) { this.gear--; this.cut = 0.05; }
-    const frac = v / GEARS[this.gear];
-    let want = 1050 + 6300 * Math.pow(Math.min(1.08, frac), 0.9);
-    if (!grounded) want += load * 1500;
-    want += slip * load * 1300;
-    if (v < 3) want = 1000 + load * 3400;
-    this.cut -= dt;
-    this.rpm += (want - this.rpm) * Math.min(1, dt * (this.cut > 0 ? 22 : 11));
-    const t = this.ctx.currentTime, r = this.rpm / BASE_RPM, power = this.cut > 0 ? 0.15 : 0.32 + load * 0.68, hi = Math.min(1, Math.max(0, (this.rpm - 2600) / 3600));
-    this.low.playbackRate.setTargetAtTime(r * doppler, t, 0.02);
-    this.high.playbackRate.setTargetAtTime(r * doppler, t, 0.02);
-    this.gl.gain.setTargetAtTime((1 - hi * 0.75) * power, t, 0.03);
-    this.gh.gain.setTargetAtTime(hi * power * 1.1, t, 0.03);
-    this.lp.frequency.setTargetAtTime(500 + power * 2300 + hi * 2600, t, 0.04);
-    this.out.gain.setTargetAtTime(vol, t, 0.06);
-    this.pan.pan.setTargetAtTime(pan, t, 0.08);
-    return shifted;
-  }
-
-  stop() {
-    this.out.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
-    for (const s of [this.low, this.high]) s.stop(this.ctx.currentTime + 0.5);
-    setTimeout(() => this.pan.disconnect(), 700);
-  }
-}
-
-export interface Rival { x: number; z: number; vx: number; vz: number; speed: number; load: number }
 
 export class CarAudio {
   private ctx: AudioContext;
   private bus: GainNode;
-  readonly own: Engine;
-  private others: Engine[] = [];
+  private own: EngineSound;
+  private others: OtherEngine[];
   private noise: AudioBuffer;
   private sources: AudioScheduledSourceNode[] = [];
   private squeal: { g: GainNode; f: BiquadFilterNode[] };
   private wind: GainNode; private windF: BiquadFilterNode;
   private dirt: GainNode; private roll: GainNode; private scrape: GainNode;
+  private rain: GainNode[] = [];
   private kerb: { osc: OscillatorNode; g: GainNode };
   private lastCrash = 0;
 
-  static create(audio: AudioManager): CarAudio | null {
-    return audio.ctx && audio.noise ? new CarAudio(audio.ctx, audio.sfxBus, audio.noise) : null;
+  /** `others`: how many rivals can be heard at once. */
+  static create(audio: AudioManager, car: number, others: number, rain = false): CarAudio | null {
+    return audio.ctx && audio.noise ? new CarAudio(audio.ctx, audio.sfxBus, audio.noise, car, others, rain) : null;
   }
 
-  private constructor(ctx: AudioContext, out: AudioNode, noise: AudioBuffer) {
+  private constructor(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, car: number, others: number, rain: boolean) {
     this.ctx = ctx;
     this.noise = noise;
     this.bus = ctx.createGain();
     this.bus.connect(out);
-    const a = engineLoop(ctx, 'v8', 0.15), b = engineLoop(ctx, 'v8', 0.9), c = engineLoop(ctx, 'flat4', 0.3), d = engineLoop(ctx, 'flat4', 0.95);
-    this.own = new Engine(ctx, this.bus, a, b);
-    this.others = [new Engine(ctx, this.bus, c, d), new Engine(ctx, this.bus, a, b)];
+    this.own = new EngineSound(ctx, this.bus, car, 1);
+    this.others = Array.from({ length: others }, (_, i) => new OtherEngine(ctx, this.bus, i + 2));
 
     const hiss = (type: BiquadFilterType, f: number, q: number) => {
       const s = ctx.createBufferSource();
@@ -163,6 +115,8 @@ export class CarAudio {
     this.dirt = hiss('lowpass', 420, 0.8).g;
     this.roll = hiss('lowpass', 170, 0.7).g;
     this.scrape = hiss('bandpass', 2600, 1.1).g;
+    // Rain drumming on the car, and tyres hissing through water.
+    if (rain) this.rain = [hiss('highpass', 3200, 0.4).g, hiss('bandpass', 1500, 0.5).g];
     // Tyres drumming over the blocks of a kerb.
     const osc = ctx.createOscillator(), low = ctx.createBiquadFilter(), kg = ctx.createGain();
     osc.type = 'square'; osc.frequency.value = 40;
@@ -174,17 +128,18 @@ export class CarAudio {
     this.kerb = { osc, g: kg };
   }
 
-  update(dt: number, o: { speed: number; load: number; slip: number; grounded: boolean; offroad: boolean; scrape: boolean; kerb: number; volume: number; x: number; z: number; vx: number; vz: number; right: [number, number]; rivals: Rival[] }) {
+  /** Who can be heard: keep those already sounding, so that engines don't swap back and forth. */
+  private assign(rivals: Rival[]) {
+    const left = [...rivals], got: (Rival | undefined)[] = this.others.map((e) => { const i = left.findIndex((r) => r.id === e.id); return i < 0 ? undefined : left.splice(i, 1)[0]; });
+    return got.map((r) => r ?? left.shift());
+  }
+
+  update(dt: number, o: CarSoundFrame) {
     if (this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime, v = Math.min(1.3, Math.abs(o.speed) / 46), vol = o.volume;
-    if (this.own.set(o.speed, o.load, dt, o.grounded, o.slip, 0.3 * vol, 0, 1)) this.pop(0.22 * vol);
-    this.others.forEach((e, i) => {
-      const r = o.rivals[i];
-      if (!r) { e.set(0, 0, dt, true, 0, 0, 0, 1); return; }
-      const dx = r.x - o.x, dz = r.z - o.z, d = Math.max(3, Math.hypot(dx, dz));
-      const away = ((r.vx - o.vx) * dx + (r.vz - o.vz) * dz) / d;
-      e.set(r.speed, r.load, dt, true, 0, vol * 0.24 * Math.min(1, 7 / d) * (d > 90 ? 0 : 1), Math.max(-0.8, Math.min(0.8, (dx * o.right[0] + dz * o.right[1]) / d)), 343 / (343 + away));
-    });
+    this.own.set(o.car, o.drive, o.speed, { volume: ENGINE * vol, pan: 0, distance: 3, inside: o.inside, behind: 1 - o.inside * 0.5 });
+    const near = this.assign(o.rivals.slice(0, this.others.length));
+    this.others.forEach((e, i) => e.set(near[i], dt, o));
     const sq = o.grounded && !o.offroad ? Math.pow(o.slip, 1.3) : 0;
     this.squeal.g.gain.setTargetAtTime(sq * 0.3 * vol, t, 0.05);
     this.squeal.f.forEach((f, i) => f.frequency.setTargetAtTime([820, 1260, 1930][i] * (0.88 + v * 0.22 + Math.sin(t * (7 + i * 3.1)) * 0.035 + (Math.random() - 0.5) * 0.05), t, 0.04));
@@ -192,6 +147,8 @@ export class CarAudio {
     this.windF.frequency.setTargetAtTime(350 + v * 900, t, 0.1);
     this.dirt.gain.setTargetAtTime(o.grounded && o.offroad ? Math.min(1, v * 2) * 0.55 * vol : 0, t, 0.05);
     this.roll.gain.setTargetAtTime(o.grounded ? v * 0.32 * vol : 0, t, 0.06);
+    this.rain[0]?.gain.setTargetAtTime((0.022 + v * 0.02) * vol, t, 0.2);
+    this.rain[1]?.gain.setTargetAtTime(((o.grounded ? v * 0.17 : 0) + 0.018) * vol, t, 0.08);
     this.kerb.osc.frequency.setTargetAtTime(Math.max(8, Math.abs(o.speed) / 0.62), t, 0.03);
     this.kerb.g.gain.setTargetAtTime(o.kerb * 0.2 * vol, t, 0.015);
     this.scrape.gain.setTargetAtTime(o.scrape ? (0.1 + v * 0.16) * vol : 0, t, 0.02);
@@ -222,11 +179,6 @@ export class CarAudio {
     o.connect(g).connect(this.bus);
     o.start(t);
     o.stop(t + dur + 0.02);
-  }
-
-  private pop(gain: number) {
-    this.burst({ f: 700, q: 0.8, gain, dur: 0.07, to: 180 });
-    this.thump(160, 60, gain * 0.7, 0.08);
   }
 
   /** Metal on something. `v` = closing speed in m/s, `vol` by distance. */
