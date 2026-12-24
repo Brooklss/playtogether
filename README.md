@@ -109,15 +109,14 @@ Open the address it prints (usually http://localhost:5173).
 
 ## Put updates online
 
-The site rebuilds and publishes automatically whenever you push to `main` on GitHub:
+`main` is the live site, so nobody pushes to it directly. Work on your own branch or fork and open a pull request:
 
 ```powershell
-git add -A
-git commit -m "Describe your change"
-git push
+git checkout -b my-change
+git push -u origin my-change
 ```
 
-After about 1–2 minutes the new version is live. Watch progress in the repository's **Actions** tab. If tests or the build fail, the live site stays on the previous working version.
+GitHub tests every pull request. Once it is green and merged, the new version is live after about 2 minutes (watch the **Actions** tab). Step by step, with the few rules that keep everyone's games safe: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Add a new game or a new map
 
@@ -131,7 +130,7 @@ How multiplayer works, including automatic relay fallback and optional TURN: [do
 
 ## One-time setup (already done)
 
-The GitHub repository (https://github.com/Brooklss/playtogether) exists and GitHub Pages is set to **GitHub Actions**. Every push to `main` publishes a new version automatically.
+The GitHub repository (https://github.com/Brooklss/playtogether) exists and GitHub Pages is set to **GitHub Actions**. Everything merged into `main` is published automatically.
 
 ### Optional: a TURN relay for faster relayed play
 Joining already works on strict networks (school/office Wi-Fi, mobile data) thanks to built-in encrypted WebSocket relay fallback. If you want even lower latency on strict networks, you can add a free TURN relay (see [docs/NETWORKING.md](docs/NETWORKING.md)).
