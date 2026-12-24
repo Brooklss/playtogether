@@ -54,10 +54,6 @@ const SFX: Record<string, Layer[]> = {
   dash: [{ wave: 'noise', f0: 900, f1: 3500, dur: 0.22, gain: 0.22, filter: 'bandpass', q: 1.2 }],
   glide: [{ wave: 'noise', f0: 500, f1: 1200, dur: 0.4, gain: 0.08, filter: 'bandpass', q: 2 }],
   pound: [{ wave: 'sine', f0: 140, f1: 40, dur: 0.35, gain: 0.6 }, { wave: 'noise', f0: 1500, f1: 120, dur: 0.35, gain: 0.35, filter: 'lowpass' }],
-  freeze: [{ wave: 'sine', f0: 1800, f1: 600, dur: 0.5, gain: 0.15 }, { wave: 'triangle', f0: 2400, f1: 3200, dur: 0.35, gain: 0.08, delay: 0.05 }, { wave: 'noise', f0: 6000, dur: 0.4, gain: 0.08, filter: 'highpass' }],
-  fall: [{ wave: 'triangle', f0: 700, f1: 150, dur: 0.5, gain: 0.25 }],
-  lever: [{ wave: 'square', f0: 220, dur: 0.05, gain: 0.15 }, { wave: 'square', f0: 330, dur: 0.06, gain: 0.15, delay: 0.07 }],
-  boing: [{ wave: 'sine', f0: 180, f1: 720, dur: 0.3, gain: 0.35 }, { wave: 'triangle', f0: 360, f1: 1440, dur: 0.25, gain: 0.12 }],
   // Rootlight
   rlStep: [{ wave: 'noise', f0: 900, f1: 260, dur: 0.05, gain: 0.09, filter: 'lowpass' }],
   rlTap: [{ wave: 'noise', f0: 2600, f1: 900, dur: 0.035, gain: 0.07, filter: 'bandpass', q: 1.5 }, { wave: 'sine', f0: 900, f1: 500, dur: 0.03, gain: 0.04 }],
@@ -129,6 +125,10 @@ const SFX: Record<string, Layer[]> = {
   rlChirp: [{ wave: 'sine', f0: 2900, f1: 3500, dur: 0.06, gain: 0.035 }, { wave: 'sine', f0: 3300, f1: 2700, dur: 0.08, gain: 0.035, delay: 0.09 }],
   rlThunder: [{ wave: 'noise', f0: 420, f1: 50, dur: 2.6, gain: 0.5, filter: 'lowpass', attack: 0.04 }, { wave: 'sine', f0: 60, f1: 28, dur: 1.6, gain: 0.3 }],
   rlCreak: [{ wave: 'sawtooth', f0: 88, f1: 71, dur: 0.7, gain: 0.03, attack: 0.2 }, { wave: 'noise', f0: 300, f1: 200, dur: 0.9, gain: 0.08, filter: 'bandpass', q: 6, attack: 0.3 }],
+  freeze: [{ wave: 'sine', f0: 1800, f1: 600, dur: 0.5, gain: 0.15 }, { wave: 'triangle', f0: 2400, f1: 3200, dur: 0.35, gain: 0.08, delay: 0.05 }, { wave: 'noise', f0: 6000, dur: 0.4, gain: 0.08, filter: 'highpass' }],
+  fall: [{ wave: 'triangle', f0: 700, f1: 150, dur: 0.5, gain: 0.25 }],
+  lever: [{ wave: 'square', f0: 220, dur: 0.05, gain: 0.15 }, { wave: 'square', f0: 330, dur: 0.06, gain: 0.15, delay: 0.07 }],
+  boing: [{ wave: 'sine', f0: 180, f1: 720, dur: 0.3, gain: 0.35 }, { wave: 'triangle', f0: 360, f1: 1440, dur: 0.25, gain: 0.12 }],
 };
 
 export class AudioManager {

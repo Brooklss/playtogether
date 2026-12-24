@@ -15,7 +15,7 @@ export const M2: MissionDef = {
       id: '2-1', name: 'Floodgate',
       chambers: [
         {
-          hint: 'Without his spark, Filo is only glass and brass. Then water can\'t hurt him.',
+          hint: 'Water only hurts the spark. Without it, Filo can walk along the bottom.',
           say: {
             '[': [{ who: 'filo', text: 'Without my spark there is nothing to put out. I could just… walk along the bottom.' }, { who: 'burr', text: 'That sounds dreadful.' }, { who: 'filo', text: 'It is going to be dreadful.' }],
           },

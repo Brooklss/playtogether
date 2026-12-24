@@ -3,14 +3,14 @@
  * See docs/ADDING_A_GAME.md.
  */
 import type { GameModule } from '../platform/types';
+import rootlight from './rootlight';
 import racing from './racing';
 import skies from './skies';
-import rootlight from './rootlight';
 import template from './_template';
 
 export const GAMES: GameModule[] = [
   racing,
-  skies,
   rootlight,
+  skies,
   template,
 ];

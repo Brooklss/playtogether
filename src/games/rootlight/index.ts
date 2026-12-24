@@ -5,7 +5,7 @@ import { ROOTLIGHT_ART } from './cover';
 const rootlight: GameModule = {
   id: 'rootlight',
   name: 'Rootlight',
-  tagline: 'The last seed and the last spark have to relight a garden as big as a city. A 2D puzzle adventure that only works together.',
+  tagline: 'A bow, a sword and one small spark against the dark. A hand-inked 2D puzzle adventure that only works together.',
   thumbnail: 'linear-gradient(160deg, #0b2833 0%, #2f7a68 55%, #ffcf7a 100%)',
   art: ROOTLIGHT_ART,
   accent: '#a5e86a',

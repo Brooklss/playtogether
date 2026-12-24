@@ -1,5 +1,5 @@
 /**
- * Rootlight: the last seed and the last spark, two players, one light.
+ * Rootlight: the last Grower and the last Lamplighter, two players, one light.
  *
  *  - online: two devices. Both run the whole game and only exchange key
  *            presses (net/rollback.ts). The host picks levels.

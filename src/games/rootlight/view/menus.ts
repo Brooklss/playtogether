@@ -67,9 +67,9 @@ export class Menus {
 
   /** First screen when one person opened the game. */
   who(pick: (two: boolean) => void) {
-    const b = el('div', 'rl-who', `<div><h1>Rootlight</h1><p style="margin-top:10px;max-width:56ch">One great lamp lit a garden as big as a city. It broke. The last seed and the last spark are going to fix it, and neither of them can do it alone.</p></div>
-<div class="rl-duo"><div>${ICONS[0]}<h2 style="color:${HERO_COLOR[0]}">Burr, the last seed</h2><p>Climbs rock, swims, floats on his leaves, swings on a vine. Grows bridges and ladders out of sleeping buds, two at a time.</p></div>
-<div>${ICONS[1]}<h2 style="color:${HERO_COLOR[1]}">Filo, the last spark</h2><p>Dashes, rides power lines, walks through lightning. Leaves his spark in machines to wake them, and is dark until he takes it back.</p></div></div><div class="row"></div>`);
+    const b = el('div', 'rl-who', `<div><h1>Rootlight</h1><p style="margin-top:10px;max-width:56ch">One great lamp lit a garden as big as a city. It broke, and the ink of the Hush came crawling in. Two people are left who can light it again, and neither of them can do it alone.</p></div>
+<div class="rl-duo"><div>${ICONS[0]}<h2 style="color:${HERO_COLOR[0]}">Burr, the last Grower</h2><p>Bow, vine and two green leaves. Climbs rock, swims, glides and swings. Shoots ropes, targets and ink, and grows bridges and ladders out of sleeping buds, two at a time.</p></div>
+<div>${ICONS[1]}<h2 style="color:${HERO_COLOR[1]}">Filo, the last Lamplighter</h2><p>Sword, scarf and one small spark. Dashes, rides power lines, walks through lightning. Cuts brambles, sends ink balls back, and leaves his spark in machines to wake them.</p></div></div><div class="row"></div>`);
     const row = b.lastElementChild!, two = el('button', 'go', 'Two players, one keyboard'), one = el('button', 'sec', 'Alone: switch between them');
     two.onclick = () => pick(true); one.onclick = () => pick(false);
     row.append(two, one, el('p', '', 'Friend on another device? Start the game from a room, and both of you get your own screen.'));

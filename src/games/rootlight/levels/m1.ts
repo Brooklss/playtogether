@@ -9,7 +9,7 @@ export const M1: MissionDef = {
     'Under the hill there was a garden as big as a city.',
     'One great lamp gave it light: the Heartlamp, half tree and half fire. The Growers watered it. The Lamplighters lit it.',
     'Then the two peoples quarrelled about whose lamp it was. They pulled, and it broke. After that came the Hush.',
-    'Hundreds of quiet years later, the last seed rolls out of a drawer… and the last spark falls down the chimney.',
+    'Hundreds of quiet years later, the last of the Growers wakes up in a nest of roots, with a bow and two leaves in the hair… and the last of the Lamplighters falls through the roof, with a sword and one small spark.',
   ],
   levels: [
     {
@@ -18,7 +18,7 @@ export const M1: MissionDef = {
         {
           hint: 'Move and jump. Burr can jump up rock walls. Filo can dash up: hold up and press dash.',
           say: {
-            '[': [{ who: 'filo', text: 'Hello? Is that a… walking chestnut?' }, { who: 'burr', text: 'Seed. I am a seed. And you are a lamp with legs.' }],
+            '[': [{ who: 'filo', text: 'Ow. Hello? You have leaves in your hair.' }, { who: 'burr', text: 'They grow there. You have a fire on your forehead.' }],
             q: [{ who: 'burr', text: 'Rock! I can climb rock.' }, { who: 'filo', text: 'I can just… whoosh. Up plus dash!' }],
           },
           map: `
@@ -69,7 +69,7 @@ export const M1: MissionDef = {
           hint: 'Burr: press power near a bud to grow it. You can keep two plants alive at a time.',
           say: {
             '[': [{ who: 'burr', text: 'This bud is asleep. I can wake it up.' }],
-            '1': [{ who: 'filo', text: 'You have two leaves on your head. One just lit up!' }, { who: 'burr', text: 'One leaf, one plant. A third plant, and the first one goes back to sleep.' }],
+            '1': [{ who: 'filo', text: 'One of your leaves just lit up!' }, { who: 'burr', text: 'One leaf, one plant. A third plant, and the first one goes back to sleep.' }],
           },
           ents: { a: { t: 'bud', kind: 'ladder', dir: 'u', len: 8 }, b: { t: 'bud', kind: 'bridge', dir: 'r', len: 14 } },
           map: `
@@ -147,7 +147,7 @@ export const M1: MissionDef = {
         {
           hint: 'Burr pushes crates, and pulls them with his vine (dash key). Crates float.',
           say: {
-            '[': [{ who: 'burr', text: 'Get on the crate. I\'ll push.' }, { who: 'filo', text: 'If I get one drop on my glass, I\'m telling everybody.' }],
+            '[': [{ who: 'burr', text: 'Get on the crate. I\'ll push.' }, { who: 'filo', text: 'If one drop hits my lamp, I\'m telling everybody.' }],
             q: [{ who: 'burr', text: 'Lightning down to the water. I\'ll dive under and pull you through from the other side.' }],
           },
           ents: { k: { t: 'crate' }, a: { t: 'arc' } },
@@ -296,7 +296,7 @@ export const M1: MissionDef = {
           hint: 'Green roots carry power, but only while they are alive. Two leaves, three buds: what else can power a door?',
           say: {
             '[': [{ who: 'burr', text: 'That root drinks from the old battery. If it lives, the doors open.' }, { who: 'filo', text: 'Doors? There is more than one?' }, { who: 'burr', text: 'Same wire. Same root. So don\'t let me forget it.' }],
-            s: [{ who: 'burr', text: 'Root, ladder, bridge. That is three. I have two leaves.' }, { who: 'filo', text: 'So give me the root\'s job.' }],
+            s: [{ who: 'burr', text: 'Root, ladder, bridge. That is three. I only have two leaves.' }, { who: 'filo', text: 'So give me the root\'s job.' }],
           },
           ents: {
             n: { t: 'bud', kind: 'nerve', to: 'm', sig: 'n' }, m: { t: 'point' }, d: { t: 'door', when: 'n|c' }, c: { t: 'coil', sig: 'c' },
