@@ -10,7 +10,10 @@ export type SceneryKind =
   | 'pine' | 'snowPine' | 'palm' | 'broadleaf' | 'cactus' | 'deadTree'
   | 'rock' | 'boulder' | 'mesa' | 'iceRock'
   | 'building' | 'tower' | 'house' | 'lamp' | 'crate' | 'cone' | 'snowman'
-  | 'skyscraper' | 'neonSign';
+  | 'skyscraper' | 'neonSign'
+  | 'cherry' | 'pagoda' | 'basalt' | 'grandstand' | 'tyres' | 'floodlight'
+  /** Invisible: the feet of a gate over the road. */
+  | 'post';
 
 export interface SceneryRule {
   kind: SceneryKind;
@@ -65,6 +68,12 @@ export interface MapDef {
   cones?: boolean;
   /** Rows of buildings facing the main road. */
   frontage?: { every: number; setback: number; kinds: SceneryKind[]; ranges?: [number, number][]; gaps?: number }[];
+  /** Trees in rows along both sides of the road, `offset` metres from its edge. */
+  avenues?: { kind: SceneryKind; every: number; offset: number; ranges?: [number, number][]; gaps?: number }[];
+  /** Wooden torii gates over the road at these fractions of the lap. */
+  gates?: number[];
+  /** Walls of stacked tyres behind the outside of sharp corners. */
+  tyres?: boolean;
   /** Glowing neon arches over the road every `every` metres (colours cycle). */
   arches?: { every: number; colors: string[] };
   world: {
@@ -83,6 +92,10 @@ export interface MapDef {
     };
     /** Sea level; terrain below is water. */
     water?: number;
+    /** The sea is molten rock. */
+    lava?: boolean;
+    /** A volcano: [x, z, radius of its foot, height]. */
+    volcano?: [number, number, number, number];
   };
   scenery: SceneryRule[];
   sky: {
@@ -95,8 +108,10 @@ export interface MapDef {
     sunColor: string;
     sunIntensity: number;
     ambient: number;
-    /** Falling snow / dust particles in the air. */
-    weather?: 'snow' | 'dust' | 'none';
+    /** What is in the air: falling snow, blossom or rain, blowing dust, glowing ash. */
+    weather?: 'snow' | 'dust' | 'petals' | 'ash' | 'rain' | 'none';
+    /** Wet roads that mirror their surroundings (always so at night). */
+    wet?: boolean;
     /** Night look: stars, glowing windows, neon reflections, strong underglow. */
     night?: boolean;
     /** Big striped synthwave sun on the horizon (night maps). */

@@ -13,8 +13,8 @@ import type { Atmosphere } from './atmosphere';
 import { NOISE, extend, swap, type Look, type Shader } from './shading';
 
 type V3 = [number, number, number];
-export type PlantKind = 'broadleaf' | 'pine' | 'snowPine' | 'palm' | 'cactus' | 'deadTree';
-export const PLANTS = new Set<string>(['broadleaf', 'pine', 'snowPine', 'palm', 'cactus', 'deadTree']);
+export type PlantKind = 'broadleaf' | 'cherry' | 'pine' | 'snowPine' | 'palm' | 'cactus' | 'deadTree';
+export const PLANTS = new Set<string>(['broadleaf', 'cherry', 'pine', 'snowPine', 'palm', 'cactus', 'deadTree']);
 
 const rng = (seed: number) => () => {
   seed = (seed + 0x6d2b79f5) | 0;
@@ -255,8 +255,34 @@ function deadTree(lod: number): PlantGeo {
   return { wood: wood.build(), leaves: leaves.build() };
 }
 
+/** Cherry tree: short forked trunk and a wide, airy crown in tiers. */
+function cherry(lod: number): PlantGeo {
+  const r = rng(37), wood = new Mesher(), leaves = new Mesher(), H = 6.6;
+  limb(wood, [0, 1, 2, 3].map((k) => new THREE.Vector3(Math.sin(k * 1.3) * 0.16, k * 0.62, (r() - 0.5) * 0.12 * k)), 0.27, 0.19, lod ? 6 : 10, H, 0, 0.04, 0.2);
+  const fork = new THREE.Vector3(Math.sin(3.9) * 0.16, 1.8, 0), heart = new THREE.Vector3(0, 3.1, 0);
+  const blobs: { c: THREE.Vector3; r: number }[] = [{ c: new THREE.Vector3(0.2, 5.5, 0), r: 1.15 }];
+  for (let k = 0; k < 13; k++) {
+    const a = k * 2.399 + r() * 0.5, tier = k % 3, d = [3.1, 2.3, 1.25][tier] * (0.82 + r() * 0.36), y = [3.2, 4.2, 5.0][tier] + (r() - 0.5) * 0.7;
+    blobs.push({ c: new THREE.Vector3(Math.cos(a) * d, y, Math.sin(a) * d), r: [0.95, 1.05, 0.95][tier] + r() * 0.3 });
+  }
+  if (lod < 2) for (const b of blobs) limb(wood, [fork, fork.clone().lerp(b.c, 0.45).add(new THREE.Vector3((r() - 0.5) * 0.4, 0.25, (r() - 0.5) * 0.4)), b.c.clone().add(new THREE.Vector3(0, -0.15, 0))], 0.11, 0.025, lod ? 4 : 6, H, 0.05, 0.5);
+  const cards = [24, 10, 4][lod], size = [1.05, 1.7, 2.6][lod];
+  for (const b of blobs) for (let k = 0; k < cards; k++) {
+    const y = 1 - (2 * (k + 0.5)) / cards, q = Math.sqrt(1 - y * y), f = k * 2.4 + r();
+    const dir = new THREE.Vector3(Math.cos(f) * q, y * 0.55, Math.sin(f) * q), c = b.c.clone().addScaledVector(dir, b.r * (0.7 + r() * 0.4));
+    const nrm = dir.clone().add(new THREE.Vector3(r() - 0.5, r() - 0.2, r() - 0.5)).normalize();
+    const right = new THREE.Vector3(0, 1, 0).cross(nrm).normalize();
+    if (right.lengthSq() < 0.1) right.set(1, 0, 0);
+    const up = new THREE.Vector3().crossVectors(nrm, right).applyAxisAngle(nrm, r() * 6.28);
+    right.crossVectors(up, nrm);
+    const out = Math.min(1, c.distanceTo(heart) / 3.2), s = size * (0.75 + r() * 0.5);
+    card(leaves, c, right, up, s, s, heart, H, 0.35 + out * 0.6, (0.45 + 0.55 * out) * (0.72 + 0.28 * smoothY(dir.y)), r() < 0.5, b.c);
+  }
+  return { wood: wood.build(), leaves: leaves.build() };
+}
+
 const BUILD: Record<PlantKind, (lod: number) => PlantGeo> = {
-  broadleaf, palm, cactus, deadTree, pine: (l) => conifer(l, 6), snowPine: (l) => conifer(l, 6),
+  cherry, broadleaf, palm, cactus, deadTree, pine: (l) => conifer(l, 6), snowPine: (l) => conifer(l, 6),
 };
 
 // ------------------------------------------------------------------ shading
@@ -300,9 +326,11 @@ function sway(s: Shader, look: Look, shake: { value: THREE.Vector4[] }, stiff: n
     #endif`);
 }
 
-interface LeafStyle { tint: THREE.Color; through: number; snow: number; alpha: number }
+interface LeafStyle { tint: THREE.Color; through: number; snow: number; alpha: number; /** Blossom instead of leaves: only the texture's light and dark is used. */ bloom?: boolean }
+const BLOOM = 'c = mix(vec3(0.62, 0.22, 0.32), vec3(0.98, 0.7, 0.77), smoothstep(0.03, 0.3, dot(c, vec3(0.3, 0.6, 0.1))));';
 const LEAF: Record<PlantKind, LeafStyle> = {
   broadleaf: { tint: new THREE.Color(0.92, 0.88, 0.78), through: 0.5, snow: 0, alpha: 0.42 },
+  cherry: { tint: new THREE.Color(1, 1, 1), through: 0.55, snow: 0, alpha: 0.42, bloom: true },
   pine: { tint: new THREE.Color(1.5, 1.4, 1.1), through: 0.45, snow: 0, alpha: 0.35 },
   snowPine: { tint: new THREE.Color(1.05, 1.1, 1), through: 0.3, snow: 1, alpha: 0.35 },
   palm: { tint: new THREE.Color(0.82, 0.86, 0.72), through: 0.5, snow: 0, alpha: 0.4 },
@@ -325,7 +353,7 @@ export class Foliage {
 
   async load(assets: AssetLoader, kinds: Set<string>, grass: boolean) {
     const need = new Set<string>();
-    if (kinds.has('broadleaf')) need.add('leaf_c');
+    if (kinds.has('broadleaf') || kinds.has('cherry')) need.add('leaf_c');
     if (kinds.has('pine') || kinds.has('snowPine')) need.add('pine_c');
     if (kinds.has('palm')) need.add('frond_c');
     if (kinds.has('deadTree')) need.add('twig_c');
@@ -354,9 +382,9 @@ export class Foliage {
   leaves(kind: PlantKind): THREE.Material {
     let m = this.leafMat.get(kind);
     if (m) return m;
-    const map = this.tex.get({ broadleaf: 'leaf_c', pine: 'pine_c', snowPine: 'pine_c', palm: 'frond_c', deadTree: 'twig_c', cactus: 'leaf_c' }[kind])!;
+    const map = this.tex.get({ broadleaf: 'leaf_c', cherry: 'leaf_c', pine: 'pine_c', snowPine: 'pine_c', palm: 'frond_c', deadTree: 'twig_c', cactus: 'leaf_c' }[kind])!;
     const style = LEAF[kind];
-    m = this.cutout(map, style, kind === 'palm' || kind === 'broadleaf' ? 0.55 : 0.8, 'leaf');
+    m = this.cutout(map, style, kind === 'palm' || kind === 'broadleaf' ? 0.55 : 0.8, style.bloom ? 'bloom' : 'leaf');
     this.leafMat.set(kind, m);
     return m;
   }
@@ -382,6 +410,7 @@ export class Foliage {
         float mip = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
         shape *= 1.0 + mip * 0.3;
         float vary = h21(floor(vRoot.xz * 3.0));
+        ${st.bloom ? `{ vec3 c = leafC.rgb; ${BLOOM} leafC.rgb = mix(c, vec3(0.95, 0.86, 0.87), step(0.78, vary) * 0.7); }` : ''}
         diffuseColor.rgb *= leafC.rgb * uTint * mix(vec3(0.86, 0.95, 0.9), vec3(1.16, 1.02, 0.86), vary);
         diffuseColor.a = ${msaa ? 'clamp((shape - uCut) / max(fwidth(shape), 0.0001) + 0.5, 0.0, 1.0)' : 'shape'};`);
       s.fragmentShader = swap(s.fragmentShader, '#include <normal_fragment_begin>', /* glsl */ `
@@ -401,7 +430,7 @@ export class Foliage {
           // Sunlight glowing through thin leaves when you look towards the sun.
           vec3 V = normalize(vViewPosition), Ls = (viewMatrix * vec4(aSun, 0.0)).xyz;
           float back = pow(saturate(dot(-V, Ls)), 3.0) * 0.55 + saturate(-dot(normal, Ls)) * 0.24;
-          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.1, 1.15, 0.5) * uSunC * back * uThrough * inside * inside * 0.55;
+          reflectedLight.directDiffuse += diffuseColor.rgb * ${st.bloom ? 'vec3(1.15, 0.9, 0.95)' : 'vec3(1.1, 1.15, 0.5)'} * uSunC * back * uThrough * inside * inside * 0.55;
         }`);
       this.atmo.haze(s);
     });
@@ -411,7 +440,7 @@ export class Foliage {
     let m = this.woodMat.get(kind);
     if (m) return m;
     const green = kind === 'cactus';
-    const tint = { broadleaf: '#a5a39b', pine: '#9c8672', snowPine: '#8d8078', palm: '#b9b3a6', deadTree: '#cbbba8', cactus: '#33482a' }[kind];
+    const tint = { broadleaf: '#a5a39b', cherry: '#7d6a63', pine: '#9c8672', snowPine: '#8d8078', palm: '#b9b3a6', deadTree: '#cbbba8', cactus: '#33482a' }[kind];
     const mat = new THREE.MeshStandardMaterial({ color: tint, map: green ? null : this.tex.get('bark_c'), normalMap: green ? null : this.tex.get('bark_n'), roughness: green ? 0.6 : 0.9, envMapIntensity: 0.8 });
     m = extend(this.core, mat, `wood-${green}`, (s) => {
       sway(s, this.look, this.shake, 0.55, false);
@@ -463,12 +492,12 @@ export class Foliage {
     const scene = new THREE.Scene();
     const cam = new THREE.OrthographicCamera(-half, half, H, 0, 0.1, 60);
     cam.position.set(0, 0, 30);
-    const shot = (map: THREE.Texture | null, leaf: boolean, tint: THREE.Color, snow: number) => new THREE.ShaderMaterial({
+    const shot = (map: THREE.Texture | null, leaf: boolean, tint: THREE.Color, snow: number, bloom = false) => new THREE.ShaderMaterial({
       side: THREE.DoubleSide, uniforms: { map: { value: map }, uTint: { value: tint }, uSnow: { value: snow } },
       vertexShader: 'attribute vec4 flex; varying vec2 vUv; varying vec4 vFlex; varying vec3 vN; void main(){ vUv = uv; vFlex = flex; vN = normal; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: `uniform sampler2D map; uniform vec3 uTint; uniform float uSnow; varying vec2 vUv; varying vec4 vFlex; varying vec3 vN; ${NOISE}
         void main() {
-          ${leaf ? `vec2 h = vec2(clamp(vUv.x, 0.004, 0.996) * 0.5, vUv.y); if (texture2D(map, h + vec2(0.5, 0.0)).g < 0.36) discard; vec3 c = texture2D(map, h).rgb * uTint;
+          ${leaf ? `vec2 h = vec2(clamp(vUv.x, 0.004, 0.996) * 0.5, vUv.y); if (texture2D(map, h + vec2(0.5, 0.0)).g < 0.36) discard; vec3 c = texture2D(map, h).rgb * uTint; ${bloom ? BLOOM : ''}
           c = mix(c, vec3(0.82, 0.87, 0.95), uSnow * 0.92 * smoothstep(0.62, 1.05, vN.y * 0.6 + vFlex.w * 0.45 + (vnoise(vUv * 19.0) - 0.5) * 1.1));`
           : 'vec3 c = uTint * (map1 ? texture2D(map, vUv).rgb : vec3(1.0));'.replace('map1', map ? 'true' : 'false')}
           gl_FragColor = vec4(c * mix(0.35, 1.0, vFlex.w), 1.0);
@@ -478,7 +507,7 @@ export class Foliage {
     if (g.wood) { const w = this.wood(kind) as THREE.MeshStandardMaterial; const m = shot(w.map, false, w.color, 0); mats.push(m); scene.add(new THREE.Mesh(g.wood, m)); }
     if (g.leaves) {
       const l = this.leaves(kind) as THREE.MeshStandardMaterial;
-      const m = shot(l.map, true, LEAF[kind].tint, LEAF[kind].snow);
+      const m = shot(l.map, true, LEAF[kind].tint, LEAF[kind].snow, LEAF[kind].bloom);
       mats.push(m);
       scene.add(new THREE.Mesh(g.leaves, m));
     }

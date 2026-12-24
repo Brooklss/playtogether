@@ -73,6 +73,7 @@ export class CarView {
   private flat = [0, 1, 2, 3].map(() => new THREE.Matrix4());
   private blurOut: THREE.Matrix4;
   private snowy: boolean;
+  private rainy: boolean;
   /** How hard the wheels rattle over a kerb right now, 0..1. */
   kerbing = 0;
   private kerbs: Uint8Array;
@@ -86,8 +87,11 @@ export class CarView {
     this.key = index * 8;
     this.kerbs = kerbSamples(track);
     this.snowy = def.sky.weather === 'snow';
+    this.rainy = def.sky.weather === 'rain';
+    // Rain and ash: everyone drives with their lights on.
+    const dusky = this.rainy || def.sky.weather === 'ash';
     this.model = new CarModel(core, look, assets, style, color, {
-      env, night: !!def.sky.night, dust: this.snowy ? '#cfd8e2' : new THREE.Color(def.colors.ground[0]).lerp(new THREE.Color('#8a7a62'), 0.5), envStrength: 1,
+      env, night: !!def.sky.night || dusky, neon: def.sky.night ? 0.9 : dusky ? 0.55 : 2.4, dust: this.snowy ? '#cfd8e2' : new THREE.Color(def.colors.ground[0]).lerp(new THREE.Color('#8a7a62'), 0.5), envStrength: 1,
     });
     const r = this.model.wheelRadius;
     const [at, size] = this.model.rimDisc ?? [0.118, r * 0.74];
@@ -374,6 +378,11 @@ export class CarView {
         const w = homes[k];
         return [c.x + s * (w[2] - 0.15) + co * w[0], c.y + h[k] + 0.03, c.z + co * (w[2] - 0.15) - s * w[0]];
       };
+      // A plume of water behind every wheel.
+      if (this.rainy && c.grounded && !c.offroad && speed > 9 && Math.random() < smooth(8, 34, speed) * budget) {
+        const [x, y, z] = at(Math.random() < 0.7 ? i : i - 2);
+        fx.plume(x, y, z, c.vx, c.vz, smooth(8, 45, speed) * (f.mounted ? 0.4 : 1));
+      }
       if (soft && c.grounded && speed > 6) {
         if (Math.random() < (0.25 + smooth(8, 30, speed) * 0.6 + this.slip * 0.4) * budget) {
           const [x, y, z] = at(Math.random() < 0.75 ? i : i - 2);

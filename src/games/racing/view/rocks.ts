@@ -145,6 +145,99 @@ export function assemble(parts: [THREE.BufferGeometry, THREE.ColorRepresentation
   return g;
 }
 
+/** Six-sided basalt columns grown together, broken off at different heights. About 5 m across. */
+export function basalt(seed: number, detail: number): THREE.BufferGeometry {
+  const r = rng(seed), pos: number[] = [], nor: number[] = [], R = 0.4;
+  const tri = (a: number[], b: number[], c: number[], n: number[]) => { pos.push(...a, ...b, ...c); nor.push(...n, ...n, ...n); };
+  for (let q = -6; q <= 6; q++) for (let s = -5; s <= 5; s++) {
+    const x = R * 1.74 * (q + s / 2), z = R * 1.5 * s, d = Math.hypot(x, z), keep = r(), tall = r();
+    if (d > 2.7 || (d > 1.8 && keep < 0.3)) continue;
+    // Leaning crown: one side stands taller than the other.
+    const h = Math.max(0.35, (6.6 - d * 1.9 + x * 0.55) * (0.6 + tall * 0.5)), lean = x * 0.018;
+    const P = (k: number, y: number) => { const a = (k + 0.5) * (Math.PI / 3); return [x + Math.cos(a) * R * 0.985 + lean * y * 0.4, y + (y > 0 ? Math.cos(a + tall * 6) * 0.13 : 0), z + Math.sin(a) * R * 0.985]; };
+    for (let k = 0; k < 6; k++) {
+      const a = (k + 1) * (Math.PI / 3), n = [Math.cos(a), 0, Math.sin(a)];
+      tri(P(k, -1.2), P(k, h), P(k + 1, h), n); tri(P(k, -1.2), P(k + 1, h), P(k + 1, -1.2), n);
+      if (detail) tri([x + lean * h * 0.4, h + 0.02, z], P(k + 1, h), P(k, h), [0, 1, 0]);
+      else tri(P(0, h), P(k + 1, h), P(k, h), [0, 1, 0]);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.computeBoundingSphere();
+  return g;
+}
+
+/** A stand full of people, 28 m wide, facing +z. Far away each person is only a dot of colour. */
+export function grandstand(seed: number, far: boolean): THREE.BufferGeometry {
+  const r = rng(seed), parts: [THREE.BufferGeometry, THREE.ColorRepresentation][] = [], W = 28, rows = 13;
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, c: string, rx = 0) => parts.push([new THREE.BoxGeometry(w, h, d).rotateX(rx).translate(x, y, z), c]);
+  const accent = ['#b3161d', '#1a4fa0', '#d08a10'][seed % 3];
+  for (let i = 0; i < rows; i++) {
+    const y = 1.5 + i * 0.52, z = 5.2 - i * 0.82;
+    if (!far || i % 3 === 0) box(W, far ? 1.6 : 0.52, far ? 2.46 : 0.82, 0, y - (far ? 0.3 : 0.26), z - (far ? 0.82 : 0), '#6e7074');
+    if (!far) box(W - 0.4, 0.05, 0.36, 0, y + 0.36, z - 0.12, accent);
+  }
+  box(W, 1.5, 0.2, 0, 0.9, 5.75, '#e4e4e0'); box(W, 0.34, 0.22, 0, 1.35, 5.76, accent);
+  box(W, 9.4, 0.3, 0, 4.6, -5.9, '#4d5055'); box(W + 1.6, 0.28, 13.4, 0, 11.4, -0.4, '#d6d8da', 0.09); box(W + 1.6, 0.75, 0.2, 0, 10.75, 6.25, accent);
+  for (let i = 0; i <= 4; i++) { const x = -W / 2 + (i * W) / 4; box(0.3, 11.4, 0.3, x, 5.7, -5.6, '#33363b'); if (!far) { box(0.18, 6, 0.18, x, 9.6, -2.9, '#33363b', 1.05); box(0.16, 0.5, 12.6, x, 11.1, -0.3, '#33363b', 0.09); } }
+  // Side walls that follow the rows.
+  for (const s of [-1, 1]) for (let i = 0; i < rows; i += far ? 3 : 1) box(0.2, 2.3 + i * 0.52, far ? 2.46 : 0.82, s * (W / 2 + 0.1), (2.3 + i * 0.52) / 2, 5.2 - i * 0.82 - (far ? 0.82 : 0), '#7b7e83');
+  const SHIRT = ['#c22626', '#e8e8e4', '#2350a8', '#e0a81c', '#1f1f24', '#2c8a4a', '#d8691c', '#7f8790', '#8d2f7a', '#3aa0c8'], SKIN = ['#d9a583', '#a8704d', '#6b4430', '#e6bd9c'];
+  for (let i = 0; i < rows; i++) for (let k = 0; k < 40; k++) {
+    if (r() < 0.14 || k === 13 || k === 26) { r(); continue; }
+    const x = -W / 2 + 0.75 + k * 0.68 + (r() - 0.5) * 0.16, y = 1.5 + i * 0.52, z = 5.1 - i * 0.82, up = r() < 0.22 ? 0.34 : 0, c = SHIRT[Math.floor(r() * SHIRT.length)];
+    if (far) { parts.push([new THREE.PlaneGeometry(0.5, 0.95).translate(x, y + 0.72 + up, z + 0.1), c]); continue; }
+    parts.push([new THREE.CylinderGeometry(0.17, 0.21, 0.62 + up, 5, 1, true).translate(x, y + 0.66 + up / 2, z), c], [new THREE.IcosahedronGeometry(0.135, 0).translate(x, y + 1.13 + up, z), r() < 0.35 ? c : SKIN[Math.floor(r() * 4)]]);
+    // Some wave their arms.
+    if (up && r() < 0.6) for (const s of [-1, 1]) parts.push([new THREE.BoxGeometry(0.08, 0.55, 0.08).rotateZ(-s * 0.4).translate(x + s * 0.28, y + 1.35 + up, z), c]);
+  }
+  return assemble(parts);
+}
+
+/** Two rows of stacked tyres behind a painted rubber belt, 4.6 m long, facing +z. */
+export function tyreWall(far: boolean): THREE.BufferGeometry {
+  const parts: [THREE.BufferGeometry, THREE.ColorRepresentation][] = [];
+  if (far) for (let k = 0; k < 7; k++) parts.push([new THREE.BoxGeometry(0.66, 1.15, 0.7).translate(-1.98 + k * 0.66, 0.57, 0), k % 2 ? '#a81a1a' : '#c9c9c4']);
+  else for (let k = 0; k < 7; k++) for (let j = 0; j < 5; j++) for (const z of [0.33, -0.33]) {
+    if (z < 0 && j < 4) continue;
+    const c = z < 0 || j === 4 ? '#17171a' : k % 2 ? '#a81a1a' : '#c9c9c4';
+    parts.push([new THREE.TorusGeometry(0.225, 0.112, 6, 14).rotateX(Math.PI / 2).translate(-1.98 + k * 0.66, 0.12 + j * 0.225, z), c]);
+  }
+  return assemble(parts);
+}
+
+/** 22 m mast with two rows of floodlights facing +z: [mast, lamps]. */
+export function floodlight(): [THREE.BufferGeometry, THREE.BufferGeometry] {
+  const mast: [THREE.BufferGeometry, THREE.ColorRepresentation][] = [[new THREE.CylinderGeometry(0.17, 0.36, 21, 10).translate(0, 10.5, 0), '#8b8f94'], [new THREE.BoxGeometry(1, 0.7, 1).translate(0, 0.3, 0), '#7a7873'], [new THREE.BoxGeometry(5, 0.14, 0.7).translate(0, 20.4, 0.2), '#6f7378']];
+  const lamps: THREE.BufferGeometry[] = [];
+  for (let k = 0; k < 6; k++) for (const y of [20.9, 22]) {
+    const x = -2.1 + k * 0.84;
+    mast.push([new THREE.BoxGeometry(0.72, 0.86, 0.34).rotateX(0.5).translate(x, y, 0.35), '#2c2e32']);
+    lamps.push(new THREE.PlaneGeometry(0.62, 0.74).rotateX(0.5).translate(x, y - 0.09, 0.51));
+  }
+  mast.push([new THREE.BoxGeometry(5, 0.1, 0.1).translate(0, 21.5, 0), '#6f7378']);
+  return [assemble(mast), assemble(lamps.map((g) => [g, '#ffffff']))];
+}
+
+/** Two pillars, a tie beam and a curved lintel over a road `half` metres wide to each side. */
+export function torii(half: number): THREE.BufferGeometry {
+  const parts: [THREE.BufferGeometry, THREE.ColorRepresentation][] = [], RED = '#a8240e', BLACK = '#141214', H = 8.6;
+  for (const s of [-1, 1]) {
+    parts.push([new THREE.CylinderGeometry(0.42, 0.5, H + 0.4, 20).rotateZ(s * 0.035).translate(s * half, H / 2, 0), RED], [new THREE.CylinderGeometry(0.56, 0.62, 1.1, 20).translate(s * (half + 0.12), 0.4, 0), BLACK], [new THREE.CylinderGeometry(0.62, 0.62, 0.3, 20).translate(s * (half - 0.17), H + 0.05, 0), BLACK]);
+    for (const w of [-0.55, 0.55]) parts.push([new THREE.BoxGeometry(0.16, 0.34, 0.2).translate(s * half, H - 1.6, w), BLACK]);
+  }
+  parts.push([new THREE.BoxGeometry(half * 2 + 2.6, 0.62, 0.42).translate(0, H - 1.6, 0), RED], [new THREE.BoxGeometry(1.5, 1.25, 0.3).translate(0, H - 0.7, 0), BLACK], [new THREE.BoxGeometry(1.24, 1, 0.34).translate(0, H - 0.7, 0), '#c59a3a']);
+  // Lintel in short pieces so that its ends can sweep upwards.
+  const L = half + 2.3, n = 24, up = (x: number) => 0.95 * (Math.abs(x) / L) ** 2.6;
+  for (const [y, h, d, c] of [[H + 0.45, 0.56, 0.72, RED], [H + 0.86, 0.32, 1.0, BLACK]] as const) for (let k = 0; k < n; k++) {
+    const x0 = -L + (k * 2 * L) / n, x1 = x0 + (2 * L) / n, a = Math.atan2(up(x1) - up(x0), x1 - x0);
+    parts.push([new THREE.BoxGeometry((2 * L) / n / Math.cos(a) + 0.03, h, d).rotateZ(a).translate((x0 + x1) / 2, y + (up(x0) + up(x1)) / 2, 0), c]);
+  }
+  return assemble(parts);
+}
+
 export function trafficCone(): THREE.BufferGeometry {
   const seg = (r0: number, r1: number, y0: number, y1: number) => new THREE.CylinderGeometry(r1, r0, y1 - y0, 20, 1, true).translate(0, (y0 + y1) / 2, 0);
   const at = (y: number) => 0.165 - (y / 0.74) * 0.135;

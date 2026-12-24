@@ -127,10 +127,37 @@ function house(far: boolean, floors: number) {
   return b.build();
 }
 
-export type BuildingKind = 'building' | 'tower' | 'skyscraper' | 'house';
-export const BUILDINGS = new Set<string>(['building', 'tower', 'skyscraper', 'house']);
+/** Wooden tower with a wide, upturned roof on every floor. */
+function pagoda(far: boolean, floors: number) {
+  const b = new Builder();
+  b.box(0, -2.5, 0, 10.4, 3.1, 10.4, TRIM);
+  let y = 0.6;
+  for (let f = 0; f < floors; f++) {
+    const w = 7.4 - f * 1.05, h = f ? 1.9 : 3, o = 1.75 - f * 0.12, top = f === floors - 1;
+    b.box(0, y, 0, w, h, w, FACADE);
+    y += h;
+    // Four roof planes; the eaves are drawn up towards the corners.
+    const e = w / 2 + o, i = top ? 0.12 : (w - 1.05) / 2 - 0.1, rise = top ? 2.3 : 1.15, lift = 0.38, L = Math.hypot(e - i, rise);
+    for (let s = 0; s < 4; s++) {
+      const R = (x: number, z: number, h1: number): V3 => (s === 0 ? [x, h1, z] : s === 1 ? [z, h1, -x] : s === 2 ? [-x, h1, -z] : [-z, h1, x]);
+      const n = far ? 2 : 6;
+      for (let k = 0; k < n; k++) {
+        const u0 = (k / n) * 2 - 1, u1 = ((k + 1) / n) * 2 - 1, up = (u: number) => y - 0.25 + lift * Math.abs(u) ** 3;
+        b.quad(R(u0 * e, e, up(u0)), R(u1 * e, e, up(u1)), R(u1 * i, i, y + rise), R(u0 * i, i, y + rise), TILES, (e * 2) / n, L);
+        if (!far) b.quad(R(u1 * e, e, up(u1)), R(u0 * e, e, up(u0)), R(u0 * w * 0.5, w / 2, y - 0.1), R(u1 * w * 0.5, w / 2, y - 0.1), TRIM, 1, 1);
+      }
+    }
+    y += rise - 0.35;
+  }
+  b.box(0, y, 0, 0.16, 3.2, 0.16, TRIM);
+  if (!far) for (let k = 0; k < 5; k++) b.box(0, y + 0.8 + k * 0.4, 0, 0.62 - k * 0.09, 0.07, 0.62 - k * 0.09, TRIM);
+  return b.build();
+}
+
+export type BuildingKind = 'building' | 'tower' | 'skyscraper' | 'house' | 'pagoda';
+export const BUILDINGS = new Set<string>(['building', 'tower', 'skyscraper', 'house', 'pagoda']);
 /** Different sizes of each kind; picked per building. */
-export const VARIANTS: Record<BuildingKind, number> = { building: 4, tower: 3, skyscraper: 3, house: 2 };
+export const VARIANTS: Record<BuildingKind, number> = { building: 4, tower: 3, skyscraper: 3, house: 2, pagoda: 2 };
 
 function make(kind: BuildingKind, v: number, far: boolean): THREE.BufferGeometry {
   switch (kind) {
@@ -138,6 +165,7 @@ function make(kind: BuildingKind, v: number, far: boolean): THREE.BufferGeometry
     case 'tower': return tower([8, 11, 15][v], v === 1, far);
     case 'skyscraper': return skyscraper([26, 34, 46][v], far);
     case 'house': return house(far, v + 1);
+    case 'pagoda': return pagoda(far, v ? 5 : 3);
   }
 }
 

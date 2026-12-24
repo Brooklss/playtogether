@@ -54,6 +54,32 @@ export function airFor(def: MapDef): Air {
       grade: { saturation: 1.12, contrast: 1.06, warmth: 0, vignette: 0.32, grain: 0.02 }, bloom: 0.5, wind: 0.8,
     };
   }
+  if (def.theme === 'volcano') {
+    // Dusk under a lid of ash, lit from below by the lava.
+    return {
+      ...base, sun: sunAt(az, 9), sunColor: c(1, 0.6, 0.36), sunIntensity: 4.2,
+      zenith: c(0.05, 0.062, 0.115), horizon: c(0.27, 0.165, 0.17), glow: c(0.85, 0.36, 0.14), haze: 2000, cover: 0.5,
+      cloudLit: c(0.8, 0.36, 0.22), cloudShade: c(0.085, 0.08, 0.11), ground: c(0.24, 0.1, 0.05), exposure: 1.4,
+      grade: { saturation: 1.08, contrast: 1.05, warmth: 0, vignette: 0.26, grain: 0.016 }, bloom: 0.36, wind: 1.1,
+    };
+  }
+  if (def.theme === 'circuit') {
+    // Steady rain: a bright grey sky without a visible sun.
+    return {
+      ...base, sun: sunAt(az, 48), sunColor: c(0.95, 0.97, 1), sunIntensity: 1.7,
+      zenith: c(0.24, 0.3, 0.38), horizon: c(0.5, 0.55, 0.6), glow: c(0.14, 0.13, 0.12), haze: 1350, cover: 0.78,
+      cloudLit: c(0.95, 0.99, 1.04), cloudShade: c(0.21, 0.24, 0.29), ground: c(0.1, 0.12, 0.09), exposure: 1.12,
+      grade: { saturation: 1.04, contrast: 1.08, warmth: -0.02, vignette: 0.26, grain: 0.016 }, bloom: 0.34, wind: 1.3,
+    };
+  }
+  if (def.theme === 'blossom') {
+    return {
+      ...base, sun: sunAt(az, 27), sunColor: c(1, 0.88, 0.76), sunIntensity: 5.6,
+      zenith: c(0.11, 0.23, 0.5), horizon: c(0.7, 0.62, 0.67), glow: c(0.95, 0.62, 0.5), haze: 1700, cover: 0.27,
+      cloudLit: c(1.7, 1.5, 1.42), cloudShade: c(0.5, 0.48, 0.6), ground: c(0.2, 0.16, 0.13), exposure: 1.0,
+      grade: { saturation: 1.1, contrast: 1.06, warmth: 0.02, vignette: 0.2, grain: 0.012 }, wind: 1.05,
+    };
+  }
   if (def.theme === 'canyon' || def.id === 'canyon') {
     return {
       ...base, sun: sunAt(az, 34), sunColor: c(1, 0.88, 0.7), sunIntensity: 6.4,

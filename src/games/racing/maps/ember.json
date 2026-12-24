@@ -1,0 +1,326 @@
+{
+ "id": "ember",
+ "name": "Ember Isle",
+ "description": "Black basalt, rivers of lava and an angry volcano. Do not leave the road.",
+ "theme": "volcano",
+ "laps": 2,
+ "seed": 6660,
+ "music": "ember",
+ "track": {
+  "width": 19,
+  "points": [
+   [
+    560,
+    -60,
+    9
+   ],
+   [
+    602,
+    50,
+    9
+   ],
+   [
+    582,
+    165,
+    11
+   ],
+   [
+    500,
+    258,
+    14
+   ],
+   [
+    390,
+    288,
+    18
+   ],
+   [
+    290,
+    240,
+    23
+   ],
+   [
+    200,
+    188,
+    28
+   ],
+   [
+    98,
+    196,
+    33
+   ],
+   [
+    24,
+    270,
+    37
+   ],
+   [
+    -30,
+    365,
+    38
+   ],
+   [
+    -130,
+    425,
+    36
+   ],
+   [
+    -248,
+    418,
+    32
+   ],
+   [
+    -335,
+    340,
+    27
+   ],
+   [
+    -346,
+    232,
+    23
+   ],
+   [
+    -296,
+    130,
+    21
+   ],
+   [
+    -330,
+    34,
+    20
+   ],
+   [
+    -438,
+    -8,
+    18
+   ],
+   [
+    -548,
+    -52,
+    15
+   ],
+   [
+    -606,
+    -152,
+    12
+   ],
+   [
+    -574,
+    -262,
+    10
+   ],
+   [
+    -478,
+    -326,
+    9
+   ],
+   [
+    -364,
+    -306,
+    9
+   ],
+   [
+    -270,
+    -232,
+    10
+   ],
+   [
+    -172,
+    -176,
+    13
+   ],
+   [
+    -64,
+    -196,
+    16
+   ],
+   [
+    12,
+    -280,
+    18
+   ],
+   [
+    94,
+    -364,
+    17
+   ],
+   [
+    208,
+    -394,
+    14
+   ],
+   [
+    314,
+    -350,
+    11
+   ],
+   [
+    364,
+    -250,
+    9
+   ],
+   [
+    428,
+    -164,
+    8
+   ],
+   [
+    505,
+    -122,
+    8
+   ]
+  ]
+ },
+ "boostPads": [
+  0.09,
+  0.38,
+  0.6,
+  0.86
+ ],
+ "itemRows": [
+  0.05,
+  0.22,
+  0.4,
+  0.56,
+  0.72,
+  0.9
+ ],
+ "barriers": [
+  [
+   0.18,
+   0.24
+  ],
+  [
+   0.86,
+   0.92
+  ]
+ ],
+ "jumps": [
+  {
+   "at": 0.67,
+   "length": 28,
+   "height": 3.2
+  }
+ ],
+ "ramps": [
+  {
+   "at": 0.15,
+   "side": 4.5,
+   "width": 6.4,
+   "length": 17,
+   "height": 2.7
+  },
+  {
+   "at": 0.5,
+   "side": -4.5,
+   "width": 6.4,
+   "length": 19,
+   "height": 3.2,
+   "roll": true
+  },
+  {
+   "at": 0.775,
+   "side": 4.5,
+   "width": 6.4,
+   "length": 17,
+   "height": 2.7
+  }
+ ],
+ "cones": true,
+ "avenues": [
+  {
+   "kind": "basalt",
+   "every": 34,
+   "offset": 7.5,
+   "gaps": 0.3
+  }
+ ],
+ "world": {
+  "size": 1700,
+  "terrain": {
+   "kind": "hills",
+   "amplitude": 17,
+   "scale": 0.0052,
+   "base": 5,
+   "walls": 90
+  },
+  "water": 5.2,
+  "lava": true,
+  "volcano": [
+   120,
+   1330,
+   950,
+   520
+  ]
+ },
+ "scenery": [
+  {
+   "kind": "basalt",
+   "density": 2.2,
+   "minRoadDist": 7,
+   "scale": [
+    0.7,
+    1.9
+   ],
+   "collide": true
+  },
+  {
+   "kind": "boulder",
+   "density": 1.4,
+   "minRoadDist": 8,
+   "scale": [
+    0.6,
+    1.6
+   ],
+   "collide": true
+  },
+  {
+   "kind": "rock",
+   "density": 4,
+   "minRoadDist": 4,
+   "scale": [
+    0.5,
+    1.5
+   ],
+   "collide": true
+  },
+  {
+   "kind": "deadTree",
+   "density": 2.6,
+   "minRoadDist": 7,
+   "scale": [
+    0.8,
+    1.5
+   ],
+   "collide": true
+  }
+ ],
+ "sky": {
+  "top": "#2a1f2c",
+  "horizon": "#d0673a",
+  "ground": "#2a1a16",
+  "fog": "#7a3a28",
+  "sunDir": [
+   -0.35,
+   -0.25,
+   -0.9
+  ],
+  "sunColor": "#ff9a5a",
+  "sunIntensity": 2.0,
+  "ambient": 0.6,
+  "weather": "ash",
+  "clouds": 0.62
+ },
+ "colors": {
+  "road": "#2c2a2c",
+  "roadEdge": "#f2b08a",
+  "line": "#ffd0a0",
+  "ground": [
+   "#2a2526",
+   "#352c2b",
+   "#40322d"
+  ],
+  "cliff": "#2a2424",
+  "water": "#ff5a10"
+ }
+}

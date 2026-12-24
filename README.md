@@ -5,11 +5,12 @@ Create a room, share the link or QR code with friends, and play together.
 
 The first game is **Turbo Trails**, an arcade racer with realistic cars and crashes:
 
-* five cars (**Vento**, **Kaido**, **Vento GT**, **Kaido RS**, **Ricochet**), each with its own top speed, acceleration, handling, off-road grip and strength (`config/cars.ts`), and metallic clear-coat paint, live bodywork reflections, working lights, and real dents/scratches on impact
+* eight cars (**Vento**, **Kaido**, **Vento GT**, **Kaido RS**, **Ricochet**, **Lancet**, **Boulder**, **Ironside**), each with its own top speed, acceleration, handling, off-road grip and strength (`config/cars.ts`), and metallic clear-coat paint, live bodywork reflections, working lights, and real dents/scratches on impact
 * drifting with 3-stage mini-turbos, boost pads, jumps, knockable cones & snowmen, and 7 power-ups
 * AI racers that fill empty seats
 * volumetric skies, PBR ground & foliage, filmic grading + motion blur, and synthesized engine/tyre/crash audio
-* four big maps: **Neon Bay** (rain-slicked city at night with live road reflections), **Sunset Coast**, **Red Rock Canyon**, and **Frostpeak Pass**, plus **Practice Ring**
+* every car has its own engine, computed cylinder by cylinder while you drive, with a gearbox, turbo, exhaust pops and limiter (`sound/`, `config/engines.ts`)
+* seven big maps: **Neon Bay** (rain-slicked city at night with live road reflections), **Sunset Coast**, **Red Rock Canyon**, **Frostpeak Pass**, **Cherry Pass** (blossom and old gates), **Ember Isle** (lava and a volcano) and **Silverbrook Ring** (grand prix in the rain), plus **Practice Ring**
 
 The second game is **Kindred Skies**, a co-op adventure for two:
 

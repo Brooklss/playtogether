@@ -794,7 +794,7 @@ export class CarModel {
   readonly car: number;
 
   /** `packed`: the car and its parts as one number (see config/cars.ts). */
-  constructor(private core: RenderCore, private look: Look, assets: CarAssets, packed: number, color: string, private o: { env: THREE.Texture | null; night: boolean; dust: THREE.ColorRepresentation; envStrength: number }) {
+  constructor(private core: RenderCore, private look: Look, assets: CarAssets, packed: number, color: string, private o: { env: THREE.Texture | null; /** Lights on. */ night: boolean; /** Strength of the neon under the car. */ neon?: number; dust: THREE.ColorRepresentation; envStrength: number }) {
     const build = unpackBuild(packed);
     const base = CAR_STYLES[build.car] ?? CAR_STYLES[0];
     this.car = CAR_STYLES.indexOf(base);
@@ -919,7 +919,7 @@ export class CarModel {
     this.root.add(this.shadow);
 
     if (build.glow > 0) {
-      const gm = new THREE.MeshBasicMaterial({ map: underglow(), color: new THREE.Color(GLOW_COLORS[build.glow]).multiplyScalar(o.night ? 1.5 : 2.4), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+      const gm = new THREE.MeshBasicMaterial({ map: underglow(), color: new THREE.Color(GLOW_COLORS[build.glow]).multiplyScalar(o.neon ?? 1.5), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
       this.owned.push(gm);
       const glow = new THREE.Mesh(quad, gm);
       glow.rotation.x = -Math.PI / 2;

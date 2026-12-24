@@ -10,8 +10,8 @@ import { CHUNK_SIZE, Track, emptyHit, type SceneryInstance } from '../sim/track'
 import { clamp, hash01, smoothstep } from '../sim/math';
 import type { Atmosphere } from './atmosphere';
 import { Foliage, PLANTS, type PlantKind } from './foliage';
-import { loadSurfaces, metalMaterial, roadMaterial, terrainMaterial, waterMaterial, waveTexture, type Sink, type Surfaces } from './ground';
-import { boulder, mesa, rockMaterial, snowman, trafficCone } from './rocks';
+import { lavaMaterial, loadSurfaces, metalMaterial, propMaterial, roadMaterial, terrainMaterial, waterMaterial, waveTexture, type Sink, type Surfaces } from './ground';
+import { basalt, boulder, floodlight, grandstand, mesa, rockMaterial, snowman, trafficCone, tyreWall } from './rocks';
 import { Scatter, type Item, type Kind, type Part } from './scatter';
 import { Knockables } from './knock';
 import { PlanarReflection, REFLECT_LAYER, type Look } from './shading';
@@ -34,6 +34,7 @@ export class World {
   private terrainMat: THREE.Material;
   private waterMat: THREE.Material | null = null;
   private waves: THREE.Texture | null = null;
+  private lava: { volcano?: [number, number, number, number]; time: { value: number } } | undefined;
   private owned: { dispose(): void }[] = [];
   private radius: number;
   private sink: Sink = { cam: { value: new THREE.Vector3() }, radius: { value: 600 } };
@@ -57,7 +58,7 @@ export class World {
     const foliage = new Foliage(core, look, atmo);
     const kinds = new Set<string>(track.def.scenery.map((s) => s.kind));
     const sfp = loadSurfaces(assets, track.def, (f) => onProgress(f * 0.8));
-    const green = !track.def.sky.night && track.def.sky.weather !== 'snow' && track.def.theme !== 'canyon';
+    const green = !track.def.sky.night && track.def.sky.weather !== 'snow' && !['canyon', 'volcano'].includes(track.def.theme);
     const [sf] = await Promise.all([sfp, foliage.load(assets, kinds, green && core.preset.name !== 'low')]);
     onProgress(1);
     return new World(core, track, scene, look, atmo, sf, foliage);
@@ -69,7 +70,8 @@ export class World {
     this.radius = Math.min(preset.viewDistance * 0.75, 1100);
     this.sink.radius.value = this.radius;
     const water = def.world.water ?? -1e4;
-    this.terrainMat = terrainMaterial(core, sf, atmo, water);
+    this.lava = def.world.lava ? { volcano: def.world.volcano, time: look.time } : undefined;
+    this.terrainMat = terrainMaterial(core, sf, atmo, water, undefined, this.lava);
     this.planar = sf.wet && preset.bloom ? new PlanarReflection(core, preset.name === 'ultra' ? 0.6 : 0.42) : null;
     const lamps = track.lamps.length && this.night && def.lamps
       ? { every: track.main.length / Math.round(track.main.length / def.lamps.every), offset: def.lamps.offset ?? 2.2, color: LAMP.clone().multiplyScalar(LAMP_POWER) } : null;
@@ -81,7 +83,7 @@ export class World {
     this.group.add(this.trackside.group, this.scatter.group);
     if (def.world.water !== undefined) {
       this.waves = waveTexture();
-      this.waterMat = waterMaterial(look, atmo, def, this.waves);
+      this.waterMat = this.lava ? lavaMaterial(look, atmo) : waterMaterial(look, atmo, def, this.waves);
     }
     this.buildFar();
     if (this.night && preset.name !== 'low') {
@@ -133,7 +135,7 @@ export class World {
         });
       }
     } else if (name === 'rock' || name === 'boulder' || name === 'iceRock') {
-      const top = name === 'iceRock' ? new THREE.Color(0.82, 0.87, 0.95) : this.sf.strata ? null : new THREE.Color(0.07, 0.1, 0.025);
+      const top = name === 'iceRock' ? new THREE.Color(0.82, 0.87, 0.95) : this.sf.strata || this.lava ? null : new THREE.Color(0.07, 0.1, 0.025);
       const mat = rockMaterial(this.core, this.sf, this.atmo, top, name === 'iceRock' ? 1 : 0.75, 3.2);
       this.owned.push(mat);
       const R = name === 'boulder' ? 2.6 : name === 'iceRock' ? 2 : 1.35;
@@ -142,6 +144,33 @@ export class World {
         this.owned.push(...g);
         out.push({ id: `${name}${v}`, radius: R * 1.5, height: R * 1.5, levels: [{ until: 40, parts: [{ geo: g[0], mat, cast: shadows }] }, { until: 130, parts: [{ geo: g[1], mat, cast: shadows }] }, { until: 700, parts: [{ geo: g[2], mat }] }] });
       }
+    } else if (name === 'basalt') {
+      const mat = rockMaterial(this.core, this.sf, this.atmo, null, 0, 2.4);
+      this.owned.push(mat);
+      for (let v = 0; v < 3; v++) {
+        const near = basalt(5 + v * 13, 1), far = basalt(5 + v * 13, 0);
+        this.owned.push(near, far);
+        out.push({ id: `${name}${v}`, radius: 4.5, height: 5.5, levels: [{ until: 90, parts: [{ geo: near, mat, cast: shadows }] }, { until: 900, parts: [{ geo: far, mat, cast: shadows }] }] });
+      }
+    } else if (name === 'grandstand' || name === 'tyres') {
+      const mat = propMaterial(this.core, this.atmo);
+      this.owned.push(mat);
+      const stand = name === 'grandstand';
+      for (let v = 0; v < (stand ? 3 : 1); v++) {
+        const near = stand ? grandstand(v + 3, false) : tyreWall(false), far = stand ? grandstand(v + 3, true) : tyreWall(true);
+        this.owned.push(near, far);
+        out.push({
+          id: `${name}${v}`, radius: stand ? 17 : 2.6, height: stand ? 12 : 1.3,
+          levels: [{ until: stand ? 85 : 60, parts: [{ geo: near, mat, cast: shadows }] }, { until: stand ? Infinity : 420, parts: [{ geo: far, mat, cast: shadows }] }],
+          mirror: { until: stand ? 320 : 120, parts: [{ geo: far, mat }] },
+        });
+      }
+    } else if (name === 'floodlight') {
+      const [mast, lamps] = floodlight(), mat = propMaterial(this.core, this.atmo);
+      const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.97, 0.9).multiplyScalar(this.sf.wet ? 9 : 1) });
+      this.owned.push(mast, lamps, mat, glow);
+      const parts = [{ geo: mast, mat, cast: shadows }, { geo: lamps, mat: glow, receive: false }];
+      out = [{ id: name, radius: 12, height: 23, levels: [{ until: Infinity, parts }], mirror: { until: 420, parts: [{ geo: mast, mat }, { geo: lamps, mat: glow }] } }];
     } else if (name === 'mesa') {
       const mat = rockMaterial(this.core, this.sf, this.atmo, new THREE.Color(0.42, 0.2, 0.1), 0.5, 13);
       const a = mesa(0), b = mesa(1);
@@ -227,6 +256,7 @@ export class World {
     if (def.colors.peakHeight !== undefined) out[2] = 0;
     if (def.world.terrain.kind === 'mountains') out[2] = smoothstep(60, 220, y) * 0.16;
     if (def.world.terrain.kind === 'canyon') out[2] = smoothstep(10, 30, y) * 0.14;
+    if (this.lava) { out[2] = smoothstep(0.35, 0.7, n2) * 0.3; out[1] = 1 - smoothstep(water! + 0.8, water! + 2.2, y + n2 * 0.8); }
     if (this.night) out[0] = n > 0.4 ? 1 : 0;
   }
 
@@ -305,13 +335,13 @@ export class World {
   private buildFar() {
     const size = this.track.def.world.size * 1.6;
     const { land, sea } = this.landscape(-size, -size, size * 2, 170, false, 2400);
-    const mat = terrainMaterial(this.core, this.sf, this.atmo, this.track.def.world.water ?? -1e4, this.sink);
+    const mat = terrainMaterial(this.core, this.sf, this.atmo, this.track.def.world.water ?? -1e4, this.sink, this.lava);
     this.owned.push(mat, land);
     const far = new THREE.Mesh(land, mat);
     far.frustumCulled = false;
     this.group.add(far);
     if (sea && this.waves) {
-      const wm = waterMaterial(this.look, this.atmo, this.track.def, this.waves, this.sink);
+      const wm = this.lava ? lavaMaterial(this.look, this.atmo, this.sink) : waterMaterial(this.look, this.atmo, this.track.def, this.waves, this.sink);
       this.owned.push(wm, sea);
       const w = new THREE.Mesh(sea, wm);
       w.frustumCulled = false;

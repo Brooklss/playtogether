@@ -64,15 +64,16 @@ export class CarAudio {
   private squeal: { g: GainNode; f: BiquadFilterNode[] };
   private wind: GainNode; private windF: BiquadFilterNode;
   private dirt: GainNode; private roll: GainNode; private scrape: GainNode;
+  private rain: GainNode[] = [];
   private kerb: { osc: OscillatorNode; g: GainNode };
   private lastCrash = 0;
 
   /** `others`: how many rivals can be heard at once. */
-  static create(audio: AudioManager, car: number, others: number): CarAudio | null {
-    return audio.ctx && audio.noise ? new CarAudio(audio.ctx, audio.sfxBus, audio.noise, car, others) : null;
+  static create(audio: AudioManager, car: number, others: number, rain = false): CarAudio | null {
+    return audio.ctx && audio.noise ? new CarAudio(audio.ctx, audio.sfxBus, audio.noise, car, others, rain) : null;
   }
 
-  private constructor(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, car: number, others: number) {
+  private constructor(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, car: number, others: number, rain: boolean) {
     this.ctx = ctx;
     this.noise = noise;
     this.bus = ctx.createGain();
@@ -114,6 +115,8 @@ export class CarAudio {
     this.dirt = hiss('lowpass', 420, 0.8).g;
     this.roll = hiss('lowpass', 170, 0.7).g;
     this.scrape = hiss('bandpass', 2600, 1.1).g;
+    // Rain drumming on the car, and tyres hissing through water.
+    if (rain) this.rain = [hiss('highpass', 3200, 0.4).g, hiss('bandpass', 1500, 0.5).g];
     // Tyres drumming over the blocks of a kerb.
     const osc = ctx.createOscillator(), low = ctx.createBiquadFilter(), kg = ctx.createGain();
     osc.type = 'square'; osc.frequency.value = 40;
@@ -144,6 +147,8 @@ export class CarAudio {
     this.windF.frequency.setTargetAtTime(350 + v * 900, t, 0.1);
     this.dirt.gain.setTargetAtTime(o.grounded && o.offroad ? Math.min(1, v * 2) * 0.55 * vol : 0, t, 0.05);
     this.roll.gain.setTargetAtTime(o.grounded ? v * 0.32 * vol : 0, t, 0.06);
+    this.rain[0]?.gain.setTargetAtTime((0.022 + v * 0.02) * vol, t, 0.2);
+    this.rain[1]?.gain.setTargetAtTime(((o.grounded ? v * 0.17 : 0) + 0.018) * vol, t, 0.08);
     this.kerb.osc.frequency.setTargetAtTime(Math.max(8, Math.abs(o.speed) / 0.62), t, 0.03);
     this.kerb.g.gain.setTargetAtTime(o.kerb * 0.2 * vol, t, 0.015);
     this.scrape.gain.setTargetAtTime(o.scrape ? (0.1 + v * 0.16) * vol : 0, t, 0.02);

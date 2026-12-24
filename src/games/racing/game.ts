@@ -72,7 +72,7 @@ interface InterpEntry {
 
 /** Trees that shake when hit, and the colour of what falls out of them. */
 const LEAFY = new Map([
-  ['broadleaf', new THREE.Color(0.1, 0.17, 0.03)], ['palm', new THREE.Color(0.16, 0.2, 0.05)], ['pine', new THREE.Color(0.05, 0.1, 0.03)],
+  ['broadleaf', new THREE.Color(0.1, 0.17, 0.03)], ['cherry', new THREE.Color(0.85, 0.5, 0.58)], ['palm', new THREE.Color(0.16, 0.2, 0.05)], ['pine', new THREE.Color(0.05, 0.1, 0.03)],
   ['snowPine', new THREE.Color(0.75, 0.8, 0.88)], ['deadTree', new THREE.Color(0.12, 0.08, 0.05)],
 ]);
 
@@ -515,7 +515,7 @@ export class RacingGame implements GameInstance {
     this.world = await World.create(core, this.ctx.assets, track, this.scene, this.look, atmo, (f) => onProgress(f, 'Laying the road'));
     if (token !== this.loadToken) return false;
 
-    const dust = def.sky.weather === 'snow' ? new THREE.Color(0.8, 0.86, 0.94) : def.theme === 'canyon' ? new THREE.Color(0.52, 0.29, 0.17) : new THREE.Color(0.3, 0.25, 0.17);
+    const dust = def.sky.weather === 'snow' ? new THREE.Color(0.8, 0.86, 0.94) : def.theme === 'canyon' ? new THREE.Color(0.52, 0.29, 0.17) : def.theme === 'volcano' ? new THREE.Color(0.1, 0.085, 0.085) : new THREE.Color(0.3, 0.25, 0.17);
     const ambient = air.night ? new THREE.Color(0.05, 0.045, 0.06) : air.horizon.clone().lerp(air.zenith, 0.4).multiplyScalar(0.7);
     this.effects = new Effects(this.scene, core.preset.particleBudget, {
       sunDir: air.sun.clone().negate(), sunColor: air.sunColor.clone().multiplyScalar(air.night ? 0.12 : air.sunIntensity * 0.2), ambient, dust,
@@ -1256,7 +1256,7 @@ export class RacingGame implements GameInstance {
     const me = visuals[myIdx], view = this.carViews[myIdx], mine = myIdx === this.mySlot;
     this.drive.swap(me.model);
     this.drive.step({ speed, load: mine ? this.lastInput.throttle : 0.8, grounded: me.grounded, slip: view?.slip ?? 0 }, dt);
-    if (!this.engine) this.engine = CarAudio.create(this.ctx.audio, me.model, this.ctx.render.preset.name === 'low' ? 1 : 2);
+    if (!this.engine) this.engine = CarAudio.create(this.ctx.audio, me.model, this.ctx.render.preset.name === 'low' ? 1 : 2, this.mapDef?.sky.weather === 'rain');
     if (!this.engine) return;
     const rivals: Rival[] = visuals
       .map((c, i) => ({ c, i, d: Math.hypot(c.x - me.x, c.z - me.z) }))
