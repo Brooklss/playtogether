@@ -8,9 +8,9 @@ import { unpack } from './rootlight/solver';
 const SOL = solutions as Record<string, string>;
 
 describe('Rootlight levels', () => {
-  it('has four missions with three levels of three rooms', () => {
+  it('has four missions with three levels of four rooms', () => {
     expect(MISSIONS.length).toBe(4);
-    for (const m of MISSIONS) { expect(m.levels.length).toBe(3); for (const l of m.levels) expect(l.chambers.length).toBe(3); }
+    for (const m of MISSIONS) { expect(m.levels.length).toBe(3); for (const l of m.levels) expect(l.chambers.length).toBe(4); }
   });
   for (const def of LEVELS) it(`${def.id} "${def.name}" can be finished with the recorded keys`, () => {
     const w = new World(def);
@@ -70,7 +70,7 @@ describe('Rootlight online', () => {
     expect(r.mismatch).toBe(0);
     expect(r.a.stats.back + r.b.stats.back).toBeGreaterThan(20);
     // Important moments are told exactly once, on both sides.
-    for (const list of r.seen) { expect(list.filter((t) => t === 'done').length).toBe(1); expect(list.filter((t) => t === 'chamber').length).toBe(2); expect(list.filter((t) => t === 'death').length).toBe(0); }
+    for (const list of r.seen) { expect(list.filter((t) => t === 'done').length).toBe(1); expect(list.filter((t) => t === 'chamber').length).toBe(3); expect(list.filter((t) => t === 'death').length).toBe(0); }
     // And the game ran at nearly full speed all the time.
     expect(r.now).toBeLessThan(r.n * 1.08);
   });
