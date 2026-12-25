@@ -46,7 +46,7 @@ export class Hall extends Base {
       { p: [0, 6, 1], c: '#ffe8c0', r: 5, k: 1.3 }, { p: [-13, 4, -4], c: '#ff5a68', r: 4, k: 0.9 }, { p: [13, 4, -4], c: '#7f8cff', r: 4, k: 0.9 }, { p: [0, 8, -18], c: '#a060ff', r: 8, k: 0.8 },
     ];
     const bake: Bake = { sky: '#6a5890', ground: '#5a1c28', amb: 0.34, dir: new THREE.Vector3(0.1, -0.9, -0.4), key: '#ffd8a0', keyK: 0.4, lamps };
-    const k = new SetKit(bin, u), stone = P('#7a6a74'), gold = P('#c8963c', 'panel'), dark = P('#2c2234');
+    const k = new SetKit(bin, u, this.low), stone = P('#7a6a74'), gold = P('#c8963c', 'panel'), dark = P('#2c2234');
 
     // ---- ring wall, tiers, galleries
     k.box(P('#4a2c3c', 'panel'), 0, 0, -6.5, 50, 0.95, 0.5); k.box(gold, 0, 0.95, -6.5, 50, 0.12, 0.7); k.box(P('#ffb040', 'plain', 3, 0.3), 0, 0.16, -6.23, 50, 0.05, 0.02);
@@ -72,7 +72,7 @@ export class Hall extends Base {
     this.put(k.build(bake));
 
     // ---- everything that moves: the great crown in two halves, and the moving heads
-    const m = new SetKit(bin, u), rich = P('#e0a83c', 'panel');
+    const m = new SetKit(bin, u, this.low), rich = P('#e0a83c', 'panel');
     for (const [i, s] of [[CROWN_L, -1], [CROWN_R, 1]] as const) {
       m.now = i;
       const arc = (y: number, R: number, r: number, p = rich) => m.add(new THREE.TorusGeometry(R, r, 7, 18, Math.PI - 0.12), p, 0, y, 0, Math.PI / 2, 0, -s * Math.PI / 2 + 0.06);
@@ -176,11 +176,11 @@ export class Hall extends Base {
       const L = 8.4, bx = x + Math.sin(ax) * L, by = HEAD_Y - Math.cos(ax) * Math.cos(az) * L, bz = HEAD_Z - Math.sin(az) * L;
       P2.set(HEADS + i, x, HEAD_Y + 0.3, HEAD_Z, az, 0, ax);
       this.tint.copy(crown > 0.2 ? mood.crownC : end && mood.winner >= 0 ? this.cast.colours[mood.winner] : this.wash[(i + Math.floor(t * 0.25 * (1 + show * 3))) % 4]);
-      if (!this.low || i % 2 === 0) this.beams.add(x, HEAD_Y - 0.3, HEAD_Z, 0.14, bx, by, bz, 0.95, this.tint, (0.2 + 0.32 * party) * (0.35 + 0.65 * dim) * (show > 0.8 && Math.sin(t * 13 + i) < -0.4 ? 0.2 : 1), 1);
+      if (!this.low || i % 2 === 0) this.beams.add(x, HEAD_Y - 0.3, HEAD_Z, 0.14, bx, by, bz, 0.95, this.tint, (0.2 + 0.32 * party) * (0.35 + 0.65 * dim) * (1 - 0.85 * mood.hush) * (show > 0.8 && Math.sin(t * 13 + i) < -0.4 ? 0.2 : 1), 1);
       glow.put(CELL.flare, x, HEAD_Y - 0.35, HEAD_Z + 0.25, 1.9, 1.1, 0, this.tint, (0.4 + 0.5 * party) * dim, 1.6);
     }
     // Laser fans from both sides.
-    const las = this.low ? 0 : Math.max(show, crown * 0.8, end ? 1 : 0) * (Math.sin(t * 0.55) > -0.5 || crown > 0.2 ? 1 : 0);
+    const las = this.low ? 0 : (1 - mood.hush) * Math.max(show, crown * 0.8, end ? 1 : 0) * (Math.sin(t * 0.55) > -0.5 || crown > 0.2 ? 1 : 0);
     if (las > 0.02) for (const s of SIDES) for (let i = 0; i < 6; i++) { const a = 0.25 + (i / 5) * (0.55 + 0.3 * Math.sin(t * 0.9)) + 0.2 * Math.sin(t * 1.3 + s); this.tint.copy(crown > 0.2 ? mood.crownC : s < 0 ? this.cast.colours[0] : this.cast.colours[1]); this.beams.add(s * 12.6, 4.9, -7, 0.045, s * 12.6 - s * Math.cos(a) * 30, 3.6 + (a - 0.55) * 17, -9 - i * 0.4, 0.06, this.tint, 0.85 * las, 0, 1); }
 
     // Flame: on cue, and in the full show every few seconds.

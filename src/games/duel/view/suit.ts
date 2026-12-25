@@ -29,7 +29,7 @@ export interface SuitUniforms {
   [k: string]: THREE.IUniform;
 }
 
-const PATTERNS: Costume['pattern'][] = ['strata', 'streaks', 'rays', 'stars', 'hexes', 'plates'];
+const PATTERNS: Costume['pattern'][] = ['strata', 'streaks', 'rays', 'stars', 'hexes', 'plates', 'tattoos'];
 const MASKS: Costume['mask'][] = ['none', 'domino', 'cowl', 'visor', 'helmet'];
 
 export function suitDefines(c: Costume): Record<string, number> {
@@ -96,6 +96,9 @@ float skin = sAA(y - collar) * (1.0 - onArm);
 // painted gloves reach under the gauntlet cuffs
 float gloveX = wrX - 0.05;
 float glove = onArm * sAA(ax - gloveX);
+#if SUIT_CUT == 6
+glove = 0.0; // bare hands
+#endif
 #if SUIT_SLEEVES == 0
 float armhole = shX - 0.03;
 float armZone = sAA(y - (chestY - 0.06));
@@ -127,6 +130,9 @@ float sideZ = P.z + 0.035;
 #elif SUIT_CUT == 4
   // engineer: straight side panels
   cut = max(abs(sideZ) - 0.038, -(y - ankleY));
+#elif SUIT_CUT == 6
+  // herdsman: plain wool, one piece
+  cut = 1.0;
 #else
   cut = -1.0;
 #endif
@@ -173,6 +179,23 @@ float pat = 0.0;
   pat = (1.0 - smoothstep(0.0022, 0.0022 + fwidth(cut), abs(cut - 0.004))) * (1.0 - onHead) * step(0.004, 0.045 * smoothstep(kneeY - 0.1, chestY, y));
 #endif
 pat *= (1.0 - skin) * (1.0 - boot);
+float ink = 0.0;
+#if SUIT_PATTERN == 6
+{ // storm tattoos on the bare arms: a forked bolt down the outside, a thinner one behind it, rings at the joints
+  float u = ax - shX, v = atan(RN.z, RN.y), R = mix(0.055, 0.034, smoothstep(shX, wrX, ax)), px = fwidth(u) + 1e-5;
+  float z1 = abs(fract(u * 8.5) - 0.5) * 2.0, z2 = abs(fract(u * 8.5 + 0.23) - 0.5) * 2.0;
+  float d1 = abs(v - 0.1 - (z1 - 0.5) * 1.15) * R / 1.35, d2 = abs(v - 1.35 + (z2 - 0.5) * 0.7) * R / 1.1, d3 = abs(v + 1.15 + (z2 - 0.5) * 0.7) * R / 1.1;
+  float line = max(1.0 - smoothstep(0.0036, 0.0036 + px, d1), 0.8 * (1.0 - smoothstep(0.0018, 0.0018 + px, min(d2, d3))));
+  float run = smoothstep(0.045, 0.06, u) * (1.0 - smoothstep(wrX - shX - 0.085, wrX - shX - 0.075, u)) * step(0.018, abs(ax - elX - 0.005));
+  float r = min(min(abs(u - 0.052), abs(u - 0.062)), min(abs(ax - elX + 0.02), abs(ax - elX - 0.03)));
+  r = min(r, min(abs(ax - wrX + 0.062), abs(ax - wrX + 0.072)));
+  ink = max(line * run, 1.0 - smoothstep(0.0022, 0.0022 + px, r)) * onArm;
+  // three short strokes under each eye
+  vec2 f = vec2(abs(P.x) - 0.034, y - (uFace.x - 0.036));
+  for (int i = 0; i < 3; i++) { vec2 q = f - vec2(float(i - 1) * 0.0105, -abs(float(i - 1)) * 0.002); ink = max(ink, (1.0 - smoothstep(0.0, px, sdBox(q, vec2(0.0018, 0.0075)))) * onHead * front * (1.0 - onArm) * 0.75); }
+  ink *= skin;
+}
+#endif
 
 // --- hood lining on the face: leaves the mouth and jaw free
 #if SUIT_MASK == 2 || SUIT_MASK == 4
@@ -200,6 +223,9 @@ cloth *= mix(1.0, clamp(lum * 2.2, 0.55, 1.25), 0.3);
 diffuseColor.rgb = mix(diffuseColor.rgb * uSkinTint, cloth, suitM);
 #if SUIT_PATTERN == 3 || SUIT_PATTERN == 4
 float glowE = pat * uGlowAmt * suitM;
+#elif SUIT_PATTERN == 6
+float glowE = ink * uGlowAmt;
+diffuseColor.rgb = mix(diffuseColor.rgb, uGlowC * 0.5, ink * 0.75);
 #else
 float glowE = 0.0;
 #endif

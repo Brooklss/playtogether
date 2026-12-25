@@ -6,6 +6,7 @@ import { h } from './dom';
 import { icon } from './icons';
 import { getPart, setPart } from './looks';
 import { PLAYER_COLORS, saveProfile, type Profile } from '../storage';
+import { putOnAir } from './broadcast';
 import type { GameModule } from '../types';
 
 export interface GarageActions {
@@ -16,6 +17,7 @@ export interface GarageActions {
 
 export function renderGarage(root: HTMLElement, profile: Profile, game: GameModule, a: GarageActions): HTMLElement {
   const groups = game.looks!.groups;
+  putOnAir(game);
   let look = profile.looks?.[game.id] ?? -1;
   if (!(look >= 0)) look = 0;
   const title = h('h1');
@@ -33,6 +35,7 @@ export function renderGarage(root: HTMLElement, profile: Profile, game: GameModu
   const draw = () => {
     const main = groups[0].choices[getPart(look, groups, 0)];
     title.textContent = main.name;
+    screen.style.setProperty('--me', profile.color);
     blurb.textContent = main.blurb ?? '';
     // Kept between draws, so the bars slide from one car to the next.
     (main.stats ?? []).forEach((s, i) => {
@@ -69,6 +72,7 @@ export function renderGarage(root: HTMLElement, profile: Profile, game: GameModu
     ),
     h('main', { class: 'garage-main' },
       h('section', { class: 'garage-panel panel' },
+        h('div', { class: 'vents', 'aria-hidden': 'true' }),
         h('div', { class: 'garage-head' }, title, blurb),
         stats,
         body,

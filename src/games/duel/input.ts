@@ -11,7 +11,7 @@
  *    Player 2:      arrows, Numpad 1/2/3 or , . / light/heavy/special, Right Shift or Enter block.
  *  Gamepads:        d-pad or left stick, Ⓐ jump, Ⓧ light, Ⓨ heavy, Ⓑ special, RB/RT block.
  *                   With two players, pad 1 is player 1 and pad 2 is player 2.
- *  Touch:           a stick on the left, buttons on the right.
+ *  Touch:           a stick on the left, buttons on the right ("Use" presses light and heavy together).
  *  Hold Tab:        the move list.
  */
 import { NO_INPUT, type FighterInput } from './sim/types';
@@ -55,6 +55,8 @@ export class DuelInput {
   private touchBtn = new Set<Action>();
   private touchTapped = new Set<Action>();
   private touchRoot: HTMLElement | null = null;
+  /** What each key set was last played with, so the prompts can show the right buttons. */
+  readonly device: Record<Slot, 'keys' | 'pad' | 'touch'> = { solo: 'keys', p1: 'keys', p2: 'keys' };
   /** True while Tab is held (the HUD shows the move list). */
   movesHeld = false;
   /** False while the pause menu is open (set by the game). */
@@ -107,7 +109,9 @@ export class DuelInput {
 
     const pads = this.pads();
     const mine = slot === 'solo' ? pads : slot === 'p1' ? pads.slice(0, 1) : pads.slice(1, 2);
+    if (left || right || up || down || light || heavy || special || block) this.device[slot] = 'keys';
     for (const p of mine) {
+      if (p.buttons.some((b) => b.pressed)) this.device[slot] = 'pad';
       const btn = (i: number) => !!p.buttons[i]?.pressed;
       const ax = p.axes[0] ?? 0, ay = p.axes[1] ?? 0;
       left ||= btn(14) || ax < -0.5;
@@ -125,6 +129,7 @@ export class DuelInput {
       if (this.touch.x > 0) right = true;
       up ||= this.touch.up;
       down ||= this.touch.down;
+      if (this.touch.pointer >= 0 || this.touchBtn.size || this.touchTapped.size) this.device.solo = 'touch';
       const t = (a: Action) => this.touchBtn.has(a) || this.touchTapped.has(a);
       light ||= t('light');
       heavy ||= t('heavy');
@@ -186,15 +191,15 @@ export class DuelInput {
 
     const btns = document.createElement('div');
     btns.className = 'dl-tbtns';
-    const mk = (a: Action, label: string) => {
+    // `also`: a button that presses two at once.
+    const mk = (a: Action, label: string, also?: Action) => {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = `dl-tbtn ${a}`;
+      b.className = `dl-tbtn ${also ? 'use' : a}`;
       b.textContent = label;
       const active = new Set<number>();
       const sync = () => {
-        if (active.size) this.touchBtn.add(a);
-        else this.touchBtn.delete(a);
+        for (const x of also ? [a, also] : [a]) if (active.size) this.touchBtn.add(x); else this.touchBtn.delete(x);
         b.classList.toggle('on', active.size > 0);
       };
       b.addEventListener('pointerdown', (e) => {
@@ -202,7 +207,7 @@ export class DuelInput {
         e.stopPropagation();
         b.setPointerCapture(e.pointerId);
         active.add(e.pointerId);
-        this.touchTapped.add(a);
+        this.touchTapped.add(a); if (also) this.touchTapped.add(also);
         sync();
       });
       const up = (e: PointerEvent) => { active.delete(e.pointerId); sync(); };
@@ -215,6 +220,7 @@ export class DuelInput {
     mk('special', 'Special');
     mk('light', 'Light');
     mk('block', 'Block');
+    mk('light', 'Use', 'heavy');
     root.appendChild(btns);
     parent.appendChild(root);
     this.touchRoot = root;

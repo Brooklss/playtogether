@@ -65,13 +65,34 @@ export const P = {
   grL: 41, grD: 42, slide: 43,
   /** Daggers: 0 = reverse grip, 1 = point forward. */
   flL: 44, flR: 45,
+  /**
+   * The finer joints, which the clips bring along and poses written by hand may
+   * leave at 0: a turn of the upper arm about its own length; the collar bones
+   * (forward, up); the thigh turned out in the hip; the foot turned out and
+   * tipped on its outer edge; and the toes bent up.
+   */
+  uL: 46, uR: 47, cLy: 48, cLz: 49, cRy: 50, cRz: 51,
+  tLy: 52, tRy: 53, yL: 54, yR: 55, oL: 56, oR: 57, bL: 58, bR: 59,
 } as const;
 export type PoseKey = keyof typeof P;
-export const POSE_N = 46;
-/** First and last index of the leg fields (inclusive), plus py, for lower-body overrides. */
+export const POSE_N = 60;
+/** First and last index of the main leg fields (inclusive), plus py, for lower-body overrides. */
 export const LEG_FIRST = P.tLx, LEG_LAST = P.fR;
+/** Which part of the body each field moves. */
+export const enum Part { Hips = 1, Legs = 2, Trunk = 4, Head = 8, ArmL = 16, ArmR = 32, Weapon = 64, Arms = 48, Lower = 3, All = 63 }
+export const PART = (() => {
+  const a = new Uint8Array(POSE_N), set = (v: Part, ...k: number[]) => { for (const i of k) a[i] = v; };
+  set(Part.Hips, P.px, P.py, P.yaw, P.tumble, P.roll, P.pelX, P.pelY, P.pelZ);
+  set(Part.Trunk, P.spX, P.spY, P.spZ, P.chX, P.chY, P.chZ); set(Part.Head, P.hdX, P.hdY, P.hdZ);
+  set(Part.ArmL, P.aLx, P.aLz, P.aLy, P.eL, P.wL, P.aLt, P.aLb, P.uL, P.cLy, P.cLz);
+  set(Part.ArmR, P.aRx, P.aRz, P.aRy, P.eR, P.wR, P.aRt, P.aRb, P.uR, P.cRy, P.cRz);
+  set(Part.Legs, P.tLx, P.tLz, P.kL, P.fL, P.tRx, P.tRz, P.kR, P.fR, P.tLy, P.tRy, P.yL, P.yR, P.oL, P.oR, P.bL, P.bR);
+  set(Part.Weapon, P.spP, P.spW, P.grL, P.grD, P.slide, P.flL, P.flR);
+  return a;
+})();
 
 export type Pose = Float32Array;
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
 /** A pose written by hand. `fl`/`fr` place a foot (forward, height) and solve the leg. */
 export type PoseSpec = Partial<Record<PoseKey, number>> & { fl?: [number, number]; fr?: [number, number] };
@@ -82,12 +103,17 @@ export function makePose(spec: PoseSpec, d: Dims): Pose {
     const v = (spec as Record<string, number | undefined>)[k];
     if (typeof v === 'number') out[P[k as PoseKey]] = v;
   }
+  // The collar bones go with the arms: forward behind a reach, back with a drawn elbow, up under a raised one.
+  for (let i = 0; i < 2; i++) {
+    const up = out[i ? P.aRx : P.aLx], out_ = out[i ? P.aRz : P.aLz], long = 1 - Math.min(1, out[i ? P.eR : P.eL] / 2.2);
+    if (spec[i ? 'cRy' : 'cLy'] === undefined) out[i ? P.cRy : P.cLy] = up > 0 ? 0.34 * Math.sin(Math.min(up, Math.PI)) * long : 0.22 * Math.max(-1, up);
+    if (spec[i ? 'cRz' : 'cLz'] === undefined) out[i ? P.cRz : P.cLz] = 0.3 * clamp((Math.max(up, out_) - 1.3) / 1.4, 0, 1);
+  }
   if (spec.fl) legIK(out, 0, spec.fl[0], spec.fl[1], d);
   if (spec.fr) legIK(out, 1, spec.fr[0], spec.fr[1], d);
   return out;
 }
 
-const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
 /**
  * Two-bone leg solve in the side plane: put the ankle of leg `side` (0 = left,
@@ -119,6 +145,57 @@ export function lerpPose(out: Pose, a: Pose, b: Pose, t: number) {
 export function copyLegs(out: Pose, src: Pose) {
   out[P.py] = src[P.py];
   for (let i = LEG_FIRST; i <= LEG_LAST; i++) out[i] = src[i];
+  for (let i = P.tLy; i <= P.bR; i++) out[i] = src[i];
+}
+
+// ------------------------------------------------------------ whole legs, in space
+
+const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
+const _qh = new THREE.Quaternion(), _qt = new THREE.Quaternion(), _qk = new THREE.Quaternion(), _qf = new THREE.Quaternion(), _qi = new THREE.Quaternion();
+const _j = new THREE.Vector3(), _a = new THREE.Vector3(), _hx = new THREE.Vector3(), _hy = new THREE.Vector3(), _hz = new THREE.Vector3();
+const _mt = new THREE.Matrix4(), _eu = new THREE.Euler();
+
+/** The turn of the hips (model space). */
+export function hipsTurn(p: Pose, q: THREE.Quaternion) { return q.setFromEuler(_eu.set(p[P.tumble], p[P.yaw], p[P.roll], 'YXZ')); }
+const thighTurn = (p: Pose, i: 0 | 1, q: THREE.Quaternion) => (i ? q.setFromEuler(_eu.set(-p[P.tRx], -p[P.tRy], -p[P.tRz], 'XYZ')) : q.setFromEuler(_eu.set(-p[P.tLx], p[P.tLy], p[P.tLz], 'XYZ')));
+
+/** Where a pose puts an ankle (model space: x to the hero's left, y up from the floor, z ahead), and how the foot is turned there. */
+export function legFK(p: Pose, i: 0 | 1, d: Dims, ankle: THREE.Vector3, foot: THREE.Quaternion | null) {
+  hipsTurn(p, _qh); thighTurn(p, i, _qt).premultiply(_qh);
+  const k = p[i ? P.kR : P.kL];
+  _j.set(i ? -d.hipW : d.hipW, 0, 0).applyQuaternion(_qh); _j.y += d.hipY + p[P.py]; _j.z += p[P.px];
+  ankle.set(0, -d.L1 - d.L2 * Math.cos(k), -d.L2 * Math.sin(k)).applyQuaternion(_qt).add(_j);
+  if (foot) {
+    if (i) _eu.set(p[P.fR], -p[P.yR], -p[P.oR], 'XYZ'); else _eu.set(p[P.fL], p[P.yL], p[P.oL], 'XYZ');
+    foot.setFromEuler(_eu).premultiply(_qk.setFromAxisAngle(X, k)).premultiply(_qt);
+  }
+}
+
+/**
+ * Bend a leg so that its ankle comes to `ankle` with the foot turned as `foot`
+ * (both as `legFK` gives them), the knee staying in the plane it is in.
+ * Returns how far short of the place the leg falls (m).
+ */
+export function legReach(p: Pose, i: 0 | 1, d: Dims, ankle: THREE.Vector3, foot: THREE.Quaternion): number {
+  hipsTurn(p, _qh); thighTurn(p, i, _qt);
+  _j.set(i ? -d.hipW : d.hipW, 0, 0).applyQuaternion(_qh); _j.y += d.hipY + p[P.py]; _j.z += p[P.px];
+  _a.copy(ankle).sub(_j).applyQuaternion(_qi.copy(_qh).invert());
+  const far = _a.length(), dist = clamp(far, Math.abs(d.L1 - d.L2) + 0.12, d.L1 + d.L2 - 0.0015);
+  _a.multiplyScalar(1 / (far || 1));
+  const k = Math.PI - Math.acos(clamp((d.L1 * d.L1 + d.L2 * d.L2 - dist * dist) / (2 * d.L1 * d.L2), -1, 1));
+  // the hinge of the knee stays as near as it can to where it was
+  _hx.copy(X).applyQuaternion(_qt); _hx.addScaledVector(_a, -_hx.dot(_a));
+  if (_hx.lengthSq() < 1e-5) _hx.copy(X); _hx.normalize();
+  // the straight line hip to ankle, as the thigh sees it
+  const b = Math.atan2(d.L2 * Math.sin(k), d.L1 + d.L2 * Math.cos(k));
+  _hy.copy(_a).negate(); _hz.crossVectors(_hx, _hy);
+  _qt.setFromRotationMatrix(_mt.makeBasis(_hx, _hy, _hz)).multiply(_qk.setFromAxisAngle(X, -b));
+  _eu.setFromQuaternion(_qt, 'XYZ');
+  if (i) { p[P.tRx] = -_eu.x; p[P.tRy] = -_eu.y; p[P.tRz] = -_eu.z; p[P.kR] = k; } else { p[P.tLx] = -_eu.x; p[P.tLy] = _eu.y; p[P.tLz] = _eu.z; p[P.kL] = k; }
+  _qf.copy(_qh).multiply(_qt).multiply(_qk.setFromAxisAngle(X, k)).invert().multiply(foot);
+  _eu.setFromQuaternion(_qf, 'XYZ');
+  if (i) { p[P.fR] = _eu.x; p[P.yR] = -_eu.y; p[P.oR] = -_eu.z; } else { p[P.fL] = _eu.x; p[P.yL] = _eu.y; p[P.oL] = _eu.z; }
+  return far - dist;
 }
 
 /** The joint hierarchy. Meshes hang off these groups. */
@@ -142,6 +219,11 @@ export class Rig {
   readonly thR = new THREE.Group();
   readonly knR = new THREE.Group();
   readonly anR = new THREE.Group();
+  /** The toes, and the collar bones (only their turn is used). */
+  readonly toL = new THREE.Group();
+  readonly toR = new THREE.Group();
+  readonly clL = new THREE.Group();
+  readonly clR = new THREE.Group();
   /** A point in the right hand (child of wrR). */
   readonly grip = new THREE.Group();
 
@@ -185,17 +267,18 @@ export class Rig {
     this.spine.rotation.set(p[P.spX], p[P.spY], p[P.spZ]);
     this.chest.rotation.set(p[P.chX], p[P.chY], p[P.chZ]);
     this.head.rotation.set(p[P.hdX], p[P.hdY], p[P.hdZ]);
-    this.shL.rotation.set(-p[P.aLx], p[P.aLy], p[P.aLz]);
+    this.shL.rotation.set(-p[P.aLx], p[P.aLy], p[P.aLz]); this.shL.quaternion.multiply(_qt.setFromAxisAngle(Y, p[P.uL]));
     this.elL.rotation.x = -p[P.eL];
     this.wrL.rotation.set(-p[P.wL], -p[P.aLt], p[P.aLb]);
-    this.shR.rotation.set(-p[P.aRx], -p[P.aRy], -p[P.aRz]);
+    this.shR.rotation.set(-p[P.aRx], -p[P.aRy], -p[P.aRz]); this.shR.quaternion.multiply(_qt.setFromAxisAngle(Y, -p[P.uR]));
     this.elR.rotation.x = -p[P.eR];
     this.wrR.rotation.set(-p[P.wR], p[P.aRt], -p[P.aRb]);
-    this.thL.rotation.set(-p[P.tLx], 0, p[P.tLz]);
+    this.thL.rotation.set(-p[P.tLx], p[P.tLy], p[P.tLz]);
     this.knL.rotation.x = p[P.kL];
-    this.anL.rotation.x = p[P.fL];
-    this.thR.rotation.set(-p[P.tRx], 0, -p[P.tRz]);
+    this.anL.rotation.set(p[P.fL], p[P.yL], p[P.oL]); this.toL.rotation.x = -p[P.bL];
+    this.clL.quaternion.setFromAxisAngle(Y, -p[P.cLy]).multiply(_qt.setFromAxisAngle(Z, p[P.cLz])); this.clR.quaternion.setFromAxisAngle(Y, p[P.cRy]).multiply(_qt.setFromAxisAngle(Z, -p[P.cRz]));
+    this.thR.rotation.set(-p[P.tRx], -p[P.tRy], -p[P.tRz]);
     this.knR.rotation.x = p[P.kR];
-    this.anR.rotation.x = p[P.fR];
+    this.anR.rotation.set(p[P.fR], -p[P.yR], -p[P.oR]); this.toR.rotation.x = -p[P.bR];
   }
 }

@@ -73,8 +73,17 @@ export const CROWN = /* glsl */ `uniform vec4 uCrown; uniform vec2 uCrownO;
 float crownWave(vec3 p) { float d = length(p - vec3(uCrownO.x, uCrownO.y, 0.0)), e = (d - uCrown.w) / (2.0 + d * 0.1); return smoothstep(0.0, -2.0, e) + 1.4 * exp(-e * e); }
 `;
 
-/** R = concrete, G = metal panels, B = brick, each centred on mid grey. 512 px = 4 m. */
+let surface: HTMLCanvasElement | null = null;
+/** The picture every stage's surfaces share. Painting it takes a while: do it behind a loading screen; it is kept. */
+export function paintSurface(): HTMLCanvasElement { return (surface ??= surfacePicture()); }
 function surfaceTexture(bin: Bin): THREE.Texture {
+  const t = bin.add(new THREE.CanvasTexture(paintSurface()));
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+  return t;
+}
+
+/** R = concrete, G = metal panels, B = brick, each centred on mid grey. 512 px = 4 m. */
+function surfacePicture(): HTMLCanvasElement {
   const S = 512, r = rng(5);
   const layer = (draw: Draw) => { const c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d', { willReadFrequently: true })!; g.fillStyle = 'rgb(128,128,128)'; g.fillRect(0, 0, S, S); draw(g, S, S); return g.getImageData(0, 0, S, S).data; };
   // Blotches that wrap around the edges, so the picture tiles.
@@ -117,9 +126,7 @@ function surfaceTexture(bin: Bin): THREE.Texture {
   const g = out.getContext('2d')!, img = g.createImageData(S, S);
   for (let i = 0; i < S * S; i++) { img.data[i * 4] = a[i * 4]; img.data[i * 4 + 1] = b[i * 4]; img.data[i * 4 + 2] = c[i * 4]; img.data[i * 4 + 3] = 255; }
   g.putImageData(img, 0, 0);
-  const t = bin.add(new THREE.CanvasTexture(out));
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
-  return t;
+  return out;
 }
 
 export function stageUniforms(bin: Bin): StageUniforms {
@@ -137,6 +144,22 @@ export function stageUniforms(bin: Bin): StageUniforms {
 }
 
 export const TAIL = '\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n';
+
+/**
+ * Put the triangles of a solid mesh in order, nearest to the fight's camera
+ * first. What stands behind is then never painted, only to be painted over.
+ */
+export function nearFirst(idx: number[], pos: ArrayLike<number>): number[] {
+  const n = idx.length / 3, far = new Float32Array(n), order = Array.from({ length: n }, (_, i) => i), out = new Array<number>(idx.length);
+  for (let t = 0; t < n; t++) {
+    let d = 1e9;
+    for (let k = 0; k < 3; k++) { const o = idx[t * 3 + k] * 3; d = Math.min(d, (pos[o] * 0.4) ** 2 + (pos[o + 1] - 1.5) ** 2 * 0.2 + (pos[o + 2] - 8) ** 2); }
+    far[t] = d;
+  }
+  order.sort((a, b) => far[a] - far[b]);
+  for (let t = 0; t < n; t++) for (let k = 0; k < 3; k++) out[t * 3 + k] = idx[order[t] * 3 + k];
+  return out;
+}
 
 // ---------------------------------------------------------------- the set
 
@@ -191,7 +214,11 @@ uniform sampler2D uNoise; uniform vec3 uFog, uFlash; uniform float uDim;
 varying vec3 vC; varying vec2 vG; varying vec3 vK; varying float vF; varying vec3 vX;
 void main() {
   float has = step(0.3, vK.r + vK.g + vK.b);
+  #ifdef LOW // without the large blotches
+  float t = dot(texture2D(uNoise, vG).rgb, vK) * 2.0;
+  #else
   float t = dot(texture2D(uNoise, vG).rgb, vK) * dot(texture2D(uNoise, vG * 0.23 + 0.4).rg, vec2(0.5)) * 4.0;
+  #endif
   vec3 c = vC * mix(1.0, t * t * 0.75 + 0.2, has);
   c = mix(c, uFog + uFlash * 0.25, vF) * uDim + vX;
   gl_FragColor = vec4(c, 1.0);${TAIL}}`;
@@ -203,7 +230,8 @@ export class SetKit {
   /** Which moving part new pieces belong to (only matters when built with `parts`). */
   now = 0;
 
-  constructor(private bin: Bin, private u: StageUniforms) {}
+  /** `low`: a cheaper surface, for the Low preset. */
+  constructor(private bin: Bin, private u: StageUniforms, private low = false) {}
 
   /** Everything added inside `fn` is moved by this transform (props built around their own origin). */
   at(x: number, y: number, z: number, rx: number, ry: number, rz: number, fn: () => void, scale = 1) {
@@ -288,8 +316,9 @@ export class SetKit {
     geo.setAttribute('alb', new THREE.BufferAttribute(alb, 4, true));
     geo.setAttribute('kind', new THREE.BufferAttribute(new Uint8Array(this.kind), 3, true));
     if (parts) geo.setAttribute('part', new THREE.BufferAttribute(new Uint8Array(this.part), 1));
-    geo.setIndex(n > 65535 ? new THREE.BufferAttribute(new Uint32Array(this.idx), 1) : new THREE.BufferAttribute(new Uint16Array(this.idx), 1));
-    const mat = this.bin.add(new THREE.ShaderMaterial({ uniforms: { ...this.u, uKick: kick ?? { value: 0 }, ...(parts ? { uPart: { value: parts } } : {}) }, defines: parts ? { PARTS: parts.length } : {}, vertexShader: SET_VERT, fragmentShader: SET_FRAG }));
+    const idx = parts ? this.idx : nearFirst(this.idx, P);
+    geo.setIndex(n > 65535 ? new THREE.BufferAttribute(new Uint32Array(idx), 1) : new THREE.BufferAttribute(new Uint16Array(idx), 1));
+    const mat = this.bin.add(new THREE.ShaderMaterial({ uniforms: { ...this.u, uKick: kick ?? { value: 0 }, ...(parts ? { uPart: { value: parts } } : {}) }, defines: { ...(parts ? { PARTS: parts.length } : {}), ...(this.low ? { LOW: 1 } : {}) }, vertexShader: SET_VERT, fragmentShader: SET_FRAG }));
     const m = new THREE.Mesh(geo, mat);
     m.frustumCulled = false;
     return m;
@@ -356,7 +385,7 @@ export interface FloorLook {
 }
 
 export function floor(core: RenderCore, bin: Bin, u: StageUniforms, f: FloorLook, light: Bake): THREE.Mesh {
-  const max = core.preset.name === 'low' ? 3 : core.preset.name === 'medium' ? 5 : 8;
+  const low = core.preset.name === 'low', max = low ? 2 : core.preset.name === 'medium' ? 5 : 8;
   const refl = f.mirrors.slice(0, max), n = refl.length;
   // A grid, fine near the fight and coarse elsewhere, with the lamps' light baked in.
   const xs: number[] = [-60, -40, -28, -20]; for (let x = -16; x <= 16; x += 1) xs.push(x); xs.push(20, 28, 40, 60);
@@ -407,12 +436,12 @@ export function floor(core: RenderCore, bin: Bin, u: StageUniforms, f: FloorLook
         for (int i = 0; i < 2; i++) {
           vec4 h = uHero[i];
           if (h.w < 0.5) continue;
-          // The hero's soft mirror image: where the reflected ray meets the fight line.
+          ${low ? '' : `// The hero's soft mirror image: where the reflected ray meets the fight line.
           if (R.z < -0.02 && vP.z > 0.0) {
             vec2 q = vP.xy - R.xy / R.z * vP.z - h.xy; float s = clamp(q.y, 0.25, h.z - 0.2);
             float body = smoothstep(0.42, 0.12, length(q - vec2(0.0, s)) * mix(1.25, 0.85, step(0.9, q.y) * step(q.y, 1.5)));
             spec = mix(spec, uHeroCol[i] * (0.3 + 0.5 * q.y / h.z) * (light * 0.35 + 0.15), body * 0.85);
-          }
+          }`}
           float up = exp(-max(0.0, h.y) * 1.3);
           vec2 b = (vP.xz - vec2(h.x, 0.0)) * vec2(1.15, 2.2) / (1.0 + h.y * 0.4);
           shade *= 1.0 - 0.72 * up * exp(-dot(b, b) * 1.6);
@@ -431,6 +460,7 @@ export function floor(core: RenderCore, bin: Bin, u: StageUniforms, f: FloorLook
   }));
   const m = new THREE.Mesh(geo, mat);
   m.frustumCulled = false;
+  m.renderOrder = 0.1; // the dearest shader of the set: only where nothing stands on it
   return m;
 }
 

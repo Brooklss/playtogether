@@ -37,7 +37,7 @@ export const SIDES = [-1, 1] as const;
 export const times = (rate: number, dt: number) => { const v = rate * dt, n = Math.floor(v); return n + (Math.random() < v - n ? 1 : 0); };
 export const between = (a: number, b: number) => a + Math.random() * (b - a);
 export const step01 = (a: number, b: number, v: number) => { const k = Math.max(0, Math.min(1, (v - a) / (b - a))); return k * k * (3 - 2 * k); };
-export const finish = (o: Partial<FinishLook> = {}): FinishLook => ({ saturation: 1.12, contrast: 1.08, warmth: 0, vignette: 0.42, grain: 0.02, motionBlur: 0, bloom: 0.55, ...o });
+export const finish = (o: Partial<FinishLook> = {}): FinishLook => ({ saturation: 1.12, contrast: 1.08, warmth: 0, vignette: 0.42, grain: 0.02, motionBlur: 0, bloom: 0.55, steady: true, ...o });
 
 /** Matrices of the moving parts of a set, and a cheap way to write them. */
 export class Parts {
@@ -85,11 +85,11 @@ export abstract class Base implements Arena {
   protected foreground(list: Fore[], edge: string, draw: (g: CanvasRenderingContext2D, cell: number, s: number) => void) { if (!this.low) { this.front = new Foreground(this.bin, this.u, list, edge, draw); this.group.add(this.front.mesh); } }
   /** Both ends: `make` builds the left barrier around x = 0; the right one is its mirror image. */
   protected barriers(b: Bake, make: (k: SetKit, side: number) => void) {
-    for (const side of [-1, 1]) { const k = new SetKit(this.bin, this.u); k.at(side * WALL, 0, 0, 0, 0, 0, () => make(k, side)); this.put(k.build(b, this.kick[side < 0 ? 0 : 1])); }
+    for (const side of [-1, 1]) { const k = new SetKit(this.bin, this.u, this.low); k.at(side * WALL, 0, 0, 0, 0, 0, () => make(k, side)); this.put(k.build(b, this.kick[side < 0 ? 0 : 1])); }
   }
 
   update(f: ArenaFrame) {
-    const u = this.u, m = f.mood, h = this.core.renderer.domElement.height / (2 * LENS);
+    const u = this.u, m = f.mood, h = this.core.pixelHeight / (2 * LENS);
     u.uTime.value = f.time % 3600;
     u.uHeat.value = m.heat; u.uFog.value.copy(this.fogs[0]).lerp(this.fogs[1], step01(0.5, 2, m.heat));
     const k = m.crown * 0.62; u.uCrown.value.set(m.crownC.r * k, m.crownC.g * k, m.crownC.b * k, m.crownR); u.uCrownO.value.set(m.crownX, 1);

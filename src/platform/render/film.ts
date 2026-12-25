@@ -22,6 +22,8 @@ export interface FinishLook {
   bloom: number;
   /** The colours are painted by hand: show them as they are, without the film curve. */
   paint?: boolean;
+  /** Dynamic resolution shrinks only the image the scene is drawn into, not the canvas: quicker to change, and sharper. */
+  steady?: boolean;
 }
 
 /** A solid box that moves by itself (a car), so it blurs by its own motion. */
@@ -87,8 +89,10 @@ const FRAG = /* glsl */ `
     // Lens: colours separate slightly at the edges when going fast.
     float edge = dot(c, c);
     float ca = (0.0012 + uSpeed * 0.0035) * edge * 4.0;
-    col.r = mix(col.r, texture2D(tDiffuse, vUv - c * ca).r, step(0.12, edge) * 0.5);
-    col.b = mix(col.b, texture2D(tDiffuse, vUv + c * ca).b, step(0.12, edge) * 0.5);
+    if (edge >= 0.12) {
+      col.r = mix(col.r, texture2D(tDiffuse, vUv - c * ca).r, 0.5);
+      col.b = mix(col.b, texture2D(tDiffuse, vUv + c * ca).b, 0.5);
+    }
 
     if (uBloom > 0.0) col += texture2D(tBloom, vUv).rgb * uBloom;
     col *= vec3(1.0 + uGrade.z * 0.6, 1.0 + uGrade.z * 0.12, 1.0 - uGrade.z * 0.6);
@@ -134,14 +138,25 @@ const quad = (frag: string, uniforms: Record<string, THREE.IUniform>, blending: 
 
 export interface FilmOptions { samples: number; bloom: boolean }
 
+/** The film's own shaders. They are made once and shared by every pipeline, so that a new picture never waits for them. */
+export class FilmKit {
+  readonly down = quad(DOWN, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uFirst: { value: 0 } });
+  readonly up = quad(UP, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uGain: { value: 1 } }, THREE.AdditiveBlending);
+  readonly mat = quad(FRAG, {
+    tDiffuse: { value: null }, tDepth: { value: null }, tBloom: { value: null }, uInv: { value: new THREE.Matrix4() }, uPrev: { value: new THREE.Matrix4() },
+    uBodies: { value: 0 }, uBodyInv: { value: list(() => new THREE.Matrix4()) }, uBodyPrev: { value: list(() => new THREE.Matrix4()) }, uBodyC: { value: list(() => new THREE.Vector3()) }, uBodyH: { value: list(() => new THREE.Vector3()) },
+    uGrade: { value: new THREE.Vector4() }, uGrain: { value: 0 }, uShutter: { value: 0 }, uTime: { value: 0 }, uSpeed: { value: 0 }, uBloom: { value: 0 }, uPaint: { value: 0 }, toneMappingExposure: { value: 1 },
+  });
+}
+
 export class FilmPipeline {
   speed = 0;
   bodies: MovingBody[] = [];
   readonly target: THREE.WebGLRenderTarget;
   private glow: THREE.WebGLRenderTarget[] = [];
-  private mat: THREE.ShaderMaterial;
-  private down: THREE.ShaderMaterial;
-  private up: THREE.ShaderMaterial;
+  private readonly mat: THREE.ShaderMaterial;
+  private readonly down: THREE.ShaderMaterial;
+  private readonly up: THREE.ShaderMaterial;
   private screen = new FullScreenQuad();
   private prev = new THREE.Matrix4();
   private prevBody = new WeakMap<MovingBody, THREE.Matrix4>();
@@ -149,19 +164,33 @@ export class FilmPipeline {
   private primed = false;
   private time = 0;
 
-  constructor(private look: FinishLook, o: FilmOptions) {
+  constructor(public look: FinishLook, private readonly o: FilmOptions, kit: FilmKit) {
     // Packed float colour needs half the memory traffic of the usual format.
     const packed = { type: THREE.UnsignedInt101111Type, format: THREE.RGBFormat } as const;
     this.target = new THREE.WebGLRenderTarget(4, 4, { ...packed, samples: o.samples });
+    // Only motion blur reads the depth. Otherwise it need not be copied out of
+    // the multisampled image, which costs more than copying the picture itself.
+    this.target.resolveDepthBuffer = !!look.motionBlur;
     if (look.motionBlur) this.target.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
     if (o.bloom) for (let i = 0; i < 6; i++) this.glow.push(new THREE.WebGLRenderTarget(4, 4, { ...packed, depthBuffer: false }));
-    this.down = quad(DOWN, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uFirst: { value: 0 } });
-    this.up = quad(UP, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uGain: { value: 1 } }, THREE.AdditiveBlending);
-    this.mat = quad(FRAG, {
-      tDiffuse: { value: null }, tDepth: { value: null }, tBloom: { value: null }, uInv: { value: new THREE.Matrix4() }, uPrev: { value: new THREE.Matrix4() },
-      uBodies: { value: 0 }, uBodyInv: { value: list(() => new THREE.Matrix4()) }, uBodyPrev: { value: list(() => new THREE.Matrix4()) }, uBodyC: { value: list(() => new THREE.Vector3()) }, uBodyH: { value: list(() => new THREE.Vector3()) },
-      uGrade: { value: new THREE.Vector4() }, uGrain: { value: 0 }, uShutter: { value: 0 }, uTime: { value: 0 }, uSpeed: { value: 0 }, uBloom: { value: 0 }, uPaint: { value: 0 }, toneMappingExposure: { value: 1 },
-    });
+    this.down = kit.down; this.up = kit.up; this.mat = kit.mat;
+  }
+
+  /** Can this pipeline show another look, or does that need other images? */
+  fits(look: FinishLook, o: FilmOptions) { return !!look.motionBlur === !!this.look.motionBlur && !!look.steady === !!this.look.steady && o.samples === this.o.samples && o.bloom === this.o.bloom; }
+
+  /** Have the shaders of the passes made in the background. Resolves when they are ready. */
+  async compile(r: THREE.WebGLRenderer) {
+    // (a mesh without normals, like the quad the passes are drawn with: normals would make them other shaders)
+    const cam = new THREE.PerspectiveCamera(), geo = new THREE.PlaneGeometry(2, 2).deleteAttribute('normal'), before = r.getRenderTarget(), jobs: Promise<unknown>[] = [];
+    for (const [m, to] of [[this.down, this.glow[0]], [this.up, this.glow[0]], [this.mat, null]] as const) {
+      if (to === undefined) continue;
+      r.setRenderTarget(to);
+      jobs.push(r.compileAsync(new THREE.Scene().add(new THREE.Mesh(geo, m)), cam));
+    }
+    r.setRenderTarget(before);
+    await Promise.all(jobs);
+    geo.dispose();
   }
 
   /** The camera jumps this frame: don't blur from the old view to the new one. */
@@ -182,20 +211,22 @@ export class FilmPipeline {
 
   render(r: THREE.WebGLRenderer, scene: THREE.Scene, cam: THREE.PerspectiveCamera, dt: number) {
     r.setRenderTarget(this.target);
-    r.clear();
+    // (drawing a scene clears the image by itself; twice is a waste of a big multisampled one)
+    if (!r.autoClear) r.clear();
     r.render(scene, cam);
     const auto = r.autoClear;
     r.autoClear = false;
 
     if (this.glow.length) {
       let src = this.target;
-      this.glow.forEach((g, i) => {
+      for (let i = 0; i < this.glow.length; i++) {
+        const g = this.glow[i];
         this.down.uniforms.tSrc.value = src.texture;
         this.down.uniforms.uTexel.value.set(1 / src.width, 1 / src.height);
         this.down.uniforms.uFirst.value = i ? 0 : 1;
         this.pass(r, this.down, g);
         src = g;
-      });
+      }
       for (let i = this.glow.length - 1; i > 0; i--) {
         const g = this.glow[i];
         this.up.uniforms.tSrc.value = g.texture;
@@ -245,7 +276,6 @@ export class FilmPipeline {
     this.target.depthTexture?.dispose();
     this.target.dispose();
     for (const g of this.glow) g.dispose();
-    for (const m of [this.mat, this.down, this.up]) m.dispose();
     this.screen.dispose();
   }
 }

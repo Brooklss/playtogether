@@ -13,7 +13,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { PRESETS, detectQuality, gpuName, lowerQuality, type QualityPreset } from './quality';
 import { SpeedBlurShader } from './speedBlurShader';
-import { FilmPipeline, type FinishLook, type MovingBody } from './film';
+import { FilmKit, FilmPipeline, type FinishLook, type MovingBody } from './film';
 import { StatsOverlay } from './stats';
 import type { QualityName, Settings } from '../storage';
 
@@ -62,6 +62,9 @@ export class RenderCore {
   private bloomPass: UnrealBloomPass | null = null;
   private blurPass: ShaderPass | null = null;
   private film: FilmPipeline | null = null;
+  private readonly filmKit = new FilmKit();
+  /** The scene the film was set up for. */
+  private filmed: THREE.Scene | null = null;
   private materialHook: MaterialHook | null = null;
   private envCache = new Map<string, THREE.Texture>();
   private pmrem: THREE.PMREMGenerator;
@@ -78,6 +81,10 @@ export class RenderCore {
   private trial: { fps: number; scale: number } | null = null;
   /** Until then the browser sets the pace and resolution stays put. */
   private paced = 0;
+  /** Frames of this window that came late; when resolution last went up, and until when it may not (going up was too much). */
+  private late = 0;
+  private lastRaise = -1e9;
+  private noRaise = 0;
   private readonly listeners: ((p: QualityPreset) => void)[] = [];
 
   constructor(container: HTMLElement, private settings: Settings) {
@@ -103,6 +110,8 @@ export class RenderCore {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    // Asking the driver for every shader's log holds the page up; only worth it while developing.
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
     // A frame is many draws (shadows, mirrors, glow): count them all, not the last.
     this.renderer.info.autoReset = false;
 
@@ -112,6 +121,12 @@ export class RenderCore {
 
     addEventListener('resize', () => this.resize());
     this.applyPreset();
+  }
+
+  /** True when camera kicks, flashes and heavy shake should be left out (see `Settings.screenEffects`). */
+  get reducedMotion(): boolean {
+    const s = this.settings.screenEffects;
+    return s === 'reduced' || (s !== 'full' && typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
   }
 
   resolveQualityName(): QualityName {
@@ -242,15 +257,22 @@ export class RenderCore {
     this.composer = null;
     this.bloomPass = null;
     this.blurPass = null;
-    this.film?.dispose();
+    const p = this.preset, film = this.film;
     this.film = null;
-    const p = this.preset;
     // Without the film pass (Low) the picture goes straight to the screen.
     this.renderer.toneMapping = this.finish?.paint ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
-    if (this.finish && this.scene && this.camera && !this.split && p.name !== 'low') {
-      this.film = new FilmPipeline(p.speedBlur ? this.finish : { ...this.finish, motionBlur: 0 }, { samples: Math.max(2, p.msaa), bloom: true });
+    // (A game that is already running keeps it: without it every shader would have to be made anew, a freeze in the middle of play.)
+    const running = !!film && this.filmed === this.scene;
+    if (this.finish && this.scene && this.camera && !this.split && (p.name !== 'low' || running)) {
+      this.filmed = this.scene;
+      const look = p.speedBlur ? this.finish : { ...this.finish, motionBlur: 0 }, o = { samples: p.name === 'low' ? 0 : Math.max(2, p.msaa), bloom: true };
+      // From one picture to the next only the look changes: keep the images.
+      if (film?.fits(look, o)) { film.look = look; film.cut(); this.film = film; return; }
+      film?.dispose();
+      this.film = new FilmPipeline(look, o, this.filmKit);
       return;
     }
+    film?.dispose();
     const usePost = p.bloom || p.ao || p.speedBlur || p.msaa > 0;
     if (!usePost || !this.scene || !this.camera) return;
 
@@ -283,16 +305,27 @@ export class RenderCore {
     this.composer = composer;
   }
 
+  /** Height in pixels of the image the scene is drawn into (points of light are sized in these). */
+  pixelHeight = 1;
+  private readonly sized = new THREE.Vector2();
+
   resize() {
     const w = Math.max(1, innerWidth);
     const h = Math.max(1, innerHeight);
-    const dpr = Math.min(devicePixelRatio || 1, this.preset.maxPixelRatio) * this.scale;
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(w, h, true);
-    if (this.film) {
-      const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-      this.film.setSize(s.x, s.y);
+    // The film pass draws into an image of its own, so dynamic resolution can
+    // change just that: the canvas keeps its size, which is far quicker and
+    // sharper. Only for looks that ask for it (`steady`).
+    const inner = !!this.film?.look.steady, full = Math.min(devicePixelRatio || 1, this.preset.maxPixelRatio);
+    const dpr = inner ? full : full * this.scale;
+    if (this.renderer.getPixelRatio() !== dpr || this.sized.x !== w || this.sized.y !== h) {
+      this.sized.set(w, h);
+      this.renderer.setPixelRatio(dpr);
+      this.renderer.setSize(w, h, true);
     }
+    const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    if (inner) s.multiplyScalar(this.scale).round();
+    this.pixelHeight = s.y;
+    this.film?.setSize(s.x, s.y);
     if (this.composer) {
       this.composer.setPixelRatio(dpr);
       this.composer.setSize(w, h);
@@ -338,6 +371,66 @@ export class RenderCore {
     const ready = this.renderer.compileAsync(scene, camera);
     this.renderer.setRenderTarget(before);
     await ready;
+  }
+
+  /**
+   * Everything `compile` does, and then one tiny drawing of every single thing
+   * in the scene, hidden or not, so that its textures and meshes are on the
+   * graphics chip and nothing is prepared when it first appears. Works in
+   * slices of about `slice` milliseconds, while other pictures may be shown.
+   */
+  async warm(scene: THREE.Scene, camera: THREE.PerspectiveCamera, slice = 10) {
+    const r = this.renderer, pause = () => new Promise<void>((ok) => setTimeout(ok, 3));
+    await pause();
+    await Promise.all([this.film?.compile(r), this.compile(scene, camera)]);
+    // Effects at rest have nothing to draw: one of each will do.
+    const all: THREE.Object3D[] = [], lights: THREE.Light[] = [];
+    scene.updateMatrixWorld();
+    scene.traverse((o) => {
+      if ((o as THREE.Light).isLight) lights.push(o as THREE.Light);
+      else if ((o as THREE.Mesh).isMesh || (o as THREE.Points).isPoints || (o as THREE.Line).isLine || (o as THREE.Sprite).isSprite) all.push(o);
+    });
+    const LAYER = 30, only = new THREE.Layers(), eye = new THREE.PerspectiveCamera().copy(camera, false), corner = 8;
+    only.set(LAYER); eye.layers.mask = only.mask;
+    camera.updateMatrixWorld(); eye.matrixWorld.copy(camera.matrixWorld); eye.matrixWorldInverse.copy(camera.matrixWorldInverse);
+    eye.matrixAutoUpdate = eye.matrixWorldAutoUpdate = false;
+    // Drawn into the corner of an image like the real one, never on screen.
+    const real = this.film?.target ?? this.composer?.readBuffer ?? null;
+    const to = real ? real.clone() : new THREE.WebGLRenderTarget(corner, corner);
+    to.setSize(corner, corner);
+    for (let i = 0; i < all.length;) {
+      const began = performance.now();
+      const target = r.getRenderTarget(), auto = scene.matrixWorldAutoUpdate, tone = r.toneMapping, seen = lights.map((l) => l.layers.mask);
+      for (const l of lights) l.layers.enable(LAYER);
+      scene.matrixWorldAutoUpdate = false;
+      if (real) r.setRenderTarget(to);
+      while (i < all.length && performance.now() - began < slice) this.drawOnce(scene, eye, all[i++], LAYER, !real);
+      lights.forEach((l, k) => { l.layers.mask = seen[k]; });
+      scene.matrixWorldAutoUpdate = auto; r.toneMapping = tone;
+      r.setRenderTarget(target);
+      await pause();
+    }
+    to.dispose();
+  }
+
+  /** Draw one object of a scene by itself, as if it were on show. */
+  private drawOnce(scene: THREE.Scene, eye: THREE.PerspectiveCamera, o: THREE.Object3D, layer: number, onScreen: boolean) {
+    const m = o as THREE.InstancedMesh, g = m.geometry as THREE.InstancedBufferGeometry | undefined, mask = o.layers.mask, culled = o.frustumCulled;
+    const hidden: THREE.Object3D[] = [];
+    for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible) { hidden.push(p); p.visible = true; }
+    const count = m.isInstancedMesh ? m.count : -1, copies = g?.isInstancedBufferGeometry ? g.instanceCount : -1;
+    if (count === 0) m.count = 1;
+    if (copies === 0) g!.instanceCount = 1;
+    o.layers.enable(layer); o.frustumCulled = false;
+    const r = this.renderer;
+    if (onScreen) { r.setScissor(0, 0, 1, 1); r.setScissorTest(true); }
+    try { r.render(scene, eye); } finally {
+      if (onScreen) r.setScissorTest(false);
+      o.layers.mask = mask; o.frustumCulled = culled;
+      if (count === 0) m.count = 0;
+      if (copies === 0) g!.instanceCount = 0;
+      for (const p of hidden) p.visible = false;
+    }
   }
 
   /** Call when the camera jumps, so motion blur doesn't smear the change. */
@@ -386,21 +479,27 @@ export class RenderCore {
     // Ignore background/throttled tabs and hitches: browsers slow down pages
     // you can't see, and that must not lower the quality for when you come back.
     if (dt <= 0 || dt > 0.2 || document.hidden) {
-      if (dt > 0.2) { this.frameTimes.length = 0; this.workTimes.length = 0; this.trial = null; }
+      if (dt > 0.2) { this.frameTimes.length = 0; this.workTimes.length = 0; this.late = 0; this.trial = null; }
       return;
     }
     this.frameTimes.push(dt);
     this.workTimes.push(this.frameWork);
-    const now = performance.now();
-    if (now - this.lastAdjust < 1000) return;
+    const target = this.settings.targetFps;
+    if (dt > 1.4 / target) this.late++;
+    // Look once a second, or after half of one when most frames come late.
+    const now = performance.now(), since = now - this.lastAdjust;
+    if (since < 1000 && (since < 500 || this.frameTimes.length < 10 || this.late * 2 < this.frameTimes.length)) return;
     this.lastAdjust = now;
+    this.late = 0;
     const times = this.frameTimes.splice(0), work = this.workTimes.splice(0);
     if (times.length < 10 || !this.settings.dynamicResolution) return;
     times.sort((a, b) => a - b);
     work.sort((a, b) => a - b);
     // Use the 75th percentile frame time so a single hitch doesn't react.
-    const fps = 1 / times[Math.floor(times.length * 0.75)];
-    const target = this.settings.targetFps;
+    const p75 = 1 / times[Math.floor(times.length * 0.75)];
+    // One late frame in eight is stutter already, and that measure does not see it: look at the average too.
+    let sum = 0; for (const t of times) sum += t;
+    const steady = p75 >= target * 0.9, fps = steady ? Math.min(p75, times.length / sum) : p75, slow = !steady || fps < target * 0.9;
     let next = this.scale;
 
     // Did the last step down buy anything? If fewer pixels made it no faster,
@@ -413,18 +512,23 @@ export class RenderCore {
       // leave the quality alone. Otherwise the processor is the limit, and
       // only a simpler scene helps.
       const busy = work[work.length >> 1] > (1000 / target) * 0.6;
-      if (busy) this.lowStreak += 2;
+      if (steady) this.paced = now + 15000; // a little stutter that fewer pixels don't cure: leave it
+      else if (busy) this.lowStreak += 2;
       else { this.paced = now + 30000; this.lowStreak = 0; }
       next = trial.scale;
-    } else if (fps < target * 0.9) {
+    } else if (slow) {
       if (now < this.paced) return;
+      if (now - this.lastRaise < 4000) this.noRaise = now + 30000;
       next = Math.max(this.preset.minScale, this.scale - (fps < target * 0.7 ? 0.15 : 0.08));
       this.lastDecrease = now;
       if (next < this.scale) this.trial = { fps, scale: this.scale };
       else if (fps < target * 0.75) this.lowStreak++;
     } else {
       this.lowStreak = 0;
-      if (fps >= target * 0.97 && now - this.lastDecrease > 6000) next = Math.min(1, this.scale + 0.05);
+      if (fps >= target * 0.97 && now - this.lastDecrease > 6000 && now > this.noRaise) {
+        next = Math.min(1, this.scale + 0.05);
+        if (next > this.scale) this.lastRaise = now;
+      }
     }
     if (this.lowStreak >= 4 && this.settings.quality === 'auto') {
       const lower = lowerQuality(this.preset.name);

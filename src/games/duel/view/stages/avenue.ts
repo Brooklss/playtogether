@@ -68,7 +68,7 @@ export class Avenue extends Base {
       { p: [-11.5, 2.4, -5.4], c: '#ffb765', r: 3, k: 1.8 }, { p: [11.8, 2.4, -5.4], c: '#7fd0ff', r: 3, k: 1.3 }, { p: [0, 7, -30], c: '#ff8a44', r: 12, k: 1.2 }, { p: [-7, 2, -15], c: '#ff7a22', r: 4, k: 1.4 },
     ];
     const bake: Bake = { sky: '#6a7ccc', ground: '#4a3048', amb: 0.6, dir: new THREE.Vector3(-0.35, -0.55, 0.75), key: '#ff9a58', keyK: 0.95, lamps };
-    const k = new SetKit(bin, u), q = rng(31);
+    const k = new SetKit(bin, u, this.low), q = rng(31);
     // Corner blocks with smashed shop windows, facing the crossing.
     for (const s of [-1, 1]) {
       const x = s * 15.2;
@@ -112,7 +112,7 @@ export class Avenue extends Base {
     this.put(k.build(bake));
 
     // ---- everything that moves
-    const m = new SetKit(bin, u), hull = P('#6a4c58', 'panel'), rust = P('#8a5a44', 'panel'), iron = P('#3c2c38', 'panel');
+    const m = new SetKit(bin, u, this.low), hull = P('#6a4c58', 'panel'), rust = P('#8a5a44', 'panel'), iron = P('#3c2c38', 'panel');
     m.now = BODY; // a gantry on its feet: a long beam, a slung cab, stacks, a counterweight, three lamps on one side
     m.box(hull, 0, HIP_Y - 0.4, 0, 15, 1.8, 3.4); m.box(rust, 0, HIP_Y + 1.4, 0, 13, 0.5, 2.2); m.box(iron, -8.4, HIP_Y - 1.6, 0, 3, 3.4, 3.8);
     m.box(rust, 3.6, HIP_Y - 3.0, 0, 4.2, 2.6, 2.8); m.box(hull, 5.9, HIP_Y - 2.7, 0, 1, 1.7, 2.2); for (let i = 0; i < 3; i++) m.box(P('#ffb040', 'plain', 4.5), 6.45, HIP_Y - 2.5 + i * 0.5, 0.6 - i * 0.5, 0.12, 0.36, 0.5);

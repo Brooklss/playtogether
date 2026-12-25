@@ -10,13 +10,16 @@
 import * as THREE from 'three';
 import type { Bin } from './bin';
 
-/** Pictures on the sheet (4 × 4 cells). */
+/** Pictures on the sheet (4 columns, ROWS rows). */
 export const CELL = {
   dot: 0, star: 1, ring: 2, shield: 3,
   smoke: 4, fire: 5, streak: 6, shaft: 7,
   bolt: 8, crack: 9, scorch: 10, marker: 11,
   blob: 12, lines: 13, flare: 14, hex: 15,
+  // Close combat: a one-sided burst of wedges, a splinter of glass, a clean four-pointed glint, a hair-thin circle.
+  burst: 16, shard: 17, glint: 18, rim: 19,
 } as const;
+const ROWS = 5;
 
 /** Small deterministic random generator, so stages and textures look the same every time. */
 export function rng(seed: number) {
@@ -27,7 +30,7 @@ export function rng(seed: number) {
 function sheet(bin: Bin, low: boolean): THREE.Texture {
   const S = low ? 128 : 256;
   const c = document.createElement('canvas');
-  c.width = c.height = S * 4;
+  c.width = S * 4; c.height = S * ROWS;
   const g = c.getContext('2d')!;
   const r = rng(77);
   const cell = (i: number, draw: (s: number) => void) => {
@@ -116,6 +119,27 @@ function sheet(bin: Bin, low: boolean): THREE.Texture {
   });
   cell(CELL.hex, (R) => { hexPath(R * 0.8); g.fillStyle = W(0.35); g.fill(); g.strokeStyle = W(1); g.lineWidth = R * 0.14; g.stroke(); radial(R * 0.3, soft); });
 
+  // Wedges thrown towards +x only, longest in the middle: the way a blow drives through.
+  cell(CELL.burst, (R) => {
+    const n = 13;
+    for (let i = 0; i < n; i++) {
+      const v = (i / (n - 1)) * 2 - 1, a = v * 1.05 + (r() - 0.5) * 0.12, L = R * (1.02 - Math.abs(v) * 0.5) * (i % 2 ? 0.66 : 1) * (0.88 + r() * 0.12), w = R * (0.028 + r() * 0.03);
+      g.save(); g.rotate(a);
+      const gr = g.createLinearGradient(0, 0, L, 0); gr.addColorStop(0, W(0)); gr.addColorStop(0.14, W(1)); gr.addColorStop(0.7, W(0.95)); gr.addColorStop(1, W(0));
+      g.fillStyle = gr; g.beginPath(); g.moveTo(R * 0.06, 0); g.lineTo(L * 0.34, -w); g.lineTo(L, 0); g.lineTo(L * 0.34, w); g.fill(); g.restore();
+    }
+  });
+  cell(CELL.shard, (R) => {
+    g.beginPath(); g.moveTo(-R * 0.75, R * 0.35); g.lineTo(R * 0.15, -R * 0.8); g.lineTo(R * 0.8, R * 0.1); g.lineTo(-R * 0.1, R * 0.62); g.closePath();
+    const gr = g.createLinearGradient(-R, R, R, -R); gr.addColorStop(0, W(0.15)); gr.addColorStop(0.55, W(0.45)); gr.addColorStop(1, W(0.9)); g.fillStyle = gr; g.fill();
+    g.strokeStyle = W(1); g.lineWidth = R * 0.07; g.lineJoin = 'round'; g.stroke();
+  });
+  cell(CELL.glint, (R) => {
+    radial(R * 0.32, soft); g.fillStyle = W(1);
+    for (const [L, k] of [[1, 0], [0.62, Math.PI / 4]] as const) { g.save(); g.rotate(k); g.beginPath(); for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2, q = i % 2 ? R * 0.075 : R * L * (k ? 0.5 : 1); g[i ? 'lineTo' : 'moveTo'](Math.cos(a) * q, Math.sin(a) * q); } g.fill(); g.restore(); }
+  });
+  cell(CELL.rim, (R) => { for (const [w, a] of [[0.1, 0.18], [0.028, 1]] as const) { g.strokeStyle = W(a); g.lineWidth = R * w; g.beginPath(); g.arc(0, 0, R * 0.93, 0, 7); g.stroke(); } });
+
   const t = bin.add(new THREE.CanvasTexture(c));
   t.anisotropy = 4;
   return t;
@@ -150,11 +174,13 @@ export interface Style {
   floor?: boolean;
   /** Not random in size, life or angle: one flash, ring or decal. */
   exact?: boolean;
+  /** Turned to the direction it is emitted in, and this wide across it (1 = as drawn). */
+  aim?: number;
   /** Fade curve: 1 = straight, 2 = quick, 0.4 = holds then goes. */
   fade?: number;
 }
 
-const F = 21; // floats per particle
+const F = 22; // floats per particle
 const O = 12; // floats per drawn sprite
 
 const VERT = /* glsl */ `
@@ -166,8 +192,8 @@ void main() {
   q = vec2(c * q.x - s * q.y, s * q.x + c * q.y);
   if (iBox.w > 0.5) gl_Position = projectionMatrix * viewMatrix * vec4(iPos.x + q.x, iPos.y, iPos.z - q.y, 1.0);
   else { vec4 mv = viewMatrix * vec4(iPos, 1.0); mv.xy += q; gl_Position = projectionMatrix * mv; }
-  vec2 cell = vec2(mod(iCell, 4.0), 3.0 - floor(iCell / 4.0));
-  vUv = (cell + 0.012 + uv * 0.976) * 0.25;
+  vec2 cell = vec2(mod(iCell, 4.0), ${ROWS - 1}.0 - floor(iCell / 4.0));
+  vUv = (cell + 0.012 + uv * 0.976) * vec2(0.25, ${(1 / ROWS).toFixed(4)});
   vC = iCol;
 }`;
 const FRAG = /* glsl */ `
@@ -238,7 +264,7 @@ export class Sprites {
       d[o + 6] = life; d[o + 7] = life;
       const s = st.size * k * (exact ? 1 : 0.6 + Math.random() * 0.8);
       d[o + 8] = s; d[o + 9] = s * (st.grow ?? 1);
-      d[o + 10] = Math.random() * 6.283;
+      d[o + 10] = st.aim ? dir : Math.random() * 6.283;
       d[o + 11] = (Math.random() - 0.5) * 2 * (st.spin ?? 0);
       d[o + 12] = col.r * hot; d[o + 13] = col.g * hot; d[o + 14] = col.b * hot;
       d[o + 15] = st.alpha ?? 1;
@@ -247,6 +273,7 @@ export class Sprites {
       d[o + 18] = st.cell + (st.flat ? 100 : 0) + (st.floor ? 1000 : 0);
       d[o + 19] = st.streak ?? 0;
       d[o + 20] = st.fade ?? 1;
+      d[o + 21] = st.aim ?? 1;
     }
   }
 
@@ -274,7 +301,7 @@ export class Sprites {
       const flat = code >= 100;
       if (flat) code -= 100;
       const s = d[o + 9] + (d[o + 8] - d[o + 9]) * k;
-      let sx = s, sy = s, rot = d[o + 10];
+      let sx = s, sy = s * d[o + 21], rot = d[o + 10];
       if (d[o + 19] > 0) { const sp = Math.hypot(d[o + 3], d[o + 4]); sx = Math.max(s, sp * d[o + 19]); rot = Math.atan2(d[o + 4], d[o + 3]); }
       const fade = d[o + 20];
       const a = d[o + 15] * (fade === 1 ? k : Math.pow(k, fade));

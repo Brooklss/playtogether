@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import type { RenderCore } from '../../../platform/render/renderCore';
 import type { Bin } from './bin';
 import { rng } from './sprites';
-import { CROWN, TAIL, tex, type StageUniforms } from './stagekit';
+import { CROWN, TAIL, nearFirst, tex, type StageUniforms } from './stagekit';
 
 type G2 = CanvasRenderingContext2D;
 type V3 = [number, number, number];
@@ -25,10 +25,20 @@ const CELLS = 8;
 
 /** Painted once per stage, however many cities it has. */
 const painted = new WeakMap<Bin, THREE.DataArrayTexture>();
-/** One layer per facing, 8 × 8 windows each. Red = the wall's shade, green = what a lit window shows, blue = glass. */
+let fronts: Uint8Array<ArrayBuffer> | null = null;
+const FRONT = 512;
+/** The fronts of all buildings. Painted once and kept, like `paintSurface`. */
+export function paintFronts() { return (fronts ??= frontPictures()); }
 function facades(bin: Bin): THREE.DataArrayTexture {
   const had = painted.get(bin); if (had) return had;
-  const S = 512, q = S / CELLS, data = new Uint8Array(S * S * 4 * 6), r = rng(91);
+  const t = bin.add(new THREE.DataArrayTexture(paintFronts(), FRONT, FRONT, 6));
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
+  painted.set(bin, t);
+  return t;
+}
+/** One layer per facing, 8 × 8 windows each. Red = the wall's shade, green = what a lit window shows, blue = glass. */
+function frontPictures(): Uint8Array<ArrayBuffer> {
+  const S = FRONT, q = S / CELLS, data = new Uint8Array(S * S * 4 * 6), r = rng(91);
   const c = document.createElement('canvas'); c.width = c.height = S;
   const g = c.getContext('2d', { willReadFrequently: true })!;
   const rgb = (a: number, b: number, d: number) => `rgb(${a | 0},${b | 0},${d | 0})`;
@@ -89,10 +99,7 @@ function facades(bin: Bin): THREE.DataArrayTexture {
     },
   ];
   layers.forEach((draw, l) => { g.globalAlpha = 1; draw(); const d = g.getImageData(0, 0, S, S).data; for (let y = 0; y < S; y++) data.set(d.subarray((S - 1 - y) * S * 4, (S - y) * S * 4), (l * S + y) * S * 4); });
-  const t = bin.add(new THREE.DataArrayTexture(data, S, S, 6));
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
-  painted.set(bin, t);
-  return t;
+  return data;
 }
 
 export interface CityLook {
@@ -202,7 +209,8 @@ export class City {
     const geo = bin.add(new THREE.BufferGeometry());
     geo.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     geo.setAttribute('tint', new THREE.Float32BufferAttribute(this.tint, 3)); geo.setAttribute('par', new THREE.Float32BufferAttribute(this.par, 4));
-    geo.setIndex(n > 65535 ? new THREE.Uint32BufferAttribute(this.idx, 1) : new THREE.Uint16BufferAttribute(this.idx, 1));
+    const idx = nearFirst(this.idx, this.pos);
+    geo.setIndex(n > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
     const mat = bin.add(new THREE.ShaderMaterial({
       uniforms: { ...u, map: { value: facades(bin) }, uW0: C(look.windows[0]), uW1: C(look.windows[1]), uW2: C(look.windows[2]), uLit: { value: look.lit }, uStreet: C(look.street), uStreetH: { value: look.streetH }, uKeyC: C(look.key), uKeyX: { value: look.keyX }, uM0: C(look.mirror[0]), uM1: C(look.mirror[1]) },
       vertexShader: `${CROWN}
@@ -526,7 +534,7 @@ export function crowd(core: RenderCore, bin: Bin, u: StageUniforms, stands: Stan
     idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
   }
   const geo = bin.add(new THREE.BufferGeometry());
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('par', new THREE.Float32BufferAttribute(par, 2)); geo.setAttribute('cloth', new THREE.Float32BufferAttribute(cl, 4)); geo.setAttribute('skin', new THREE.Float32BufferAttribute(sk, 3)); geo.setIndex(idx);
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('par', new THREE.Float32BufferAttribute(par, 2)); geo.setAttribute('cloth', new THREE.Float32BufferAttribute(cl, 4)); geo.setAttribute('skin', new THREE.Float32BufferAttribute(sk, 3)); geo.setIndex(nearFirst(idx, pos));
   const mood = { value: new THREE.Vector4(0, 0, 0, -99) }, colours = { value: [new THREE.Color('#c03040'), new THREE.Color('#3050c0')] };
   const m = new THREE.Mesh(geo, bin.add(new THREE.ShaderMaterial({
     uniforms: { ...u, map: { value: people(bin) }, uMood: mood, uSide: colours },
@@ -555,8 +563,8 @@ export function crowd(core: RenderCore, bin: Bin, u: StageUniforms, stands: Stan
   return Object.assign(m, { mood, colours }) as Crowd;
 }
 
-/** The six heroes' marks and the cracked crown, white on clear, four to a row. Cells: 0 left hero, 1 right hero, 2 crown. */
-export type Mark = 'peaks' | 'gust' | 'sun' | 'fold' | 'hex' | 'piston';
+/** The seven heroes' marks and the cracked crown, white on clear, four to a row. Cells: 0 left hero, 1 right hero, 2 crown. */
+export type Mark = 'peaks' | 'gust' | 'sun' | 'fold' | 'hex' | 'piston' | 'squall';
 export function drawMark(g: G2, m: Mark) {
   g.lineWidth = 0.16; g.lineJoin = 'miter'; g.lineCap = 'butt';
   const poly = (p: number[][], close = true) => { g.beginPath(); for (const [x, y] of p) g.lineTo(x, y); if (close) g.closePath(); };
@@ -567,6 +575,9 @@ export function drawMark(g: G2, m: Mark) {
     case 'fold': poly([[-0.85, -0.5], [0.15, -0.8], [0.15, 0.3], [-0.85, 0.6]]); g.fill(); g.globalAlpha = 0.6; poly([[0.22, -0.8], [0.85, -0.4], [0.85, 0.75], [0.22, 0.32]]); g.fill(); g.globalAlpha = 1; break;
     case 'hex': for (const [x, y] of [[0, 0], [0, -0.62], [0.54, -0.31], [0.54, 0.31], [0, 0.62], [-0.54, 0.31], [-0.54, -0.31]]) { g.beginPath(); for (let i = 0; i < 6; i++) g.lineTo(x + Math.cos(i * 1.0472) * 0.3, y + Math.sin(i * 1.0472) * 0.3); g.closePath(); if (x || y) { g.lineWidth = 0.09; g.stroke(); } else g.fill(); } break;
     case 'piston': g.fillRect(-0.55, -0.85, 1.1, 0.4); g.fillRect(-0.14, -0.45, 0.28, 0.6); poly([[-0.8, 0.15], [0.8, 0.15], [0.55, 0.8], [-0.55, 0.8]]); g.fill(); g.globalCompositeOperation = 'destination-out'; for (const x of [-0.3, 0, 0.3]) g.fillRect(x - 0.06, 0.32, 0.12, 0.34); g.globalCompositeOperation = 'source-over'; break;
+    // A weather arrow over a curl of wind.
+    case 'squall': poly([[0.98, -0.42], [0.4, -0.8], [0.52, -0.5], [-0.5, -0.5], [-0.72, -0.76], [-0.96, -0.76], [-0.8, -0.42], [-0.96, -0.08], [-0.72, -0.08], [-0.5, -0.34], [0.52, -0.34], [0.4, -0.04]]); g.fill();
+      g.beginPath(); g.moveTo(-0.9, 0.2); g.lineTo(0.28, 0.2); g.arc(0.28, 0.5, 0.3, -Math.PI / 2, Math.PI * 0.95); g.stroke(); g.beginPath(); g.moveTo(-0.55, 0.52); g.lineTo(-0.02, 0.52); g.stroke(); break;
   }
 }
 /** The game's own emblem: a five-pointed crown split by a crack. Drawn around (0,0), about 2 units wide. */

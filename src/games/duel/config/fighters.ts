@@ -2,14 +2,14 @@
  * The Crownbreakers roster. Plain data (no 3D or simulation code), so the home
  * page can list fighters without loading the game.
  *
- * Six original heroes of the city of Halden meet in the Crown Circuit, where
+ * Seven original heroes of the city of Halden meet in the Crown Circuit, where
  * whoever breaks the champion's crown wears it next. This file is the single
  * source for who they are; `sim/moves.ts` gives the moves their frame data and
  * `view/` their look.
  */
 import type { LookGroup } from '../../../platform/types';
 
-export type FighterId = 'ironroot' | 'zephyra' | 'helia' | 'foldwalker' | 'tessel' | 'ramjack';
+export type FighterId = 'ironroot' | 'zephyra' | 'helia' | 'foldwalker' | 'tessel' | 'ramjack' | 'thunderhead';
 
 /** What a special does; the simulation implements it, the view draws it. */
 export interface SpecialInfo {
@@ -41,15 +41,15 @@ export interface Costume {
   /** Bare arms (suit ends at the shoulder) or covered. */
   sleeves: boolean;
   /** Chest emblem, in the accent colour. */
-  emblem: 'peaks' | 'gust' | 'sun' | 'fold' | 'hex' | 'piston';
+  emblem: 'peaks' | 'gust' | 'sun' | 'fold' | 'hex' | 'piston' | 'squall';
   /** Lines over the suit. */
-  pattern: 'strata' | 'streaks' | 'rays' | 'stars' | 'hexes' | 'plates';
+  pattern: 'strata' | 'streaks' | 'rays' | 'stars' | 'hexes' | 'plates' | 'tattoos';
   /** Armour worn over the suit: none, shoulder pads and gauntlets, or a full set with chest plate and greaves. */
   armor: 'none' | 'light' | 'heavy';
   /** Boots: ankle, mid-calf or knee high; `heavy` are armoured. */
   boots: 'ankle' | 'calf' | 'knee' | 'heavy';
-  /** What is carried: nothing, a two-handed spear, a dagger in each hand, or oversized stone gauntlets. */
-  weapon: 'none' | 'spear' | 'knives' | 'stonefists';
+  /** What is carried: nothing, a two-handed spear, a dagger in each hand, oversized stone gauntlets, or a two-handed weather-vane polearm. */
+  weapon: 'none' | 'spear' | 'knives' | 'stonefists' | 'vane';
   /** What sits on the belt and back: pouches, a sheath pair, a jet pack, a cable spool, or nothing. */
   gear: 'none' | 'pouches' | 'sheaths' | 'jetpack' | 'spool';
 }
@@ -79,6 +79,17 @@ export interface FighterInfo {
   crownArt: SpecialInfo;
 }
 
+/** How a hero fights up close; drives the strikes in their strings and their throws. */
+export const STYLES: Record<FighterId, { name: string; blurb: string }> = {
+  ironroot: { name: 'Quarry boxing', blurb: 'Heavy hooks, body shots and wrestling slams with stone fists.' },
+  zephyra: { name: 'Twin-blade dance', blurb: 'Fast cuts woven with snapping kicks; always moving.' },
+  helia: { name: 'Sun kickboxing', blurb: 'Knees, elbows and high roundhouses, upright and relentless.' },
+  foldwalker: { name: 'Long-spear forms', blurb: 'Thrusts, shaft strikes and sweeping arcs that keep rivals at the end of the spear.' },
+  tessel: { name: 'Lattice acrobatics', blurb: 'Low, spinning kicks and handsprings; attacks from odd angles.' },
+  ramjack: { name: 'Piston brawling', blurb: 'Short crushing punches, shoulder barges and a clinch you do not want to be in.' },
+  thunderhead: { name: 'Storm-vane forms', blurb: 'Wide polearm arcs, butt-end strikes, and kicks vaulted off the planted shaft.' },
+};
+
 /**
  * Each hero is built around one clear power or weapon:
  *   Ironroot   earth: boulders from the sky, stone spikes from the floor
@@ -87,6 +98,7 @@ export interface FighterInfo {
  *   Foldwalker a spear, and steps through folds in space
  *   Tessel     a hard-light tether that yanks the rival in, and drone tiles
  *   Ramjack    power armour: palm cannon, pistons, back-mounted rockets
+ *   Thunderhead a storm vane: lightning called down on marked ground
  */
 export const FIGHTERS: FighterInfo[] = [
   {
@@ -148,6 +160,16 @@ export const FIGHTERS: FighterInfo[] = [
     special1: { name: 'Palm Cannon', blurb: 'A fast bolt from his open palm.' },
     special2: { name: 'Pile Driver', blurb: 'Four rapid piston punches that drive the rival into the wall.' },
     crownArt: { name: 'Rocket Salvo', blurb: 'Six rockets arc up from his back and rain down on the rival.' },
+  },
+  {
+    id: 'thunderhead', name: 'Thunderhead', title: 'The Stormherd', build: 'heavy', prop: 'a broad highland warrior in dark bronze lamellar over grey wool, a saffron half-skirt, long braids bound in copper and glowing storm tattoos, carrying a tall weather vane that crackles',
+    blurb: 'Drives storms the way others drive cattle. Keep off the ground he marks.',
+    walk: 3.0, jump: 2.2, health: 1.08,
+    palette: { primary: '#565f6b', secondary: '#d9921a', accent: '#94622f', skin: '#7a4d33', glow: '#9fd4ff' },
+    costume: { body: 'male', height: 1.05, bulk: 1.1, skin: 'dark', hair: 'buzzed', hairColor: '#17110e', mask: 'none', cape: 'none', sleeves: false, emblem: 'squall', pattern: 'tattoos', armor: 'light', boots: 'calf', weapon: 'vane', gear: 'none' },
+    special1: { name: 'Call Down', blurb: 'Marks the ground under the rival. A moment later lightning strikes it: walk off the mark, or guard.' },
+    special2: { name: 'Storm Leap', blurb: 'Plants the vane and vaults over low attacks and shots, coming down on the rival with a crackling overhead.' },
+    crownArt: { name: 'The Herd Arrives', blurb: 'A storm gathers over the stage and strikes the rival again and again while he fights on beneath it.' },
   },
 ];
 
