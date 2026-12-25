@@ -16,7 +16,7 @@ export const CELL = {
   smoke: 4, fire: 5, streak: 6, shaft: 7,
   bolt: 8, crack: 9, scorch: 10, marker: 11,
   blob: 12, lines: 13, flare: 14, hex: 15,
-  // Close combat: a one-sided burst of wedges, a splinter of glass, a clean four-pointed glint, a hair-thin circle.
+  // Close combat: a smear of light, a splinter of glass, a glint, a breath of light.
   burst: 16, shard: 17, glint: 18, rim: 19,
 } as const;
 const ROWS = 5;
@@ -52,24 +52,15 @@ function sheet(bin: Bin, low: boolean): THREE.Texture {
   const soft: [number, number][] = [[0, 1], [0.15, 0.75], [0.4, 0.26], [0.7, 0.06], [1, 0]];
 
   cell(CELL.dot, (R) => radial(R, soft));
-  cell(CELL.star, (R) => {
-    radial(R * 0.7, soft);
-    for (let i = 0; i < 11; i++) {
-      const L = R * (i % 3 === 0 ? 1 : 0.45 + r() * 0.35), w = R * (0.05 + r() * 0.05);
-      g.save(); g.rotate((i / 11) * Math.PI * 2 + r() * 0.3);
-      const gr = g.createLinearGradient(0, 0, L, 0); gr.addColorStop(0, W(1)); gr.addColorStop(0.6, W(0.8)); gr.addColorStop(1, W(0));
-      g.fillStyle = gr; g.beginPath(); g.moveTo(0, -w); g.lineTo(L, 0); g.lineTo(0, w); g.fill(); g.restore();
-    }
-  });
-  cell(CELL.ring, (R) => { radial(R, [[0, 0], [0.62, 0], [0.8, 0.3], [0.92, 1], [0.96, 0.7], [1, 0]]); });
-  cell(CELL.shield, (R) => {
-    hexPath(R * 0.92); const gr = g.createRadialGradient(0, 0, 0, 0, 0, R); gr.addColorStop(0, W(0.02)); gr.addColorStop(0.7, W(0.18)); gr.addColorStop(1, W(0.5)); g.fillStyle = gr; g.fill();
-    g.strokeStyle = W(1); g.lineWidth = R * 0.06; g.stroke();
-    g.lineWidth = R * 0.018; g.strokeStyle = W(0.6); hexPath(R * 0.72); g.stroke(); hexPath(R * 0.42); g.stroke();
-    for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; g.beginPath(); g.moveTo(Math.cos(a) * R * 0.42, Math.sin(a) * R * 0.42); g.lineTo(Math.cos(a) * R * 0.9, Math.sin(a) * R * 0.9); g.stroke(); }
-  });
+  // A flash as a camera sees it: burnt out in the middle, uneven at the edge.
+  cell(CELL.star, (R) => { radial(R * 0.5, soft); for (let i = 0; i < 16; i++) { const a = r() * 6.283, d = R * (0.12 + r() * 0.3); radial(R * (0.14 + r() * 0.2), [[0, 0.16], [0.5, 0.06], [1, 0]], Math.cos(a) * d, Math.sin(a) * d); } });
+  // Air pushed outward: a soft, broken swell, not a line.
+  cell(CELL.ring, (R) => { for (let i = 0; i < 90; i++) { const a = r() * 6.283, d = R * (0.66 + r() * 0.16); radial(R * (0.08 + r() * 0.1), [[0, 0.11], [0.5, 0.06], [1, 0]], Math.cos(a) * d, Math.sin(a) * d); } });
+  // A blow on a raised guard: a small hard flash.
+  cell(CELL.shield, (R) => { radial(R * 0.42, soft); radial(R * 0.14, soft); });
   cell(CELL.smoke, (R) => { for (let i = 0; i < 26; i++) { const a = r() * 6.28, d = Math.sqrt(r()) * R * 0.58; radial(R * (0.2 + r() * 0.2), [[0, 0.24], [0.6, 0.12], [1, 0]], Math.cos(a) * d, Math.sin(a) * d); } });
-  cell(CELL.fire, (R) => { radial(R * 0.6, [[0, 0.9], [0.5, 0.5], [1, 0]]); for (let i = 0; i < 18; i++) { const a = r() * 6.28, d = R * (0.2 + r() * 0.45); radial(R * (0.12 + r() * 0.2), [[0, 0.65], [0.6, 0.25], [1, 0]], Math.cos(a) * d, Math.sin(a) * d); } });
+  // A tongue of flame: a hot root that tears into thin licks.
+  cell(CELL.fire, (R) => { for (let i = 0; i < 70; i++) { const u = r(), y = R * (0.62 - 1.35 * u), w = R * (0.42 * (1 - u) + 0.05), x = (r() - 0.5) * 2 * w + Math.sin(u * 7) * R * 0.1; radial(R * (0.06 + 0.16 * (1 - u) * r() + 0.04), [[0, 0.3 * (1 - u * 0.6)], [0.5, 0.12], [1, 0]], x, y); } });
   // A comet: bright head on the right, tail to the left.
   cell(CELL.streak, (R) => {
     for (let k = 0; k < 3; k++) { const w = R * [0.5, 0.26, 0.1][k]; const gr = g.createLinearGradient(-R, 0, R, 0); gr.addColorStop(0, W(0)); gr.addColorStop(0.75, W([0.25, 0.6, 1][k])); gr.addColorStop(1, W(0)); g.fillStyle = gr; g.beginPath(); g.moveTo(-R, 0); g.quadraticCurveTo(R * 0.5, -w * 1.3, R, 0); g.quadraticCurveTo(R * 0.5, w * 1.3, -R, 0); g.fill(); }
@@ -103,42 +94,30 @@ function sheet(bin: Bin, low: boolean): THREE.Texture {
     for (const q of [0.35, 0.6]) for (let i = 0; i < arms; i++) if (r() < 0.7) { const a = (i / arms) * 6.28; g.beginPath(); g.arc(0, 0, R * q * (0.9 + r() * 0.2), a, a + 0.5); g.stroke(); }
   });
   cell(CELL.scorch, (R) => { radial(R * 0.75, [[0, 0.9], [0.4, 0.6], [1, 0]]); for (let i = 0; i < 34; i++) { const a = r() * 6.28, d = R * (0.3 + r() * 0.4); radial(R * (0.08 + r() * 0.2), [[0, 0.4], [1, 0]], Math.cos(a) * d, Math.sin(a) * d); } });
+  // Where something is about to come down: heat on the floor, a clear edge.
   cell(CELL.marker, (R) => {
-    g.strokeStyle = W(1); g.lineWidth = R * 0.07; g.beginPath(); g.arc(0, 0, R * 0.86, 0, 7); g.stroke();
-    g.lineWidth = R * 0.03; g.beginPath(); g.arc(0, 0, R * 0.55, 0, 7); g.stroke();
-    for (let i = 0; i < 4; i++) { g.save(); g.rotate(i * Math.PI / 2 + Math.PI / 4); g.fillStyle = W(1); g.beginPath(); g.moveTo(R * 0.25, 0); g.lineTo(R * 0.7, -R * 0.1); g.lineTo(R * 0.7, R * 0.1); g.fill(); g.restore(); }
-    radial(R * 0.9, [[0, 0.3], [1, 0.05]]);
+    radial(R * 0.95, [[0, 0.5], [0.45, 0.18], [0.8, 0.12], [0.92, 0.5], [0.97, 0.3], [1, 0]]);
+    g.strokeStyle = W(0.9); g.lineWidth = R * 0.035; for (let i = 0; i < 24; i++) { g.beginPath(); g.arc(0, 0, R * 0.88, i / 24 * 6.283, (i + 0.55) / 24 * 6.283); g.stroke(); }
   });
   cell(CELL.blob, (R) => radial(R, [[0, 0.9], [0.45, 0.7], [0.75, 0.25], [1, 0]]));
-  cell(CELL.lines, (R) => {
-    for (let i = 0; i < 44; i++) { const a = r() * 6.28, a0 = R * (0.3 + r() * 0.35), w = 0.008 + r() * 0.02; g.fillStyle = W(0.45 + r() * 0.55); g.beginPath(); g.moveTo(Math.cos(a) * a0, Math.sin(a) * a0); g.lineTo(Math.cos(a - w) * R, Math.sin(a - w) * R); g.lineTo(Math.cos(a + w) * R, Math.sin(a + w) * R); g.fill(); }
-  });
+  // Grit thrown out in all directions.
+  cell(CELL.lines, (R) => { for (let i = 0; i < 60; i++) { const a = r() * 6.28, d = R * (0.35 + r() * 0.6), w = R * (0.008 + r() * 0.014); g.fillStyle = W(0.25 + r() * 0.5); g.save(); g.rotate(a); g.beginPath(); g.ellipse(d, 0, w * (2 + r() * 5), w, 0, 0, 7); g.fill(); g.restore(); } });
   cell(CELL.flare, (R) => {
     radial(R * 0.5, soft);
     for (const [L, w] of [[1, 0.05], [0.55, 0.035]] as const) { g.save(); if (L < 1) g.rotate(Math.PI / 2); const gr = g.createLinearGradient(-R * L, 0, R * L, 0); gr.addColorStop(0, W(0)); gr.addColorStop(0.5, W(1)); gr.addColorStop(1, W(0)); g.fillStyle = gr; g.beginPath(); g.ellipse(0, 0, R * L, R * w, 0, 0, 7); g.fill(); g.restore(); }
   });
   cell(CELL.hex, (R) => { hexPath(R * 0.8); g.fillStyle = W(0.35); g.fill(); g.strokeStyle = W(1); g.lineWidth = R * 0.14; g.stroke(); radial(R * 0.3, soft); });
 
-  // Wedges thrown towards +x only, longest in the middle: the way a blow drives through.
-  cell(CELL.burst, (R) => {
-    const n = 13;
-    for (let i = 0; i < n; i++) {
-      const v = (i / (n - 1)) * 2 - 1, a = v * 1.05 + (r() - 0.5) * 0.12, L = R * (1.02 - Math.abs(v) * 0.5) * (i % 2 ? 0.66 : 1) * (0.88 + r() * 0.12), w = R * (0.028 + r() * 0.03);
-      g.save(); g.rotate(a);
-      const gr = g.createLinearGradient(0, 0, L, 0); gr.addColorStop(0, W(0)); gr.addColorStop(0.14, W(1)); gr.addColorStop(0.7, W(0.95)); gr.addColorStop(1, W(0));
-      g.fillStyle = gr; g.beginPath(); g.moveTo(R * 0.06, 0); g.lineTo(L * 0.34, -w); g.lineTo(L, 0); g.lineTo(L * 0.34, w); g.fill(); g.restore();
-    }
-  });
+  // Light and grit smeared the way a blow drives through (+x), thinning out.
+  cell(CELL.burst, (R) => { for (let i = 0; i < 60; i++) { const u = Math.pow(r(), 1.4), x = R * (-0.1 + 0.95 * u), y = (r() + r() - 1) * R * (0.08 + 0.42 * u); radial(R * (0.05 + 0.13 * u), [[0, 0.24 * (1 - u * 0.8)], [0.5, 0.09 * (1 - u)], [1, 0]], x, y); } });
   cell(CELL.shard, (R) => {
     g.beginPath(); g.moveTo(-R * 0.75, R * 0.35); g.lineTo(R * 0.15, -R * 0.8); g.lineTo(R * 0.8, R * 0.1); g.lineTo(-R * 0.1, R * 0.62); g.closePath();
     const gr = g.createLinearGradient(-R, R, R, -R); gr.addColorStop(0, W(0.15)); gr.addColorStop(0.55, W(0.45)); gr.addColorStop(1, W(0.9)); g.fillStyle = gr; g.fill();
-    g.strokeStyle = W(1); g.lineWidth = R * 0.07; g.lineJoin = 'round'; g.stroke();
+    g.strokeStyle = W(0.5); g.lineWidth = R * 0.03; g.lineJoin = 'round'; g.stroke();
   });
-  cell(CELL.glint, (R) => {
-    radial(R * 0.32, soft); g.fillStyle = W(1);
-    for (const [L, k] of [[1, 0], [0.62, Math.PI / 4]] as const) { g.save(); g.rotate(k); g.beginPath(); for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2, q = i % 2 ? R * 0.075 : R * L * (k ? 0.5 : 1); g[i ? 'lineTo' : 'moveTo'](Math.cos(a) * q, Math.sin(a) * q); } g.fill(); g.restore(); }
-  });
-  cell(CELL.rim, (R) => { for (const [w, a] of [[0.1, 0.18], [0.028, 1]] as const) { g.strokeStyle = W(a); g.lineWidth = R * w; g.beginPath(); g.arc(0, 0, R * 0.93, 0, 7); g.stroke(); } });
+  // A small hard glint.
+  cell(CELL.glint, (R) => radial(R * 0.6, [[0, 1], [0.1, 0.8], [0.3, 0.16], [1, 0]]));
+  cell(CELL.rim, (R) => radial(R, [[0, 0], [0.7, 0], [0.86, 0.16], [0.93, 0.3], [1, 0]]));
 
   const t = bin.add(new THREE.CanvasTexture(c));
   t.anisotropy = 4;

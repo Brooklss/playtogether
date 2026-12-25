@@ -1,0 +1,532 @@
+/**
+ * What a fight sounds like. This reads the simulation (its events, and the
+ * state on screen) and tells the mixer in platform/audio/foley.ts what to
+ * play. The sounds themselves are made in platform/audio/duelFoley.ts.
+ *
+ *  - `event`  once for everything that happens (see `happen` in game.ts). On an
+ *             online guest it can come a few ticks late, when the state has
+ *             moved on already.
+ *  - `frame`  once per picture: whatever follows from the state (footsteps,
+ *             the air a limb moves, things that last, the bed of the place).
+ *             A corrected state can only move these by a few ticks; it cannot
+ *             play them twice.
+ *
+ * A blow is put together from parts: the thud of the body behind it, what
+ * touched, what it met, and extras that only heavy ones have. How strong it
+ * was (`power`) decides which parts and how loud.
+ */
+import type { AudioManager } from '../../platform/audio/audio';
+import type { Floor, SoundName } from '../../platform/audio/duelFoley';
+import { PLACES, type Reaction } from '../../platform/audio/duelPlaces';
+import { Foley, prepareFoley, type How, type Part, type Voice } from '../../platform/audio/foley';
+import { FIGHTERS, type FighterInfo } from './config/fighters';
+import { MOVES } from './sim/moves';
+import type { AnimId, DuelEvent, DuelState, FighterState, MoveDef, MoveSlot, Projectile, ProjectileKind, PropSkin } from './sim/types';
+import { PROP_TIMES } from './view/proptimes';
+
+type Hit = Extract<DuelEvent, { type: 'hit' }>;
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+/** What each stage's floor is made of, in the order of STAGE_LIST. */
+const FLOOR: Floor[] = ['roof', 'street', 'deck', 'canvas'];
+/** How much of everything goes into the room there: hardly any on an open roof. */
+const ECHO = [0.55, 0.85, 1.15, 1.1];
+/** How loud each place's bed is when the fight is calm, and its second layer at the climax. */
+const BED: [number, number][] = [[0.17, 0.27], [0.2, 0.32], [0.24, 0.34], [0.19, 0.36]];
+
+/** What a strike touches with. Those not listed are a hand. */
+const FOOT = new Set<AnimId>(['kick', 'sweep', 'airkick', 'dive', 'frontkick', 'roundhouse', 'spinkick', 'axekick', 'slide', 'spin', 'vaultkick']);
+const BONE = new Set<AnimId>(['elbow', 'knee', 'flyknee', 'headbutt']);
+/** Strikes done with whatever the hero carries; the rest of their moves are hands and feet like anyone's. */
+const ARMED: Partial<Record<FighterInfo['costume']['weapon'], Set<AnimId>>> = {
+  knives: new Set<AnimId>(['slash', 'stab', 'dive', 'flurry', 'uppercut']),
+  spear: new Set<AnimId>(['stab', 'strike', 'backfist', 'overhead', 'sweep', 'vanish']),
+  vane: new Set<AnimId>(['butt', 'arc', 'arcback', 'scoop', 'strike', 'crossram', 'overhead', 'sweep', 'polevault']),
+};
+type Touch = 'fist' | 'foot' | 'bone' | 'stone' | 'piston' | 'cut' | 'shaft' | 'vane';
+
+/** The sound a thrown or broken object makes. */
+const PICK: Partial<Record<PropSkin, SoundName>> = { dish: 'pickMetal', cardoor: 'pickMetal', speaker: 'pickWood' };
+const BREAK: Partial<Record<PropSkin, Part[]>> = {
+  dish: [{ s: 'breakMetal', rate: 1.18 }],
+  cardoor: [{ s: 'breakMetal', rate: 0.86 }, { s: 'breakGlass', g: 0.7, at: 0.015 }],
+  speaker: [{ s: 'breakWood' }, { s: 'zap', g: 0.3, at: 0.05 }],
+};
+const HAZARD: Partial<Record<PropSkin, [SoundName, SoundName]>> = { steamvent: ['warnSteam', 'steam'], coil: ['warnCoil', 'coil'], sparkjet: ['warnSparks', 'sparks'] };
+
+/** Something to play when a move gets to a tick, if it gets that far. */
+interface Cue { slot: MoveSlot; at: number; go: () => void; /** The move has been seen under way, and for how many frames it has not. */ on: boolean; wait: number }
+
+/** One fighter, as the ear follows them. */
+class Side {
+  info: FighterInfo = FIGHTERS[0];
+  /** Heavy heroes sound lower and hit the floor harder (1 = Helia). */
+  mass = 1;
+  cues: Cue[] = [];
+  /** The air of the swing under way: cut off when it lands. */
+  air: Voice | null = null;
+  x = NaN; state = 'idle'; top = 0; gone = 0;
+  set(fighter: number) {
+    this.info = FIGHTERS[fighter] ?? FIGHTERS[0];
+    const c = this.info.costume;
+    this.mass = c.height * c.height * c.bulk * (c.armor === 'heavy' ? 1.12 : 1);
+    this.cues = []; this.air = null; this.x = NaN; this.state = 'idle'; this.top = this.gone = 0;
+  }
+}
+
+export class DuelSound {
+  readonly mix: Foley;
+  private sides = [new Side(), new Side()];
+  private stage = 0;
+  private heat = 0;
+  /** How excited the hall is, 0…1. */
+  private crowd = 0;
+  private dull = false;
+  private beat = 0; private shoved = 0; private shoveAt = 0; private beeped = new Map<number, number>(); private rustle = 5;
+  private hidden = () => this.mix.sleep(document.hidden || this.paused);
+  private paused = false; private there = false;
+  /** Which side's special was refused is only news to whoever plays it here. */
+  isLocal: (side: number) => boolean = () => true;
+  /** Where on the screen something is, 0 (left edge) … 1. */
+  screenX: (x: number, y: number) => number = () => 0.5;
+
+  constructor(private audio: AudioManager) {
+    this.mix = new Foley(audio);
+    prepareFoley();
+    document.addEventListener('visibilitychange', this.hidden);
+    if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { __duelSound: DuelSound }).__duelSound = this;
+  }
+
+  /** Get a stage's sounds ready before it is needed. */
+  prepare(stage: number) { this.mix.prepare(PLACES[stage] ?? 'hall'); }
+
+  /** A new match: who is on which side, and where. */
+  match(fighters: readonly number[], stage: number) {
+    this.stage = stage; this.prepare(stage);
+    this.sides.forEach((s, i) => s.set(fighters[i]));
+    this.beeped.clear(); this.shoved = this.crowd = this.heat = 0; this.hush(false);
+    if (this.there) this.enter();
+  }
+
+  /** The bell: the place comes alive. `leave`: back to the menus. */
+  enter() { this.there = true; this.mix.enter(PLACES[this.stage] ?? 'hall'); }
+  leave() { this.there = false; this.hush(false); this.mix.enter(null); }
+
+  dispose() { this.hush(false); document.removeEventListener('visibilitychange', this.hidden); this.mix.dispose(); }
+
+  // ------------------------------------------------------------------ helpers
+
+  private get floor() { return FLOOR[this.stage] ?? 'canvas'; }
+  private pan(x: number, y = 1) { const u = this.screenX(x, y); return Number.isFinite(u) ? Math.max(-0.6, Math.min(0.6, (u - 0.5) * 1.1)) : 0; }
+  private play(parts: Part[] | SoundName, x: number | null, how: How = {}) {
+    return this.mix.play(typeof parts === 'string' ? [{ s: parts }] : parts, { ...how, pan: x === null ? 0 : this.pan(x), room: (how.room ?? 0.2) * (ECHO[this.stage] ?? 1) });
+  }
+  private def(side: number, slot: MoveSlot | null): MoveDef | undefined { return slot ? (MOVES[this.sides[side].info.id] as Partial<Record<MoveSlot, MoveDef>>)[slot] : undefined; }
+  /** Two of a kind going off together are one sound, from the middle. */
+  private twin(st: DuelState, id: number) { const p = st.props.find((q) => q.id === id); return !!p && st.props.some((q) => q !== p && q.skin === p.skin && q.state === p.state); }
+  private skin(st: DuelState, id: number) { return st.props.find((p) => p.id === id)?.skin; }
+
+  /** Everybody in the hall at once. Elsewhere nobody is watching. */
+  private people(what: Reaction, g: number, gap: number, rank = 2) {
+    if (this.stage !== 3 || this.dull) return;
+    this.mix.play([{ s: what }], { g: g * 0.5, rank, room: 0.35, key: `crowd-${what}`, gap });
+  }
+  private thrill(k: number) { this.crowd = Math.min(1, this.crowd + k); }
+
+  // ------------------------------------------------------------------- events
+
+  event(e: DuelEvent, st: DuelState) {
+    switch (e.type) {
+      case 'hit': this.hit(e, st); break;
+      case 'finisher': this.lastBlow(st.fighters[1 - e.by].x); break;
+      case 'parry': this.sides[1 - e.by].air = null; this.play([{ s: 'parry' }, { s: 'thudS', g: 0.5 }, { s: `scuff_${this.floor}`, g: 0.3, at: 0.14 }], e.x, { g: 0.85, room: 0.5, rank: 4 }); this.mix.duck(3, 0.12, 0.35); this.people('ooh', 0.5, 1.5); this.thrill(0.2); break;
+      case 'guardBreak': this.play([{ s: 'shatter' }, { s: 'thudL', g: 0.7 }, { s: `scuff_${this.floor}`, g: 0.35, at: 0.2 }], e.x, { g: 1, room: 0.4, rank: 4 }); this.mix.duck(5, 0.15, 0.4); this.people('ooh', 0.7, 1.2); this.thrill(0.3); break;
+      case 'dodge': this.play([{ s: 'slip' }, { s: `scuff_${this.floor}`, g: 0.45, at: 0.05 }], e.x, { g: 0.2 }); this.cloth(e.who, e.x, 0.15); break;
+      case 'swing': this.swing(e.by, e.slot, st); break;
+      case 'special': this.special(e.by, e.slot, st); break;
+      case 'crownArt': this.play([{ s: 'crown' }], st.fighters[e.by].x, { g: 0.75, room: 0.5, rank: 4, key: `crown${e.by}`, gap: 0.5 }); this.mix.duck(6, 0.7, 0.8); this.people('gasp', 0.8, 1, 3); this.thrill(0.6); break;
+      case 'throw': {
+        const x = st.fighters[e.by].x, def = this.def(e.by, st.fighters[e.by].move), slot = st.fighters[e.by].move;
+        this.play([{ s: 'grab' }, { s: this.metal(1 - e.by) ? 'scales' : 'cloth', g: 0.4 }], x, { g: 0.6, rank: 2 });
+        if (def?.releaseTick && slot) { this.at(e.by, slot, def.releaseTick - 20, () => this.play('heave', x, { g: 0.55 })); this.at(e.by, slot, def.releaseTick - 7, () => this.play('whooshL', x, { g: 0.55, rank: 2 })); }
+        break;
+      }
+      case 'projectile': this.shot(e.owner, e.kind, e.x, st); break;
+      case 'impact': this.impact(e.kind, e.x); break;
+      case 'wallBounce': this.play([{ s: 'thudL' }, { s: `fall_${this.floor}`, g: 0.6 }, { s: 'crunch', g: 0.6 }, { s: 'drum', g: this.floor === 'canvas' ? 0.25 : 0.4, rate: 0.7 }, ...this.gear(e.who, 0.5)], e.x, { g: 0.9, room: 0.45, rank: 4 }); this.mix.duck(4, 0.15, 0.4); this.people('ooh', 0.8, 1); this.thrill(0.35); break;
+      case 'groundBounce': this.play([{ s: `fall_${this.floor}` }, { s: 'thudL', g: 0.7, rate: 0.9 }, { s: 'sub', g: 0.6 }, ...this.gear(e.who, 0.5)], e.x, { g: 0.95, room: 0.4, rank: 4, key: `floor${e.who}`, gap: 0.12 }); this.mix.duck(4, 0.15, 0.4); this.people('ooh', 0.7, 1); this.thrill(0.3); break;
+      case 'clash': this.play([{ s: 'clash' }, { s: 'sub', g: 0.7 }], e.x, { g: 1, room: 0.5, rank: 4 }); this.mix.duck(6, 0.4, 0.8); this.people('gasp', 0.8, 1); this.thrill(0.5); break;
+      case 'clashEnd': this.play(e.winner === 2 ? [{ s: 'shove' }, { s: 'whooshM', g: 0.6 }] : [{ s: 'burstS', rate: 0.85 }, { s: 'thudL' }, { s: 'sub', g: 0.8 }, { s: 'whooshL', g: 0.5, at: 0.05 }], e.x, { g: e.winner === 2 ? 0.7 : 1, room: 0.45, rank: 4 }); this.people('cheer', 0.8, 1.5); break;
+      case 'burst': this.play('burst', e.x, { g: 0.7, room: 0.45, rank: 4 }); this.mix.duck(5, 0.2, 0.5); this.people('cheer', 0.7, 2); this.thrill(0.4); break;
+      case 'taunt': {
+        const x = st.fighters[e.who].x;
+        if (!e.done) { this.cloth(e.who, x, 0.45, true); this.step(e.who, x, 0.6); break; }
+        this.play([{ s: 'stomp' }, { s: `step_${this.floor}`, g: 0.6 }, { s: `land_${this.floor}`, g: 0.6, at: 0.19 }], x, { g: 0.8, rank: 2 });
+        this.people('cheer', 0.9, 1.5); this.thrill(0.5); break;
+      }
+      case 'throwEscape': this.play([{ s: 'shove' }, { s: 'grab', g: 0.5, rate: 1.2 }, { s: 'whooshS', g: 0.5, at: 0.03 }], e.x, { g: 0.75, rank: 3 }); this.sides.forEach((s) => (s.cues = [])); break;
+      case 'notReady': if (this.isLocal(e.who)) this.play('refuse', null, { g: 0.35, room: 0, rank: 3, key: 'refuse', gap: 0.2 }); break;
+      case 'propGrab': this.play(PICK[this.skin(st, e.id) ?? 'dish'] ?? 'pickMetal', st.fighters[e.who].x, { g: 0.55, rank: 2 }); this.people('ooh', 0.4, 2); break;
+      case 'propThrow': { const s = this.skin(st, e.id); this.play([{ s: 'spin', rate: s === 'dish' ? 1.25 : s === 'speaker' ? 0.85 : 1 }, { s: 'heave', g: 0.5, rate: 1.3 }], st.fighters[e.who].x, { g: 0.7, rank: 2 }); break; }
+      case 'propKick': this.sides[e.who].air = null; this.play([{ s: 'drum' }, { s: 'foot', g: 0.6 }, { s: 'thudM', g: 0.5 }], e.x, { g: 0.8, room: 0.35, rank: 3 }); this.thrill(0.1); break;
+      case 'propBreak': {
+        const skin = this.skin(st, e.id) ?? 'dish';
+        if (!e.explosion) { this.play([...(BREAK[skin] ?? BREAK.dish!), { s: 'thudM', g: 0.6 }], e.x, { g: 0.85, room: 0.35, rank: 3 }); this.thrill(0.2); this.people('ooh', 0.5, 1.2); break; }
+        this.play([{ s: 'explode' }, { s: 'sub', g: 0.6 }, ...(skin === 'canister' ? [{ s: 'coolant' as const, g: 0.6, at: 0.06 }] : [])], e.x, { g: 1.05, room: 0.5, rank: 4 });
+        this.mix.duck(6, 0.4, 0.9); this.thrill(0.4); break;
+      }
+      case 'hazard': {
+        const s = HAZARD[this.skin(st, e.id) ?? 'steamvent'], warn = e.stage === 'warning', name = s?.[warn ? 0 : 1];
+        if (name) this.play(name, this.twin(st, e.id) ? null : e.x, { g: warn ? 0.42 : 0.7, room: 0.3, rank: 3, loose: 0.5, key: name, gap: 0.1 });
+        break;
+      }
+      case 'jump': this.play([{ s: `scuff_${this.floor}`, rate: 1.1 }, { s: 'whooshS', g: 0.35, rate: 0.75, at: 0.03 }], e.x, { g: 0.15 * this.weight(e.who), key: `jump${e.who}`, gap: 0.12 }); this.cloth(e.who, e.x, 0.2); if (this.sides[e.who].info.build === 'machine') this.play('servo', e.x, { g: 0.2 }); break;
+      case 'land': this.land(e.who, e.x); break;
+      case 'dash': this.play([{ s: `scuff_${this.floor}` }, { s: 'whooshM', g: 0.45, rate: 1.1 }], e.x, { g: 0.18 * this.weight(e.who), key: `dash${e.who}`, gap: 0.12 }); this.cloth(e.who, e.x, 0.22); break;
+      case 'knockdown': {
+        const s = this.sides[e.who], h = clamp01(s.top / 2.6);
+        this.play([{ s: `fall_${this.floor}`, rate: 1.06 - 0.12 * (s.mass - 1) }, ...this.gear(e.who, 0.45), ...(h > 0.5 ? [{ s: 'sub' as const, g: 0.35 }] : [])], e.x, { g: (0.6 + 0.35 * h) * this.weight(e.who), room: 0.3, rank: 3, key: `floor${e.who}`, gap: 0.12 });
+        this.cloth(e.who, e.x, 0.35); this.people(h > 0.6 ? 'cheer' : 'ooh', 0.6, 2.5); break;
+      }
+      case 'finale': this.play('hush', null, { g: 0.55, room: 0.4, rank: 4 }); break;
+      case 'fight': this.crowd = 0.9; this.people('cheer', 0.9, 1, 3); break;
+      case 'ko': this.crowd = 1; if (st.phase === 'ko' && st.roundWinner >= 0) this.placeAnswers(1); break;
+      case 'matchEnd': this.crowd = 1; this.people('roar', 0.9, 3, 4); this.people('applause', 0.7, 3, 3); break;
+      default: break;
+    }
+  }
+
+  private metal(side: number) { return this.sides[side].info.costume.armor !== 'none'; }
+  private weight(side: number) { return 0.75 + 0.35 * (this.sides[side].mass - 0.8) / 0.5; }
+  /** What rattles on them when they are thrown about. */
+  private gear(side: number, g: number): Part[] {
+    const c = this.sides[side].info.costume;
+    return c.armor === 'heavy' ? [{ s: 'plate', g, rate: 0.85 }, { s: 'rattle', g: g * 0.7, at: 0.05 }] : c.armor === 'light' ? [{ s: 'rattle', g: g * 0.8 }] : [{ s: 'cloth', g }];
+  }
+  /** Capes, scarves and loose armour follow a sudden move. */
+  private cloth(side: number, x: number, g: number, always = false) {
+    const c = this.sides[side].info.costume, cape = { full: 1, half: 0.7, scarf: 0.55, none: 0 }[c.cape];
+    if (cape) this.play([{ s: 'flap', rate: 1.25 - 0.3 * cape }], x, { g: g * cape, room: 0.12, rank: 0, key: `cloth${side}`, gap: 0.4 });
+    else if (c.armor !== 'none') this.play('rattle', x, { g: g * (c.armor === 'heavy' ? 0.5 : 0.32), room: 0.12, rank: 0, key: `cloth${side}`, gap: 0.4 });
+    else if (always) this.play('cloth', x, { g: g * 0.7, room: 0.1, rank: 0, key: `cloth${side}`, gap: 0.4 });
+  }
+
+  // ------------------------------------------------------------------ contact
+
+  private touchOf(side: number, def: MoveDef | undefined): Touch {
+    const c = this.sides[side].info.costume, anim = def?.anim;
+    if (!anim) return 'fist';
+    if (ARMED[c.weapon]?.has(anim)) return c.weapon === 'knives' ? 'cut' : c.weapon === 'vane' ? 'vane' : anim === 'stab' || anim === 'vanish' ? 'cut' : 'shaft';
+    if (FOOT.has(anim)) return 'foot';
+    if (BONE.has(anim)) return 'bone';
+    return c.weapon === 'stonefists' ? 'stone' : c.armor === 'heavy' ? 'piston' : 'fist';
+  }
+
+  private hit(e: Hit, st: DuelState) {
+    const by = e.by, me = st.fighters[by], him = st.fighters[1 - by], who = this.sides[by], other = this.sides[1 - by];
+    // The blows of a finisher do no damage; the last one has an event of its own.
+    const ending = !e.projectile && !e.blocked && e.damage <= 1 && (me.move === 'finisher' || st.phase === 'finale' || st.phase === 'ko');
+    if (ending && e.heavy) return;
+    const def = e.projectile ? undefined : this.def(by, me.move), each = def ? def.damage / Math.max(1, def.throwStyle ? 1 : def.hitTicks?.length ?? 1) : 0;
+    // Late in a combo the damage shrinks, but the blow is the same blow.
+    const power = ending ? 56 : Math.max(e.damage, (def?.throwStyle ? e.damage : each) * 0.9, e.projectile ? (e.heavy ? 62 : 34) : 0);
+    const flies = !e.blocked && (him.state === 'launched' || him.state === 'wallBounce');
+    const s = clamp01((power - 24) / 76 + (flies ? 0.32 : 0) + (e.counter ? 0.1 : 0) + (e.heavy ? 0.06 : 0));
+    const touch = this.touchOf(by, def), shot = e.projectile ? this.shotHit(e, st) : null;
+    if (!e.projectile) { this.mix.hushVoice(who.air); who.air = null; }
+    else this.landed = { tick: st.tick, x: e.x };
+    if (e.blocked) {
+      const plate = other.info.costume.armor === 'heavy' || other.info.costume.weapon === 'stonefists';
+      const parts: Part[] = [{ s: e.heavy ? 'guardHeavy' : 'guard', rate: 1.08 - 0.2 * s }, { s: plate ? 'guardPlate' : 'cloth', g: 0.5 }];
+      if (shot) parts.push({ ...shot[0], g: (shot[0].g ?? 1) * 0.35, rate: 0.85 }); else parts.push({ s: touch, g: touch === 'fist' ? 0.2 : 0.28, rate: 0.8 });
+      this.play(parts, e.x, { g: 0.26 + 0.17 * s, room: 0.14, rank: 2, key: `block${by}`, gap: 0.04 });
+      return;
+    }
+    const parts: Part[] = [{ s: s < 0.2 ? 'thudS' : s < 0.6 ? 'thudM' : 'thudL', g: 0.72 + 0.28 * s, rate: (1.12 - 0.2 * s) * Math.pow(other.mass, -0.35) }];
+    if (shot) parts.push(...shot); else if (def?.throwStyle && e.heavy) parts.push({ s: 'grab', g: 0.5 }); else parts.push({ s: touch, g: 1.9 - 0.75 * s, rate: 1.08 - 0.16 * s });
+    const c = other.info.costume;
+    parts.push(c.armor === 'heavy' ? { s: 'plate', g: 0.55 + 0.25 * s, rate: 1.05 - 0.15 * s } : c.armor === 'light' ? { s: 'scales', g: 0.32 + 0.16 * s } : { s: 'cloth', g: 0.5 });
+    if (s >= 0.42) parts.push({ s: 'sub', g: 0.95 * s - 0.2 });
+    if (s >= 0.45) parts.push({ s: 'crunch', g: 0.8 * s - 0.05 });
+    if (flies && !def?.throwStyle) parts.push({ s: 'whooshL', g: 0.3, at: 0.07 });
+    if (e.counter) parts.push({ s: 'counter', g: 0.85 });
+    this.play(parts, e.x, { g: LOUD.least + (LOUD.most - LOUD.least) * Math.pow(s, 1.5), room: 0.12 + 0.3 * s, rank: s > 0.55 ? 4 : 3, key: `hit${by}`, gap: 0.03 });
+    if (s > 0.45) this.mix.duck(2 + 4 * s, 0.05 + 0.12 * s, 0.35);
+    this.thrill(0.03 + 0.22 * s);
+    if (s > 0.6 || e.counter) this.people('ooh', 0.35 + 0.45 * s, 2.6);
+    if (me.combo >= 5 && me.combo % 3 === 2) this.people('cheer', Math.min(1, 0.4 + me.combo * 0.05), 1.6);
+  }
+
+  /** Where and when a shot last struck somebody: what is left of it then breaks without a second bang. */
+  private landed = { tick: -9, x: 0 };
+
+  /** What a hit from afar sounds like, from whatever is there to have made it. */
+  private shotHit(e: Hit, st: DuelState): Part[] {
+    for (const p of st.props) {
+      if (p.state === 'active' && Math.abs(p.x - e.x) < p.reach + 0.8) return p.skin === 'steamvent' ? [{ s: 'sizzle', g: 0.4, rate: 0.7 }] : [{ s: 'zap', g: 0.7 }];
+      if (p.state === 'broken' && p.ticks <= 1 && Math.abs(p.x - e.x) < 2.4) return [{ s: 'crunch', g: 0.4 }];
+    }
+    const f = st.fighters[e.by], him = st.fighters[1 - e.by];
+    switch (this.sides[e.by].info.id) {
+      case 'helia': return [{ s: 'sizzle', g: 0.75 }];
+      case 'thunderhead': return [{ s: 'zap', g: 0.9 }];
+      case 'zephyra': return [{ s: 'cut' }];
+      case 'ramjack': return e.heavy ? [{ s: 'burstS', g: 0.6 }] : [{ s: 'burstS', g: 0.5, rate: 1.25 }];
+      case 'tessel': return him.state === 'pulled' ? [{ s: 'tileHit', g: 0.6 }, { s: 'reel', g: 0.7, at: 0.04 }] : f.move === 'crownArt' || e.heavy ? [{ s: 'tileHit' }, { s: 'zap', g: 0.4 }] : [{ s: 'tileHit', g: 0.9 }];
+      default: return [{ s: 'stone' }];
+    }
+  }
+
+  /** The biggest sound of the match. */
+  private lastBlow(x: number) {
+    this.ended = this.tick;
+    this.hush(false);
+    this.play([{ s: 'final' }, { s: 'thudL', rate: 0.85 }, { s: 'counter', g: 0.4, rate: 0.8 }, { s: 'sub', g: 0.9, rate: 0.85 }, { s: 'crunch', g: 0.6, rate: 0.8 }], x * 0.5, { g: LOUD.last, room: 0.55, rank: 5, loose: 0 });
+    this.mix.duck(12, 0.7, 1.6);
+    this.crowd = 1; this.people('roar', 1, 2, 5); this.placeAnswers(1.2);
+  }
+
+  // -------------------------------------------------------- limbs and weapons
+
+  private swing(side: 0 | 1, slot: MoveSlot, st: DuelState) {
+    const s = this.sides[side], def = this.def(side, slot), f = st.fighters[side];
+    s.cues = []; s.air = null;
+    if (!def || def.throwStyle) { if (def) this.play([{ s: 'whooshS', rate: 0.8 }], f.x, { g: 0.2, rank: 0 }); return; }
+    const t = this.touchOf(side, def), hits = def.hitTicks ?? [def.startup], each = def.damage / hits.length, w = clamp01((each - 24) / 50 + (def.startup - 5) / 40);
+    if (slot !== 'finisher' && /special|crown/.test(slot) && def.projectile && def.anim !== 'toss') return; // the shot has its own sound
+    // By reach and mass: hands are short and high, feet longer and lower, a blade hisses, a pole hums.
+    const [name, peak]: [SoundName, number] = t === 'cut' ? (s.info.costume.weapon === 'spear' ? ['spear', 0.13] : ['hiss', 0.09]) : t === 'shaft' ? ['spear', 0.13] : t === 'vane' ? ['hum', 0.25]
+      : w > 0.8 || slot === 'finisher' ? ['whooshL', 0.24] : t === 'foot' ? ['whooshKick', 0.155] : w > 0.4 ? ['whooshM', 0.135] : ['whooshS', 0.075];
+    hits.forEach((at, i) => this.at(side, slot, Math.max(0, at - Math.round((peak * 60) / (1.2 - 0.35 * w))), () => {
+      const x = this.lastX(side), many = hits.length > 3 ? 0.7 : 1;
+      s.air = this.play([{ s: name, rate: (1.2 - 0.35 * w) * (i % 2 ? 1.08 : 1) }], x, { g: (0.14 + 0.2 * w) * many, room: 0.1, rank: 1, key: `air${side}`, gap: 0.045 });
+      if (w > 0.45) this.cloth(side, x, 0.12 + 0.2 * w);
+      if (s.info.build === 'machine' && t === 'piston') this.play('servo', x, { g: 0.1 + 0.16 * w, room: 0.1, rank: 0, key: `servo${side}`, gap: 0.2 });
+    }));
+    // A big one is driven off the floor: the front foot comes down as it lands.
+    if (w > 0.4 && f.y <= 0 && t !== 'foot') this.at(side, slot, Math.max(1, def.startup - 3), () => { if (this.sides[side].top <= 0) this.play([{ s: `land_${this.floor}`, rate: 1.1 }], this.lastX(side), { g: (0.16 + 0.2 * w) * this.weight(side), room: 0.12, rank: 0, key: `step${side}`, gap: 0.09 }); });
+  }
+  /** Play something once `slot` has got to this tick. */
+  private at(side: number, slot: MoveSlot, at: number, go: () => void) { this.sides[side].cues.push({ slot, at, go, on: false, wait: 0 }); }
+  private lastX(side: number) { const x = this.sides[side].x; return Number.isFinite(x) ? x : 0; }
+
+  private special(side: 0 | 1, slot: 'special1' | 'special2', st: DuelState) {
+    const id = this.sides[side].info.id, x = st.fighters[side].x, up = (parts: Part[], g: number, room = 0.25) => this.play(parts, x, { g, room, rank: 2, key: `sp${side}`, gap: 0.1 });
+    if (slot === 'special1') switch (id) {
+      case 'ironroot': up([{ s: 'rumble' }], 0.6); break;
+      case 'zephyra': up([{ s: 'gather', rate: 1.6 }], 0.25); break;
+      case 'helia': up([{ s: 'beamUp', rate: 1.3 }], 0.55); break;
+      case 'foldwalker': up([{ s: 'gather', rate: 1.6 }], 0.45); break;
+      case 'tessel': up([{ s: 'arm', rate: 1.15 }], 0.4); break;
+      case 'ramjack': up([{ s: 'arm', rate: 1.35 }, { s: 'servo', g: 0.4 }], 0.5); break;
+      case 'thunderhead': up([{ s: 'vane', g: 0.35, rate: 1.2 }, { s: 'gather', g: 0.7, rate: 0.9 }], 0.55, 0.4); break;
+    } else switch (id) {
+      case 'ironroot': up([{ s: 'rumble', rate: 1.25 }, { s: `scuff_${this.floor}`, g: 0.7 }], 0.6); break;
+      case 'zephyra': up([{ s: 'whooshL', rate: 1.3 }, { s: 'flap', g: 0.5 }], 0.45); break;
+      case 'helia': up([{ s: 'rise' }], 0.65, 0.35); break;
+      case 'foldwalker': up([{ s: 'fold' }], 0.6, 0.35); break;
+      case 'tessel': up([{ s: 'arm', g: 0.6 }, { s: 'tileUp', g: 0.8, at: 0.06 }], 0.45); break;
+      case 'ramjack': up([{ s: 'servo' }, { s: 'puff', g: 0.5, rate: 1.3 }], 0.5); break;
+      case 'thunderhead': up([{ s: 'vane', g: 0.4, rate: 0.85 }, { s: `scuff_${this.floor}`, g: 0.6 }, { s: 'charge', g: 0.5, at: 0.1 }], 0.55, 0.35); break;
+    }
+  }
+
+  /** Something leaves a hand, a shoulder or the ground. */
+  private shot(owner: 0 | 1, kind: ProjectileKind, x: number, st: DuelState) {
+    const crown = st.fighters[owner].move === 'crownArt' || st.projectiles.some((p) => p.owner === owner && p.kind === 'storm');
+    const go = (parts: Part[], g: number, room = 0.25, rank = 3) => this.play(parts, x, { g, room, rank, key: `shot-${kind}${owner}`, gap: 0.05 });
+    switch (kind) {
+      case 'boulder': go([{ s: 'dropping', rate: crown ? 0.8 : 1.05 }], crown ? 0.7 : 0.5); break;
+      case 'spike': go([{ s: 'spike' }], 0.6); break;
+      case 'knife': go([{ s: 'knife' }], 0.35); break;
+      case 'beam': go([{ s: 'beamOut', rate: crown ? 0.75 : 1 }], crown ? 0.9 : 0.65, 0.35); if (crown) this.mix.duck(4, 1, 0.6); break;
+      case 'tether': go([{ s: 'tether' }], 0.6); break;
+      case 'swarm': go([{ s: 'tileUp' }], 0.4); break;
+      case 'hive': go([{ s: 'tileUp', rate: 0.7 }, { s: 'whooshL', g: 0.7 }], 0.8, 0.35); break;
+      case 'blast': go([{ s: 'cannon' }], 0.7, 0.35); break;
+      case 'rocket': go([{ s: 'launch' }], 0.45); break;
+      // The mark hums for exactly as long as it takes to be struck (40 ticks; 28 in the storm).
+      case 'bolt': go([{ s: 'charge', rate: crown ? 1.43 : 1 }], crown ? 0.34 : 0.48); break;
+      case 'storm': go([{ s: 'farThunder' }, { s: 'whooshL', g: 0.4, rate: 0.6 }], 0.8, 0.4); break;
+    }
+  }
+
+  /** … and comes down. */
+  private impact(kind: ProjectileKind, x: number) {
+    const on = Math.abs(x - this.landed.x) < 1.6 && this.tick - this.landed.tick < 4;
+    const go = (parts: Part[], g: number, room = 0.35, rank = 3, gap = 0.05) => this.play(parts, x, { g, room, rank, key: `imp-${kind}`, gap });
+    switch (kind) {
+      case 'boulder': go([{ s: 'boulder' }, { s: `land_${this.floor}`, g: 0.5 }], 0.85, 0.4, 4); this.mix.duck(4, 0.15, 0.5); this.thrill(0.15); break;
+      case 'spike': go([{ s: 'crumble' }], 0.28); break;
+      case 'knife': if (!on) go([{ s: 'ting' }], 0.35); break;
+      case 'blast': if (!on) go([{ s: 'burstS', rate: 1.2 }], 0.45); break;
+      case 'rocket': go([{ s: 'burstS' }], on ? 0.45 : 0.6); break;
+      case 'bolt': go([{ s: 'bolt' }, { s: 'sub', g: 0.5 }], 0.9, 0.45, 4); this.mix.duck(4, 0.2, 0.6); this.thrill(0.15); break;
+      default: break;
+    }
+  }
+
+  // ------------------------------------------------------------------- floors
+
+  private step(side: number, x: number, g: number) {
+    const s = this.sides[side], c = s.info.costume, heavy = c.boots === 'heavy';
+    const parts: Part[] = [{ s: `step_${this.floor}`, rate: (heavy ? 0.86 : 1.02) * Math.pow(s.mass, -0.25) }];
+    if (c.armor === 'heavy') parts.push({ s: 'rattle', g: 0.2 }); else if (c.weapon === 'vane') parts.push({ s: 'rattle', g: 0.1 });
+    this.play(parts, x, { g: g * this.weight(side) * (heavy ? 1.25 : 1), room: 0.12, rank: 0, key: `step${side}`, gap: 0.09, loose: 1.6 });
+  }
+
+  private land(side: number, x: number) {
+    const s = this.sides[side], h = clamp01(s.top / 2.8);
+    this.play([{ s: `land_${this.floor}`, rate: (1.08 - 0.16 * h) * Math.pow(s.mass, -0.25) }, ...(h > 0.45 ? [{ s: 'thudS' as const, g: 0.35 * h, rate: 0.75 }] : []), ...(this.metal(side) ? this.gear(side, 0.22) : [])], x, { g: (0.26 + 0.34 * h) * this.weight(side), room: 0.16, rank: 1, key: `land${side}`, gap: 0.12 });
+    this.cloth(side, x, 0.2 + 0.2 * h);
+  }
+
+  /** A stage without a crowd has its own way of answering a knockout. */
+  private placeAnswers(g: number) {
+    if (this.stage === 3) { this.people('roar', 0.9 * g, 3, 4); this.people('applause', 0.5, 4, 2); }
+    else this.mix.play([{ s: this.stage === 0 ? 'farThunder' : this.stage === 1 ? 'collapse' : 'groan', at: 0.35 }], { g: 0.55 * g, room: 0.3, rank: 3, key: 'place', gap: 3 });
+  }
+
+  // -------------------------------------------------------------------- state
+
+  private tick = 0; private ended = -999;
+
+  /** `heat`: 0 calm, 1 tense, 2 climax. `paused`: the fight stands still behind the menu. */
+  frame(st: DuelState, dt: number, heat: number, paused = false) {
+    if (paused !== this.paused) { this.paused = paused; this.hidden(); }
+    if (paused || document.hidden) return;
+    this.tick = st.tick;
+    this.heat += (heat - this.heat) * (1 - Math.exp(-dt * 0.9));
+    this.crowd = Math.max(0, this.crowd - dt * 0.22);
+    this.hush(st.phase === 'finale');
+    for (const i of [0, 1] as const) this.follow(i, st, st.fighters[i], dt);
+    this.lasting(st);
+    this.countdowns(st, dt);
+    this.nowAndThen(dt);
+    const h = clamp01(this.heat / 2), [base, hot] = BED[this.stage] ?? BED[3];
+    if (this.stage === 3) this.mix.frame(base * (1 - 0.35 * this.crowd), hot * Math.max(h * 0.55, this.crowd));
+    else this.mix.frame(base * (1 - 0.3 * h), hot * h);
+  }
+
+  /** The finale's silence: the music goes dull and far, the place holds its breath. */
+  private hush(on: boolean) {
+    if (on === this.dull) return;
+    this.dull = on;
+    this.audio.muffleMusic(on ? 1 : 0, on ? 0.5 : 0.25);
+    // (the lid alone leaves the bass, which is most of the music's weight; the finale is over long before a minute is)
+    this.audio.duckMusic(on ? 10 : 0, on ? 60 : 0, 0.4);
+    this.mix.hush(on ? 0.12 : 1);
+    if (on) this.crowd = 0;
+  }
+
+  private follow(i: 0 | 1, st: DuelState, f: FighterState, dt: number) {
+    const s = this.sides[i], moved = Number.isFinite(s.x) ? f.x - s.x : 0, was = s.state;
+    s.x = f.x; s.state = f.state;
+    // How far they fall: the highest point since they left the floor.
+    if (f.y > 0.02) s.top = Math.max(s.top, f.y); else if (was === f.state) s.top = 0;
+    // ---- the parts of a move
+    for (let k = 0; k < s.cues.length; k++) {
+      const c = s.cues[k];
+      // (a corrected state can be a little behind the news of the move)
+      if (f.state !== 'attack' || f.move !== c.slot) { if (++c.wait > (c.on ? 2 : 6)) s.cues.splice(k--, 1); continue; }
+      c.on = true; c.wait = 0;
+      if (f.stateTicks < c.at) continue;
+      s.cues.splice(k--, 1);
+      if (f.stateTicks < c.at + 8) c.go(); // (else the news of it came too late)
+    }
+    if (st.hitstop > 0) return;
+    // ---- footsteps: one for every half turn of the legs, which cover more ground the faster they go
+    const v = Math.abs(f.vx), size = s.info.costume.height, afoot = f.y <= 0 && (f.state === 'walk' || f.state === 'dash' || f.state === 'backdash');
+    if (afoot && Math.abs(moved) < 1) {
+      if (f.state === 'walk') {
+        const run = clamp01((v / size - 1) / 4.2), half = (size * (1.3 + 3.6 * run)) / 2;
+        if (was !== 'walk') s.gone = half * 0.55;
+        s.gone += Math.abs(moved);
+        if (s.gone >= half) { s.gone %= half; this.step(i, f.x, 0.2 + 0.12 * run); }
+      } else { s.gone += Math.abs(moved); if (s.gone > 1.35 * size) { s.gone = 0; this.step(i, f.x, 0.34); } }
+    }
+    if (f.state === 'getup' && was === 'down') { this.cloth(i, f.x, 0.3, true); this.step(i, f.x, 0.25); }
+    if (f.state === 'stagger' || (f.state === 'dazed' && f.stateTicks > 6)) { s.gone += dt; if (s.gone > (f.state === 'dazed' ? 1.15 : 0.23)) { s.gone = 0; this.step(i, f.x, f.state === 'dazed' ? 0.22 : 0.3); } }
+    // ---- sliding: on the back after a fall, on the feet when driven back
+    const lying = f.state === 'down' || f.state === 'ko', shoved = f.state === 'hit' || f.state === 'block' || f.state === 'crouchBlock';
+    if (f.y <= 0 && v > (lying ? 0.7 : 3.2) && (lying || shoved)) this.mix.keep(`slide${i}`, `slide_${this.floor}`, { g: clamp01(v / 9) * (lying ? 0.4 : 0.22) * this.weight(i), rate: 0.8 + v * 0.035, pan: this.pan(f.x, 0), room: 0.12 });
+    if (f.state === 'hover') this.mix.keep(`hover${i}`, 'hover', { g: 0.2, pan: this.pan(f.x, f.y), room: 0.2 });
+  }
+
+  /** What goes on for a while: beams, swarms, storms, rockets in the air, things rolling, two fighters locked together. */
+  private lasting(st: DuelState) {
+    const kinds: Partial<Record<ProjectileKind, Projectile[]>> = {};
+    for (const p of st.projectiles) (kinds[p.kind] ??= []).push(p);
+    const keep = (kind: ProjectileKind, name: SoundName, g: number, rate = 1) => {
+      for (const o of [0, 1] as const) {
+        const all = kinds[kind]?.filter((p) => p.owner === o);
+        if (all?.length) this.mix.keep(`${kind}${o}`, name, { g: g * Math.min(1.5, Math.sqrt(all.length)), rate, pan: this.pan(all.reduce((n, p) => n + p.x + (kind === 'beam' ? Math.sign(p.vx) * p.size * 0.5 : 0), 0) / all.length, 1), room: 0.25 });
+      }
+    };
+    const crown = (o: number) => st.fighters[o].move === 'crownArt';
+    if (kinds.beam) keep('beam', 'beam', kinds.beam.some((p) => crown(p.owner)) ? 0.85 : 0.6, kinds.beam.some((p) => crown(p.owner)) ? 0.75 : 1);
+    if (kinds.swarm) keep('swarm', 'tiles', 0.28);
+    if (kinds.hive) keep('hive', 'tiles', 0.65, 0.7);
+    if (kinds.rocket) keep('rocket', 'rocket', 0.26);
+    if (kinds.storm) keep('storm', 'storm', 0.6);
+    if (kinds.blast) keep('blast', 'rocket', 0.22, 1.3);
+    for (const p of st.props) if (p.kind === 'explosive' && p.state === 'flying' && Math.abs(p.vx) > 0.4) this.mix.keep(`roll${p.id}`, 'roll', { g: 0.12 + 0.35 * clamp01(Math.abs(p.vx) / 12), rate: 0.7 + Math.abs(p.vx) * 0.045, pan: this.pan(p.x, 0), room: 0.2 });
+    if (st.clashTicks > 0) this.mix.keep('clash', 'grind', { g: 0.45 + 0.35 * Math.abs(st.clash), rate: 0.9 + 0.5 * (1 - Math.min(1, st.clashTicks / PROP_TIMES.clash)), pan: this.pan((st.fighters[0].x + st.fighters[1].x) / 2), room: 0.3 });
+  }
+
+  /** Shoves in a clash, fuses that spit faster, hazards that count down, and the heartbeat of the finale. */
+  private countdowns(st: DuelState, dt: number) {
+    this.shoveAt -= dt;
+    if (st.clashTicks <= 0) this.shoved = 0;
+    else if (Math.abs(st.clash - this.shoved) > 0.035 && this.shoveAt <= 0) {
+      this.shoved = st.clash; this.shoveAt = 0.13;
+      this.play('shove', (st.fighters[0].x + st.fighters[1].x) / 2, { g: 0.5, rank: 2 });
+    }
+    for (const p of st.props) {
+      const n = p.kind === 'explosive' && p.state === 'flying' ? Math.floor(7 * Math.pow(p.ticks / PROP_TIMES.fuse, 1.6)) : p.state === 'warning' ? 100 + Math.floor((p.ticks / PROP_TIMES.warning) * 4) : -1, was = this.beeped.get(p.id) ?? -1;
+      if (n === was) continue;
+      this.beeped.set(p.id, n);
+      if (n > 100 && n > was) this.play([{ s: 'pip', rate: 0.75 + (n - 100) * 0.12 }], this.twin(st, p.id) ? null : p.x, { g: 0.3, room: 0.15, rank: 3, loose: 0, key: 'pip', gap: 0.1 });
+      else if (n >= 0 && n < 100 && n > was) this.play([{ s: 'fuse', rate: 0.9 + n * 0.05 }], p.x, { g: 0.3, room: 0.12, rank: 2, key: `fuse${p.id}`, gap: 0.05 });
+    }
+    const waiting = st.phase === 'finale' && st.fighters.some((f) => f.state === 'dazed') && !st.fighters.some((f) => f.state === 'attack' && f.move === 'finisher');
+    if (!waiting) { this.beat = 0.5; return; }
+    this.beat -= dt;
+    if (this.beat <= 0) { this.beat = 0.98; this.play('heart', null, { g: 0.55, room: 0.25, rank: 4, loose: 0.3 }); }
+  }
+
+  /** The place itself, every few seconds. */
+  private nowAndThen(dt: number) {
+    if ((this.rustle -= dt) > 0 || this.dull) return;
+    const r = Math.random(), hot = this.heat > 0.7, pan = Math.random() * 1.6 - 0.8;
+    const [s, g, wait]: [Reaction | SoundName, number, number] =
+      this.stage === 0 ? (hot && r < 0.35 ? ['farThunder', 0.3, 6] : r < 0.12 ? ['train', 0.16, 16] : ['drip', 0.12, 1.6])
+      : this.stage === 1 ? (r < 0.12 ? ['collapse', hot ? 0.3 : 0.18, 9] : ['crackle', 0.14, 1.8])
+      : this.stage === 2 ? (this.heat > 1.5 && r < 0.4 ? ['alarm', 0.12, 5] : r < 0.55 ? ['puff', hot ? 0.16 : 0.1, 3.5] : ['groan', 0.14, 7])
+      : r < 0.7 ? ['applause', hot ? 0.24 : 0.12, 7] : ['cheer', hot ? 0.2 : 0.1, 6];
+    this.rustle = wait * (0.6 + Math.random() * 0.9);
+    this.mix.play([{ s }], { g, pan, room: 0.3, rank: 0, loose: 2 });
+  }
+
+  // -------------------------------------------------------------- the announcer
+
+  /** Moments of the match that game.ts announces. */
+  cue(what: 'bell' | 'fight' | 'ko' | 'timeUp' | 'win' | 'thunder' | 'storm' | 'vane' | 'swish') {
+    const go = (parts: Part[], g: number, room = 0.35) => this.play(parts, null, { g, room, rank: 4, loose: 0.3 });
+    switch (what) {
+      case 'bell': go([{ s: 'bell' }], 0.5); break;
+      case 'fight': go([{ s: 'go' }], 0.8); break;
+      // (the last blow of the match has said it already)
+      case 'ko': if (Math.abs(this.tick - this.ended) < 90) break; go([{ s: 'ko' }], 0.85, 0.45); this.mix.duck(6, 0.3, 0.8); break;
+      case 'timeUp': go([{ s: 'over' }], 0.4, 0.5); break;
+      case 'win': go([{ s: 'stomp', rate: 0.8 }], 0.6); this.people('applause', 0.8, 2, 3); break;
+      case 'thunder': go([{ s: 'bolt' }], 0.6, 0.4); break;
+      case 'storm': go([{ s: 'farThunder' }], 0.55, 0.3); break;
+      case 'vane': go([{ s: 'vane', rate: 0.7 }, { s: 'bolt', g: 0.7 }], 0.6, 0.45); break;
+      case 'swish': go([{ s: 'whooshL' }], 0.45, 0.2); break;
+    }
+  }
+}
+
+/** Loudness of the lightest blow, the heaviest, and the one that ends the match. */
+const LOUD = { least: 0.5, most: 1, last: 2.2 };

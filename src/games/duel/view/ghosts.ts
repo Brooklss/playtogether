@@ -1,6 +1,6 @@
 /**
- * Afterimages: a hero's body as it stood a moment ago, drawn as a thin shell
- * of light that fades. Used when somebody slips through an attack.
+ * Afterimages: a hero's body as it stood a moment ago, a smear of light that
+ * fades like movement in a long exposure. Used when somebody slips through an attack.
  *
  * Each ghost shares the hero's geometry and keeps its own frozen copy of the
  * bones, so taking one only copies numbers. All are made up front.
@@ -90,7 +90,7 @@ export class Ghosts {
       if (g.life <= 0) continue;
       g.life -= dt;
       const k = Math.max(0, g.life / LIFE);
-      g.mat.uniforms.uK.value = k * k * 1.3;
+      g.mat.uniforms.uK.value = k * k * 0.3;
       if (g.life <= 0) for (const p of g.parts) p.visible = false;
     }
   }

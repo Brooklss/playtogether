@@ -1,7 +1,7 @@
 /**
  * Thunderhead's storm-vane forms: the keys of every strike he throws with the
- * polearm, and the ones that run on the simulation's clock (the vault of Storm
- * Leap, the kick off the planted shaft, the two summonings).
+ * polearm, and the ones that run on the simulation's clock (the glow of the storm,
+ * the shaft shaking under Call Down, where the butt stands in Storm Leap).
  *
  * The shaft lies through the right fist (`spP` pitch, `spW` yaw towards his
  * left, `slide` how far it is pushed through); the left hand follows it at
@@ -11,7 +11,7 @@
  */
 import type { MoveSlot } from '../sim/types';
 import type { AnimInfo } from './poses';
-import { P, lerpPose, type Pose, type PoseSpec } from './rig';
+import { P, type Pose, type PoseSpec } from './rig';
 
 export type StormKey = 'butt' | 'buttLow' | 'arc' | 'arcback' | 'scoop' | 'crossram' | 'vaultkick' | 'polevault' | 'shaftArc' | 'shaftChop' | 'chopAir' | 'sweep' | 'airkick' | 'summon' | 'crown';
 /** Load, impact, carry-through; `on` says which body it is laid over. */
@@ -102,45 +102,22 @@ export function stormKeys(py: number, cy: number, lead: number, rear: number): R
   };
 }
 
-const TAU = Math.PI * 2;
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const ease = (t: number) => { const u = clamp01(t); return u * u * (3 - 2 * u); };
-
-/** The way up of Storm Leap: running it down, set in the floor, hanging off it, and round over the top of it. */
-export interface VaultPoses { set: PoseSpec; hang: PoseSpec; over: PoseSpec }
-export const vaultPoses = (py: number, lead: number, rear: number): VaultPoses => ({
-  set: { px: 0.16, py: py - 0.12, pelY: -0.35, chY: 0, spX: 0.42, aRx: 1.35, aRz: 0.2, eR: 0.8, spP: 2.2, spW: 0, slide: -0.5, grL: 1, grD: 0.26, fl: [lead + 0.2, 0], fr: [rear - 0.04, 0.05] },
-  hang: { px: 0, py: 0, tumble: -0.35, pelY: -0.2, chY: 0, spX: 0.05, hdX: 0.2, aRx: 1.5, aRz: 0.25, eR: 0.75, spP: 1.8, spW: 0, slide: -0.6, grL: 1, grD: 0.22, fl: undefined, fr: undefined, tLx: 1.7, tLz: 0.08, kL: 1.5, fL: 0.3, tRx: 0.5, tRz: 0.08, kR: 1.2, fR: 0.6 },
-  over: { px: 0, py: 0.05, tumble: 0.95, pelY: -0.5, chY: 0.1, spX: 0.15, hdX: -0.5, aRx: 0.75, aRz: 0.35, eR: 0.35, spP: 2.2, spW: 0, slide: -0.75, grL: 1, grD: 0.2, fl: undefined, fr: undefined, tLx: 1.2, tLz: 0.35, kL: 1.3, fL: 0.5, tRx: 0.35, tRz: 0.45, kR: 0.7, fR: 0.8 },
-});
 
 /** Ticks of Storm Leap at which the shaft is set in the floor, and leaves it (sim/moves.ts: `lift`). */
 const SET = 8, FREE = 22;
 /** Metres in front of him at which the butt goes in. */
 const PLANT = 0.85;
 
-/** Storm Leap up to the moment the vane is swung back for the blow. `fwd` is his speed forwards. */
-export function vault(out: Pose, v: { set: Pose; hang: Pose; over: Pose }, from: Pose, load: Pose, t: number, fwd: number, info: AnimInfo) {
-  if (t > 28) return;
-  if (t < SET) lerpPose(out, from, v.set, ease(t / (SET - 1)));
-  else if (t < 14) lerpPose(out, v.set, v.hang, ease((t - SET) / 5));
-  else if (t < FREE) lerpPose(out, v.hang, v.over, ease((t - 14) / 7));
-  else lerpPose(out, v.over, load, ease((t - FREE) / 6));
-  const w = ease((t - 4) / 4) * (1 - ease((t - FREE) / 2));
-  info.plantW = w; info.plantZ = PLANT - Math.max(0, fwd) * Math.max(0, t - SET) / 60;
-  info.look = t < 12 || t > 24 ? 0.7 : 0.35; info.rate = 60; info.planted = t < SET;
+/** Storm Leap: the butt stands where it went in while he goes up and past it. `fwd` is his speed forwards. */
+export function vault(t: number, fwd: number, info: AnimInfo) {
+  info.plantW = ease((t - 4) / 4) * (1 - ease((t - FREE) / 2)); info.plantZ = PLANT - Math.max(0, fwd) * Math.max(0, t - SET) / 60;
 }
 
 /** What is added to the plain keys on the simulation's clock. `y` = ticks since the move could first hit. */
 export function storm(out: Pose, anim: string, slot: MoveSlot, tick: number, s: number, act: number, info: AnimInfo, time: number) {
   switch (anim) {
-    case 'vaultkick': {
-      // The butt goes in as he drops, and stays there until his feet are back under him.
-      const len = s + act;
-      info.plantW = ease((tick - s * 0.35) / 6) * (1 - ease((tick - len - 5) / 6)); info.plantZ = 0.62;
-      info.look = 0.6;
-      break;
-    }
     case 'summon': {
       const on = ease((tick - s + 5) / 5) * (1 - ease((tick - s - act - 8) / 8));
       out[P.spW] += on * 0.07 * Math.sin(time * 38); out[P.spP] += on * 0.035 * Math.sin(time * 47); out[P.aRx] += on * 0.03 * Math.sin(time * 41);
@@ -148,13 +125,7 @@ export function storm(out: Pose, anim: string, slot: MoveSlot, tick: number, s: 
       break;
     }
     case 'crown': {
-      if (tick < s - 5) {
-        // two whole turns overhead, from hand to hand
-        const u = clamp01((tick - 3) / (s - 8));
-        out[P.spW] = -2 * TAU * u * (0.4 + 0.6 * u); out[P.spP] = out[P.spP] * (1 - ease(tick / 5)) + 0.1 * Math.sin(u * 14);
-      } else out[P.spW] = 0;
-      info.plantW = ease((tick - s + 4) / 3) * (1 - ease((tick - s - act - 6) / 7)); info.plantZ = 0.42;
-      info.lookX = -0.5; info.glow = 0.8 + 0.8 * ease((tick - s + 6) / 6);
+      info.glow = 0.8 + 0.8 * ease((tick - s + 6) / 6);
       break;
     }
     case 'arcback': info.glow = slot === 'light3' ? 1.1 * ease((tick - s + 4) / 4) * (1 - ease((tick - s - act) / 8)) : 0; break;

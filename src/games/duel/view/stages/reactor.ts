@@ -1,15 +1,16 @@
 /**
- * Reactor Core: the containment hall under Halden. A column of light in three
- * counter-turning rings; arms and a crane that go on working around the fight;
- * falls of coolant; a blast door with a second chamber behind it.
- *   calm    teal, humming, everything in its rhythm
+ * Reactor Core: the containment hall under Halden, on the night shift. Behind
+ * a railing stands the column, blue light in thick glass, and three steel
+ * rings that turn round it; arms and a crane go on working around the fight;
+ * coolant falls into its basin; a blast door has a second chamber behind it.
+ *   calm    work lights, a hum, everything in its rhythm
  *   tense   amber warnings, rings faster, steam from the joints
- *   climax  red alarm: strobes, the blast door jams open, lightning over the ceiling
+ *   climax  the lights fail and the red alarm takes over; the door jams open
  */
 import * as THREE from 'three';
 import type { RenderCore } from '../../../../platform/render/renderCore';
 import type { ArenaFrame, ArenaLook, Cast, Cue } from '../arena';
-import { BLINK, along, haze, markStrip, panels, plumes, type Beacon, type Panel, type Plumes } from '../scenery';
+import { haze, markStrip, panels, plumes, type Beacon, type Panel, type Plumes } from '../scenery';
 import { CELL, rng } from '../sprites';
 import { SetKit, tex, type Bake, type Lamp, type Paint } from '../stagekit';
 import { Base, BURST, C, FALL_SPARK, FAR_SPARK, GLASS, JET, P, Parts, SIDES, STEAM, WALL, between, finish, step01, times } from './base';
@@ -22,16 +23,17 @@ const PIPES: [number, number, number][] = [[-7.6, 1.1, -6.6], [7.7, 1.1, -6.6], 
 
 export class Reactor extends Base {
   look: ArenaLook = {
-    keyDir: new THREE.Vector3(0.4, -0.8, -0.6), keyColor: '#dffcff', keyIntensity: 2.3,
-    sky: '#5fb8c8', ground: '#1f6a5a', hemiIntensity: 1.0,
-    rimDir: new THREE.Vector3(0.1, -0.2, 1), rimColor: '#35ffd0', rimIntensity: 3.6,
-    edge: '#5fffe0', edgeStrength: 0.8, background: '#041014',
-    env: ['#1a3a44', '#2ce0c0', '#0c2420'], finish: finish({ warmth: -0.06, bloom: 0.6 }), exposure: 1.05, dust: '#7a9a98', spark: '#c8fff0', hot: { rim: '#ff4028', edge: '#ff7a5c' },
+    keyDir: new THREE.Vector3(0.95, -1.0, -0.42), keyColor: '#ffeccc', keyIntensity: 5.4,
+    sky: '#9aa8b0', ground: '#3a3a38', hemiIntensity: 0.08,
+    rimDir: new THREE.Vector3(-0.8, -0.35, 0.75), rimColor: '#7cc0ff', rimIntensity: 10,
+    edge: '#cfe4f0', edgeStrength: 0.05, background: '#050607',
+    place: 'autoshop_01', grade: { turn: 0.1, sat: 0.8, sky: '#f4f8ff', ground: '#24262a', contrast: 1.5, max: 30 }, envK: 0.13,
+    finish: finish({ warmth: -0.01 }), exposure: 1.15, pool: 0.75, dust: '#74787a', spark: '#ffe0b0', hot: { rim: '#ff5a40', edge: '#ff9a80' },
     intro: { from: [8, 8.5, 6], at: [-3, 3, -14] },
   };
   private parts = new Parts(PARTS);
-  private teal = C('#38ffd2'); private red = C('#ff3018'); private amber = C('#ff9a20'); private core2 = C('#38ffd2'); private arc = C('#b0fff0'); private steam = C('#7fb8b4'); private weld = C('#ffd8a0');
-  private colour = { value: C('#38ffd2') }; private surge = { value: 0 };
+  private teal = C('#4aa8ff'); private red = C('#ff3a20'); private amber = C('#ffa040'); private core2 = C('#4aa8ff'); private arc = C('#cfe4ff'); private steam = C('#6c7478'); private lampB = new THREE.Color(); private weld = C('#ffd8a0');
+  private colour = { value: C('#4aa8ff') }; private surge = { value: 0 };
   private field: THREE.IUniform<number>[] = [{ value: 0 }, { value: 0 }];
   private arcs = [{ t: 0, r: 0 }, { t: 0, r: 0 }];
   private roof = { t: 2, on: 0, x: 0, w: 6, seed: 0 };
@@ -44,86 +46,97 @@ export class Reactor extends Base {
 
   constructor(core: RenderCore, cast: Cast) {
     super(core, cast);
-    const { bin, u, low } = this;
-    this.fog('#0f4a4c', 11, 0.026, '#4a0e10'); u.uHot.value.set('#ff4a30'); u.uHotK.value = 0.72;
-    this.shed = { y: 5.6, z: -3.2, sparks: 14, dust: C('#6a8a88'), spark: C('#ffd890') };
+    const { bin, u, low } = this, place = this.daylight();
+    this.fog('#0a0e13', 7, 0.05, '#180a08'); u.uHot.value.set('#ffe0d8');
+    this.shed = { y: 5.6, z: -3.2, sparks: 10, dust: C('#63686a'), spark: C('#ffd890') };
+    const pend = (x: number, y: number, z: number, k: number, c = '#fff0d8'): Lamp => ({ p: [x, y, z], to: [x, 0, z + 0.6], cone: 36, c, r: 5, k: k * 1.25, size: 0.35, haze: 0.8 });
     const lamps: Lamp[] = [
-      { p: [0, 2, -7.4], c: '#38ffd2', r: 4.4, k: 1.5 }, { p: [0, 7, -8], c: '#38ffd2', r: 5, k: 1.4 }, { p: [-9.3, 4.7, -3.8], c: '#ffb060', r: 2.2, k: 1.4 }, { p: [9.3, 4.7, -3.8], c: '#ffb060', r: 2.2, k: 1.4 },
-      { p: [-12, 6, -12], c: '#8fd8ff', r: 5, k: 1.2 }, { p: [13, 6, -12], c: '#8fd8ff', r: 4, k: 1 }, { p: [-4.4, 0.4, -3], c: '#2ce0c0', r: 1.6, k: 0.9 }, { p: [4.4, 0.4, -3], c: '#2ce0c0', r: 1.6, k: 0.9 }, { p: [DOOR_X, 3, -16], c: '#ffa040', r: 2.6, k: 1.2 }, { p: [DOOR_X, 4, -33], c: '#7a5cff', r: 9, k: 2.4 },
+      pend(-6.2, 6.3, -3.6, 1.5), pend(0, 6.3, -3.6, 1.6), pend(6.2, 6.3, -3.6, 1.5), pend(-2, 7.4, 2.4, 0.8),
+      { p: [0, 3.2, -8.4], c: '#5ab0ff', r: 3.4, k: 1.0, size: 1.2 }, { p: [0, 7.5, -8.4], c: '#5ab0ff', r: 3.6, k: 0.8, size: 1.2 },
+      { p: [-12, 5.6, -11.5], c: '#dcecff', r: 3, k: 0.45 }, { p: [12, 6.8, -11.5], c: '#dcecff', r: 3, k: 0.4 }, { p: [DOOR_X, 4.4, -22], c: '#d8c8a0', r: 4, k: 1.2 }, { p: [DOOR_X, 4, -34], c: '#8fc0ff', r: 6, k: 1.4 },
+      { p: [-10.75, 4.7, -4.2], c: '#fff', r: 4.4, k: 1.2, b: true }, { p: [10.75, 4.7, -4.2], c: '#fff', r: 4.4, k: 1.2, b: true }, { p: [DOOR_X, 6.6, -15.6], c: '#fff', r: 3.6, k: 0.9, b: true }, { p: [-3.5, 6.4, -13], c: '#fff', r: 3.6, k: 0.7, b: true },
     ];
-    const bake: Bake = { sky: '#4a8a98', ground: '#1c6a5c', amb: 0.4, dir: new THREE.Vector3(0.3, -0.8, -0.5), key: '#bfe8ff', keyK: 0.4, lamps };
-    const k = new SetKit(bin, u, this.low), steel = P('#64727c', 'panel'), dark = P('#38444e', 'panel'), warn = P('#d8a020', 'panel'), glowT = (v = 2, p = 0.6): Paint => P('#5fffe0', 'plain', v, p), q = rng(14);
+    const bake: Bake = { place, amb: 0.014, dir: this.look.keyDir, key: '#fff2de', keyK: 0.0, lamps, haze: 0.1 };
+    const k = new SetKit(bin, u, this.low), conc = P('#4a4845', 'concrete'), steel = P('#5f6669', 'steel'), dark = P('#2a2e31', 'steel'), warn = { ...P('#b88a24', 'steel'), rough: 0.55 }, galv = { ...P('#8a9094', 'metal'), rough: 0.45 }, black = P('#151617', 'rubber'), q = rng(14);
 
     // ---- the shell: a wall of ribs and machines, with a doorway on the right
     const x0 = DOOR_X - 3, x1 = DOOR_X + 3;
-    k.box(dark, (-30 + x0) / 2, 0, WALL_Z, x0 + 30, 18, 0.6); k.box(dark, (30 + x1) / 2, 0, WALL_Z, 30 - x1, 18, 0.6); k.box(dark, DOOR_X, 6.4, WALL_Z, 6, 11.6, 0.6);
+    k.box(conc, (-30 + x0) / 2, 0, WALL_Z, x0 + 30, 18, 0.6); k.box(conc, (30 + x1) / 2, 0, WALL_Z, 30 - x1, 18, 0.6); k.box(conc, DOOR_X, 6.4, WALL_Z, 6, 11.6, 0.6);
     for (let i = -7; i <= 7; i++) {
       const x = i * 3.6; if (Math.abs(i) < 1 || (x > x0 - 1.2 && x < x1 + 1.2)) continue;
-      k.box(steel, x, 0, WALL_Z + 0.8, 0.8, 18, 1.2); k.box(steel, x, 6.6, WALL_Z + 1.2, 1.1, 0.8, 1.6); k.box(P('#25303a', 'panel'), x + 1.8, 0, WALL_Z + 0.8, 2.3, 1.7 + q() * 1.6, 0.9);
-      k.box(P('#7fe8ff', 'plain', 1.6), x + 1.8, 4 + (i & 1) * 1.4, WALL_Z + 0.4, 1.7, 0.1, 0.05);
-      for (let j = 0; j < 3; j++) k.bar(j ? steel : warn, [x + 1.1 + j * 0.45, 3.4, WALL_Z + 0.6], [x + 1.1 + j * 0.45, 16, WALL_Z + 0.6], 0.12, 6);
-      for (let j = 0; j < 5; j++) k.box(P(j % 3 === 1 ? '#ff8030' : '#5fffe0', 'plain', 2.2, 0.4), x + 1.1 + j * 0.34, 1.2, WALL_Z + 1.28, 0.14, 0.14, 0.03);
+      k.box(conc, x, 0, WALL_Z + 0.7, 0.8, 18, 1.0); k.box(P('#4c4a47', 'concrete'), x, 6.6, WALL_Z + 1.0, 1.0, 0.7, 1.5); k.box({ ...P(i % 2 ? '#5a6a66' : '#6a6e70', 'steel') }, x + 1.8, 0.1, WALL_Z + 0.8, 2.1, 1.7 + q() * 0.7, 0.8); for (const e of [-0.52, 0.52]) { k.box(dark, x + 1.8 + e, 0.2, WALL_Z + 1.21, 0.96, 1.5, 0.02); k.box(galv, x + 1.8 + e + 0.36, 0.9, WALL_Z + 1.24, 0.03, 0.2, 0.03); }
+      k.box(P('#eaf4ff', 'plain', 1.7), x + 1.8, 4.6 + (i & 1) * 0.6, WALL_Z + 0.5, 1.3, 0.05, 0.08); k.box(dark, x + 1.8, 4.66 + (i & 1) * 0.6, WALL_Z + 0.45, 1.4, 0.08, 0.2);
+      for (let j = 0; j < 4; j++) { const c = [galv, steel, warn, P('#7a2f26', 'steel')][j], X = x + 1.0 + j * 0.36, R = [0.12, 0.08, 0.06, 0.09][j]; k.bar(c, [X, 2.7, WALL_Z + 0.55], [X, 14, WALL_Z + 0.55], R, 7); for (let y = 3.4; y < 12; y += 2.6) k.cyl(dark, X, y, WALL_Z + 0.55, R + 0.03, R + 0.03, 0.07, 8); }
+      k.box(P('#5cff9a', 'plain', 1.2, 0), x + 1.5, 1.35, WALL_Z + 1.23, 0.03, 0.03, 0.02); k.box(P('#ffb040', 'plain', 1.2, 0), x + 1.62, 1.35, WALL_Z + 1.23, 0.03, 0.03, 0.02);
     }
+    // cable trays along the wall
+    for (const y of [3.2, 7.9]) { k.box(galv, -6.5, y, WALL_Z + 1.3, 24, 0.06, 0.5); for (let i = 0; i < 4; i++) k.bar(black, [-18, y + 0.1, WALL_Z + 1.15 + i * 0.1], [5, y + 0.1, WALL_Z + 1.15 + i * 0.1], 0.035, 5); }
     // Door frame with hazard teeth, and the second chamber: ribs running back to a smaller, violet heart.
-    for (const s of [-1, 1]) { k.box(steel, DOOR_X + s * 3.2, 0, WALL_Z + 0.7, 0.8, 7, 1.4); for (let i = 0; i < 10; i++) k.box(i % 2 ? warn : P('#14181c'), DOOR_X + s * 3.2, i * 0.64, WALL_Z + 1.42, 0.82, 0.34, 0.03); }
-    k.box(steel, DOOR_X, 6.2, WALL_Z + 0.7, 7.2, 0.9, 1.4); k.box(P('#ff9a20', 'plain', 3, 1), DOOR_X, 6.5, WALL_Z + 1.42, 2.4, 0.22, 0.04);
-    for (let i = 0; i < 5; i++) { const z = WALL_Z - 3 - i * 4; for (const s of [-1, 1]) k.box(P('#5a5878', 'panel'), DOOR_X + s * 4.2, 0, z, 1.2, 8, 0.9); k.box(P('#5a5878', 'panel'), DOOR_X, 6.6, z, 8.6, 0.9, 0.9); k.box(P('#a88cff', 'plain', 2.2), DOOR_X, 6.5, z + 0.3, 5, 0.08, 0.2); }
-    k.box(P('#2c2a44', 'panel'), DOOR_X, 0, WALL_Z - 25, 26, 14, 0.5); k.box(P('#3a3858', 'panel'), DOOR_X, 0, WALL_Z - 12, 9, 0.06, 24); k.cyl(P('#c0a8ff', 'plain', 2.6, 0.5), DOOR_X, 0.8, WALL_Z - 20, 0.8, 0.8, 9, 16); for (const y of [0.4, 3.4, 6]) k.cyl(P('#5a5878', 'panel'), DOOR_X, y, WALL_Z - 20, 1.5, 1.3, 0.6, 16);
+    for (const s of [-1, 1]) { k.box(steel, DOOR_X + s * 3.2, 0, WALL_Z + 0.7, 0.8, 7, 1.4); for (let i = 0; i < 10; i++) k.box(i % 2 ? warn : P('#141618', 'steel'), DOOR_X + s * 3.2, i * 0.64, WALL_Z + 1.42, 0.82, 0.34, 0.03); }
+    k.box(steel, DOOR_X, 6.2, WALL_Z + 0.7, 7.2, 0.9, 1.4); k.box(P('#ffb050', 'plain', 1.8, 0.3), DOOR_X, 6.55, WALL_Z + 1.42, 1.6, 0.12, 0.04);
+    for (let i = 0; i < 5; i++) { const z = WALL_Z - 3 - i * 4; for (const s of [-1, 1]) k.box(conc, DOOR_X + s * 4.2, 0, z, 1.2, 8, 0.9); k.box(conc, DOOR_X, 6.6, z, 8.6, 0.9, 0.9); k.box(P('#eaf2ff', 'plain', 1.4), DOOR_X, 6.5, z + 0.3, 3, 0.05, 0.14); }
+    k.box(P('#4a4845', 'concrete'), DOOR_X, 0, WALL_Z - 25, 26, 14, 0.5); k.box(P('#565450', 'concrete'), DOOR_X, 0, WALL_Z - 12, 9, 0.06, 24); k.cyl(P('#8cc4ff', 'plain', 1.8, 0.5), DOOR_X, 0.8, WALL_Z - 20, 0.8, 0.8, 9, 16); for (const y of [0.4, 3.4, 6]) k.cyl(conc, DOOR_X, y, WALL_Z - 20, 1.5, 1.3, 0.6, 16);
 
     // ---- the cradle of the column
     const ring = (y: number, R: number, h: number, p: Paint, z = COL_Z) => k.add(new THREE.CylinderGeometry(R, R, h, 40, 1), p, 0, y, z);
-    ring(0.3, 4.3, 0.6, steel); ring(0.8, 3.6, 0.5, dark); ring(1.1, 3.2, 0.14, P('#38ffd2', 'plain', 2, 0.6)); ring(1.35, 3.0, 0.4, steel);
+    ring(0.3, 4.3, 0.6, conc); ring(0.8, 3.6, 0.5, steel); ring(1.1, 3.2, 0.14, dark); ring(1.35, 3.0, 0.4, galv); k.add(new THREE.TorusGeometry(4.15, 0.025, 5, 48).rotateX(Math.PI / 2), galv, 0, 1.6, COL_Z); k.add(new THREE.TorusGeometry(4.15, 0.02, 5, 48).rotateX(Math.PI / 2), galv, 0, 1.15, COL_Z); for (let i = 0; i < 18; i++) { const a = i / 18 * 6.283; k.bar(galv, [Math.sin(a) * 4.15, 0.6, COL_Z + Math.cos(a) * 4.15], [Math.sin(a) * 4.15, 1.6, COL_Z + Math.cos(a) * 4.15], 0.018, 5); }
+    for (let i = 0; i < 20; i++) { const a = i / 20 * 6.283; k.cyl(galv, Math.sin(a) * 3.35, 1.05, COL_Z + Math.cos(a) * 3.35, 0.07, 0.07, 0.14, 6); }
     for (let i = 0; i < 14; i++) { const a = i / 14 * 6.283; k.box(i % 2 ? warn : dark, Math.sin(a) * 4.32, 0.12, COL_Z + Math.cos(a) * 4.32, 0.5, 0.34, 0.06, 0, a, 0); }
-    ring(9.2, 3.2, 0.8, steel); ring(8.7, 2.8, 0.14, P('#38ffd2', 'plain', 2.4, 0.6)); ring(10.4, 4.4, 1.6, dark);
+    ring(9.2, 3.2, 0.8, steel); ring(8.7, 2.8, 0.14, galv); ring(10.4, 4.4, 1.6, dark); for (let i = 0; i < 6; i++) { const a = i / 6 * 6.283 + 0.35; k.beam(steel, [Math.sin(a) * 2.45, 1.4, COL_Z + Math.cos(a) * 2.45], [Math.sin(a) * 2.45, 8.7, COL_Z + Math.cos(a) * 2.45], 0.22); }
     // Coils on both sides, with insulator rings.
     for (const s of [-1, 1]) {
       const X = s * 9.2, Z = -6.4;
       k.cyl(steel, X, 0, Z, 0.9, 0.75, 0.6, 18); k.cyl(dark, X, 0.6, Z, 0.32, 0.3, 2.9, 14);
-      for (let i = 0; i < 8; i++) k.cyl(i % 2 ? P('#a8642c', 'panel') : P('#d08a40', 'panel'), X, 0.75 + i * 0.32, Z, 0.56 - i * 0.015, 0.56 - i * 0.015, 0.16, 18);
-      k.add(new THREE.SphereGeometry(0.5, 18, 12), P('#cfe0e8', 'panel'), X, 3.7, Z);
-      k.cable(P('#1a2228'), [X, 0.8, -6.8], [s * 3.6, 0.7, -9.4], 0.3, 0.1); k.cable(P('#1a2228'), [X, 0.6, -6.9], [s * 3.4, 1.0, -9.8], 0.4, 0.08);
-      k.cable(P('#14191f'), [s * 14, 9.6, -9], [s * 3.4, 9.6, -10], 1.4, 0.1); k.cable(P('#14191f'), [s * 13, 11, -9], [s * 3.4, 10.6, -10], 1.9, 0.08);
+      for (let i = 0; i < 8; i++) { k.cyl({ ...P('#9a5c34', 'metal'), rough: 0.4 }, X, 0.75 + i * 0.32, Z, 0.5 - i * 0.012, 0.5 - i * 0.012, 0.2, 26); k.cyl({ ...P('#5a3a2c', 'plain'), rough: 0.25 }, X, 0.96 + i * 0.32, Z, 0.6 - i * 0.015, 0.5 - i * 0.015, 0.07, 26); }
+      k.add(new THREE.TorusGeometry(0.42, 0.13, 12, 30).rotateX(Math.PI / 2), { ...P('#b0b4b6', 'metal'), rough: 0.3 }, X, 3.62, Z); k.cyl(galv, X, 3.4, Z, 0.2, 0.2, 0.3, 14);
+      k.cable(black, [X, 0.8, -6.8], [s * 3.6, 0.7, -9.4], 0.3, 0.1); k.cable(black, [X, 0.6, -6.9], [s * 3.4, 1.0, -9.8], 0.4, 0.08);
+      k.cable(black, [s * 14, 9.6, -9], [s * 3.4, 9.6, -10], 1.4, 0.1); k.cable(black, [s * 13, 11, -9], [s * 3.4, 10.6, -10], 1.9, 0.08);
       // Near pillars with a strobe; pipes with joints that leak.
-      k.box(steel, s * 11.2, 0, -4.9, 0.8, 14, 0.8); for (let y = 0; y < 6; y++) k.box(warn, s * 11.2, 0.2 + y * 0.32, -4.48, 0.82, 0.16, 0.02); k.box(P('#ff3524', 'plain', 5, 1), s * 10.75, 4.6, -4.5, 0.22, 0.34, 0.22);
+      k.box(conc, s * 11.2, 0, -4.9, 0.8, 14, 0.8); for (let y = 0; y < 6; y++) k.box(warn, s * 11.2, 0.2 + y * 0.32, -4.48, 0.82, 0.16, 0.02); k.cyl(dark, s * 10.72, 4.55, -4.42, 0.12, 0.12, 0.06, 14); k.cyl(P('#ff3524', 'plain', 2.4, 1), s * 10.72, 4.61, -4.42, 0.085, 0.07, 0.17, 14);
       k.bar(steel, [s * 6.6, 1.1, -6.9], [s * 10.6, 1.1, -6.9], 0.2, 10); k.bar(steel, [s * 6.6, 1.1, -6.9], [s * 6.6, 0, -6.9], 0.2, 10); k.cyl(warn, s * 7.7, 0.82, -6.9, 0.28, 0.28, 0.56, 10); k.bar(dark, [s * 6.4, 0.6, -7.2], [s * 11, 0.6, -7.2], 0.13, 8);
+      // (their lamps hang over the floor: enamel shades on long rods)
+      for (const X of s < 0 ? [-6.2, 0] : [6.2]) { k.bar(dark, [X, 6.55, -3.6], [X, 14, -3.6], 0.018, 4); k.cyl(P('#3c4a44', 'steel'), X, 6.32, -3.6, 0.42, 0.09, 0.26, 24); k.cyl(P('#fff0d4', 'plain', 5), X, 6.33, -3.6, 0.13, 0.13, 0.03, 12); }
       // Control desks.
-      k.box(dark, s * 13.6, 0, -6, 2.4, 1.1, 1.4); k.box(glowT(1.4, 0.3), s * 13.6, 1.12, -5.8, 2, 0.04, 0.8, 0.4);
+      k.box(dark, s * 13.6, 0, -6, 2.4, 1.1, 1.4); k.box(P('#7a8488', 'steel'), s * 13.6, 1.12, -5.8, 2, 0.04, 0.8, 0.4); for (let i = 0; i < 14; i++) k.box(P(['#5cff9a', '#ffb040', '#e8eef0'][i % 3], 'plain', 1), s * 13.6 - 0.85 + (i % 7) * 0.28, 1.16 + (i > 6 ? 0.08 : 0), -5.95 + (i > 6 ? -0.2 : 0.2), 0.05, 0.03, 0.05);
     }
     // Basin and lip of the coolant falls on the left.
-    k.box(steel, -9.6, 0, -15, 7.6, 0.7, 2.2); k.box(P('#48e0ff', 'plain', 1.5), -9.6, 0.62, -14.6, 7, 0.1, 1.2); for (let i = 0; i < 3; i++) { k.bar(steel, [-11.8 + i * 2.2, 8.2, -17.4], [-11.8 + i * 2.2, 8.2, -15.4], 0.55, 12); k.cyl(warn, -11.8 + i * 2.2, 7.6, -16.2, 0.62, 0.62, 1.2, 12); }
+    k.box(conc, -9.6, 0, -15, 7.6, 0.7, 2.2); k.box(P('#0e1a20', 'glass'), -9.6, 0.62, -14.6, 7, 0.1, 1.2); for (let i = 0; i < 3; i++) { k.bar(steel, [-11.8 + i * 2.2, 8.2, -17.4], [-11.8 + i * 2.2, 8.2, -15.4], 0.55, 12); k.cyl(warn, -11.8 + i * 2.2, 7.6, -16.2, 0.62, 0.62, 1.2, 12); }
     // Catwalks across the hall, with rails, hangers, lights.
     const walk = (y: number, z: number, a: number, b: number) => {
-      const w = b - a, c = (a + b) / 2; k.box(dark, c, y, z, w, 0.14, 1.3); k.box(warn, c, y, z + 0.66, w, 0.16, 0.03);
+      const w = b - a, c = (a + b) / 2; k.box(P('#5a5e60', 'plate'), c, y, z, w, 0.08, 1.3); k.beam(steel, [a, y - 0.08, z + 0.6], [b, y - 0.08, z + 0.6], 0.24); k.box(warn, c, y + 0.04, z + 0.66, w, 0.12, 0.02);
       for (const ry of [0.55, 1.05]) k.bar(steel, [a, y + ry, z + 0.62], [b, y + ry, z + 0.62], 0.03, 4); for (let x = a; x <= b + 0.01; x += w / Math.ceil(w / 1.8)) k.bar(steel, [x, y, z + 0.62], [x, y + 1.05, z + 0.62], 0.03, 4);
-      for (let x = a + 1; x < b; x += 3.4) { k.bar(steel, [x, y, z], [x, 14, z], 0.035, 4); k.box(P('#c8f4ff', 'plain', 3), x + 1.2, y - 0.06, z, 0.8, 0.05, 0.16); }
+      for (let x = a + 1; x < b; x += 3.4) { k.bar(steel, [x, y, z], [x, 14, z], 0.035, 4); k.box(P('#eaf4ff', 'plain', 2.4), x + 1.2, y - 0.08, z, 0.8, 0.03, 0.1); k.box(dark, x + 1.2, y - 0.05, z, 0.9, 0.05, 0.16); }
     };
     walk(5.6, -14.2, -17, -4.6); walk(7.4, -14.2, 4.6, 17);
     // The crane's rails, and pedestals for the arms.
-    for (const z of [-6.2, -7.2]) k.box(warn, 0, 7.2, z, 40, 0.28, 0.16); for (let x = -18; x <= 18; x += 4.5) k.bar(steel, [x, 7.4, -6.7], [x, 14, -6.7], 0.06, 4);
-    for (const a of ARMS) { k.cyl(dark, a.x, 0, a.z, 0.85, 0.7, 0.5, 16); k.cyl(warn, a.x, 0.5, a.z, 0.62, 0.55, 0.35, 16); k.box(steel, a.x - a.f * 1.7, 0, a.z + 0.2, 0.9, 0.7, 0.9); k.box(glowT(1.8), a.x - a.f * 1.7, 0.7, a.z + 0.2, 0.6, 0.05, 0.6); }
+    for (const z of [-6.2, -7.2]) k.beam(warn, [-20, 7.3, z], [20, 7.3, z], 0.32); for (let x = -18; x <= 18; x += 4.5) k.bar(steel, [x, 7.4, -6.7], [x, 14, -6.7], 0.06, 4);
+    for (const a of ARMS) { k.cyl(dark, a.x, 0, a.z, 0.85, 0.7, 0.5, 16); k.cyl(warn, a.x, 0.5, a.z, 0.62, 0.55, 0.35, 16); k.box(steel, a.x - a.f * 1.7, 0, a.z + 0.2, 0.9, 0.7, 0.9); k.cyl(galv, a.x - a.f * 1.7, 0.7, a.z + 0.2, 0.12, 0.1, 0.28, 12); }
+    for (const [x, z, t] of [[-2.9, -6.45, 0.25], [2.9, -6.65, -0.25]] as const) k.at(x, 0, z, 0, t, 0, () => { k.box(dark, 0, 1.62, -0.05, 1.05, 0.68, 0.08); k.bar(galv, [0, 0, -0.08], [0, 1.7, -0.08], 0.03, 8); k.box(dark, 0, 0, -0.08, 0.5, 0.04, 0.4); });
+    for (const s of [-1, 1]) k.box(dark, s * 13.6, 1.44, -6.4, 1.6, 0.95, 0.08);
+    k.box(dark, -6.2, 4.62, -13.48, 2.7, 0.58, 0.1);
     this.put(k.build(bake));
 
     // ---- everything that moves
     const m = new SetKit(bin, u, this.low);
     for (let i = 0; i < 3; i++) { // containment rings: segmented, each with its own clamps and lights
       const R = 2.75 + i * 0.5, w = 0.55 - i * 0.08, n = 5 + i; m.now = RING + i;
-      for (let j = 0; j < n; j++) { const a0 = (j / n) * 6.283, len = (6.283 / n) * (i === 1 ? 0.94 : 0.8); m.add(new THREE.TorusGeometry(R, 0.2 - i * 0.02, 6, 9, len), i === 1 ? warn : steel, 0, 0, 0, Math.PI / 2, 0, a0, 1, 1, w * 5); const a = a0 + len * 0.5; m.at(Math.cos(a) * R, 0, Math.sin(a) * R, 0, -a, 0, () => { m.box(dark, 0.12, -w * 0.8, 0, 0.5, w * 1.6, 0.8); m.box(glowT(3, 0.5), 0.39, -w * 0.4, 0, 0.03, w * 0.8, 0.4); }); }
-      m.add(new THREE.TorusGeometry(R - 0.16, 0.03, 4, 40), glowT(3, 0.5), 0, 0, 0, Math.PI / 2);
+      for (let j = 0; j < n; j++) { const a0 = (j / n) * 6.283, len = (6.283 / n) * (i === 1 ? 0.94 : 0.8); m.add(new THREE.TorusGeometry(R, 0.2 - i * 0.02, 6, 9, len), i === 1 ? P('#7a5a28', 'rust') : i ? steel : galv, 0, 0, 0, Math.PI / 2, 0, a0, 1, 1, w * 5); const a = a0 + len * 0.5; m.at(Math.cos(a) * R, 0, Math.sin(a) * R, 0, -a, 0, () => { m.box(dark, 0.12, -w * 0.8, 0, 0.5, w * 1.6, 0.8); m.box(P('#ffb050', 'plain', 1.6, 0.5), 0.39, -0.03, 0, 0.02, 0.06, 0.06); for (const e of [-0.26, 0.26]) m.cyl(galv, 0.3, w * 0.8, e, 0.05, 0.05, 0.06, 6); }); }
+      m.add(new THREE.TorusGeometry(R - 0.16, 0.03, 6, 48), { ...P('#9a5c34', 'metal'), rough: 0.35 }, 0, 0, 0, Math.PI / 2);
     }
-    for (const [i, s] of [[DOOR_L, -1], [DOOR_R, 1]] as const) { m.now = i; m.box(P('#6a7480', 'panel'), s * 1.42, 0, 0, 2.84, 6.3, 0.5); for (let j = 0; j < 4; j++) m.box(steel, s * 1.42, 0.5 + j * 1.5, 0.3, 2.7, 0.22, 0.14); for (let j = 0; j < 8; j++) m.box(j % 2 ? warn : P('#14181c'), s * 0.16, j * 0.78, 0.27, 0.3, 0.4, 0.03); m.box(P('#ff9a20', 'plain', 2.6, 1), s * 1.6, 3.2, 0.28, 0.9, 0.12, 0.03); }
-    const orange = P('#e07a28', 'panel');
+    for (const [i, s] of [[DOOR_L, -1], [DOOR_R, 1]] as const) { m.now = i; m.box(P('#5a6062', 'steel'), s * 1.42, 0, 0, 2.84, 6.3, 0.5); for (let j = 0; j < 4; j++) m.box(steel, s * 1.42, 0.5 + j * 1.5, 0.3, 2.7, 0.22, 0.14); for (let j = 0; j < 8; j++) m.box(j % 2 ? warn : P('#141618', 'steel'), s * 0.16, j * 0.78, 0.27, 0.3, 0.4, 0.03); m.box(P('#c8c2b0', 'plain'), s * 1.6, 3.2, 0.28, 0.5, 0.34, 0.01); }
+    const orange = { ...P('#b8642a', 'steel'), rough: 0.45 };
     for (const s of [0, 1]) {
       const b = ARM + s * 3;
-      m.now = b; m.cyl(orange, 0, 0, 0, 0.5, 0.42, 0.5, 14); m.box(orange, 0, 0.3, 0, 0.42, 2.1, 0.5); m.cyl(dark, 0, 2.1, 0, 0.36, 0.36, 0.7, 14, Math.PI / 2); m.bar(P('#c8d4dc', 'panel'), [-0.3, 0.4, 0], [-0.26, 1.9, 0], 0.07);
-      m.now = b + 1; m.box(orange, 0, 0, 0, 0.34, 1.9, 0.4); m.cyl(dark, 0, 1.62, 0, 0.27, 0.27, 0.54, 12, Math.PI / 2); m.cable(P('#14191f'), [0.2, 0, 0.1], [0.2, 1.8, 0.1], -0.2, 0.035);
+      m.now = b; m.cyl(orange, 0, 0, 0, 0.5, 0.42, 0.5, 14); m.box(orange, 0, 0.3, 0, 0.42, 2.1, 0.5); m.cyl(dark, 0, 2.1, 0, 0.36, 0.36, 0.7, 14, Math.PI / 2); m.bar(galv, [-0.3, 0.4, 0], [-0.26, 1.9, 0], 0.07);
+      m.now = b + 1; m.box(orange, 0, 0, 0, 0.34, 1.9, 0.4); m.cyl(dark, 0, 1.62, 0, 0.27, 0.27, 0.54, 12, Math.PI / 2); m.cable(black, [0.2, 0, 0.1], [0.2, 1.8, 0.1], -0.2, 0.035);
       m.now = b + 2; m.box(steel, 0, 0, 0, 0.2, 0.8, 0.24); m.box(dark, 0, 0.75, 0, 0.5, 0.2, 0.34); for (const e of [-1, 1]) m.bar(steel, [e * 0.2, 0.9, 0], [e * 0.1, 1.35, 0], 0.05, 5); m.cyl(P('#ffe0a0', 'plain', 4), 0, 0.95, 0, 0.05, 0.03, 0.2, 6);
     }
     m.now = TROLLEY; m.box(dark, 0, -0.35, 0, 1.6, 0.6, 1.5); m.box(warn, 0, -0.2, 0.77, 1.3, 0.24, 0.03); for (const s of [-1, 1]) m.cyl(steel, s * 0.55, -0.5, 0.5, 0.14, 0.14, 0.3, 8, Math.PI / 2);
-    m.now = CAGE; for (const s of [-1, 1]) m.bar(P('#14191f'), [s * 0.3, 0, 0], [s * 0.3, 6, 0], 0.03, 4); m.box(steel, 0, -0.15, 0, 1.1, 0.2, 0.7); m.cyl(P('#8affea', 'plain', 2.4, 0.4), 0, -1.45, 0, 0.3, 0.3, 1.2, 14); for (const y of [-1.6, -0.95, -0.35]) m.cyl(dark, 0, y, 0, 0.4, 0.4, 0.16, 14); for (const e of [-1, 1]) m.bar(steel, [e * 0.4, -0.1, 0.1], [e * 0.4, -1.5, 0.1], 0.04, 4);
-    m.now = WHEEL; m.add(new THREE.TorusGeometry(0.34, 0.045, 6, 18), P('#c03828', 'panel')); for (let i = 0; i < 3; i++) m.bar(P('#c03828', 'panel'), [Math.cos(i * 2.09) * 0.34, Math.sin(i * 2.09) * 0.34, 0], [0, 0, 0], 0.03, 4);
-    m.now = HEART; m.add(new THREE.TorusGeometry(1.9, 0.14, 5, 24), P('#c0a8ff', 'plain', 2, 0.5), 0, 0, 0, 0.5);
+    m.now = CAGE; for (const s of [-1, 1]) m.bar(black, [s * 0.3, 0, 0], [s * 0.3, 6, 0], 0.03, 4); m.box(steel, 0, -0.15, 0, 1.1, 0.2, 0.7); m.cyl(P('#8cc4ff', 'plain', 1.2, 0.4), 0, -1.45, 0, 0.26, 0.26, 1.2, 18); for (const y of [-1.6, -0.95, -0.35]) m.cyl(dark, 0, y, 0, 0.4, 0.4, 0.16, 14); for (const e of [-1, 1]) m.bar(steel, [e * 0.4, -0.1, 0.1], [e * 0.4, -1.5, 0.1], 0.04, 4);
+    m.now = WHEEL; m.add(new THREE.TorusGeometry(0.34, 0.045, 6, 18), P('#8a2c20', 'steel')); for (let i = 0; i < 3; i++) m.bar(P('#8a2c20', 'steel'), [Math.cos(i * 2.09) * 0.34, Math.sin(i * 2.09) * 0.34, 0], [0, 0, 0], 0.03, 4);
+    m.now = HEART; m.add(new THREE.TorusGeometry(1.9, 0.14, 5, 24), P('#8cc4ff', 'plain', 1.6, 0.5), 0, 0, 0, 0.5);
     for (const i of [0, 1]) { m.now = FANS + i; for (let j = 0; j < 5; j++) m.at(0, 0, 0, 0, 0, j * 1.2566, () => m.box(steel, 0, 0.15, 0, 0.42, 1.05, 0.05, 0, 0.5, 0)); m.cyl(dark, 0, -0.2, 0, 0.2, 0.2, 0.4, 10, Math.PI / 2); m.add(new THREE.TorusGeometry(1.35, 0.1, 5, 22), dark); }
-    this.put(m.build({ ...bake, free: true, amb: 0.9, lamps: [], dir: new THREE.Vector3(0.25, -0.5, -0.8), key: '#cfe8f0', keyK: 0.7 }, undefined, this.parts.m));
+    this.put(m.build({ ...bake, occ: undefined, free: true, amb: 0.1, lamps: [{ p: [0, 6.3, -3.6], c: '#fff0d8', r: 4, k: 0.9 }], dir: new THREE.Vector3(0.25, -0.8, -0.5), key: '#e8eef0', keyK: 0.3 }, undefined, this.parts.m));
 
     // ---- the column itself
     const col = this.put(new THREE.Mesh(bin.add(new THREE.CylinderGeometry(1.85, 1.85, 15, 32, 1, true)), bin.add(new THREE.ShaderMaterial({
@@ -131,68 +144,65 @@ export class Reactor extends Base {
       vertexShader: 'varying vec2 vUv; varying float vN; void main() { vUv = uv; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = abs(dot(normalize(normalMatrix * normal), normalize(-mv.xyz))); gl_Position = projectionMatrix * mv; }',
       fragmentShader: `uniform sampler2D uNoise; uniform vec3 uC; uniform vec4 uCrown; uniform float uTime, uDim, uPulse, uSurge; varying vec2 vUv; varying float vN;
         void main() {
-          vec2 q = vUv * vec2(3.0, 2.2); float sp = 1.0;
-          float n = texture2D(uNoise, q * 0.35 + vec2(uTime * 0.03, -uTime * 0.22)).r, m = texture2D(uNoise, q * vec2(0.9, 0.3) + vec2(-uTime * 0.05 + n * 0.4, -uTime * 0.55)).r;
-          float veins = smoothstep(0.1, 0.0, abs(m - 0.5)), band = smoothstep(0.9, 1.0, sin(vUv.y * 26.0 - uTime * 4.0)), core = pow(vN, 2.5);
-          vec3 col = mix(uC, uCrown.rgb * 1.4, min(0.9, length(uCrown.rgb)));
-          vec3 c = col * (0.05 + 0.3 * n + veins * 0.75 + band * 0.4) * (0.5 + 0.5 * uPulse) + mix(vec3(0.85, 1.0, 0.95), col, 0.25) * core * core * (1.3 + uSurge * 3.0) * uPulse * smoothstep(0.3, 0.75, n + veins * 0.2 + uSurge * 0.4);
-          c += col * pow(1.0 - vN, 3.0) * 0.55;
-          gl_FragColor = vec4(c * mix(0.35, 1.0, uDim) * sp, 1.0);
+          // Thick glass, and behind it water that glows: brightest in the middle, clouded by what drifts through.
+          vec2 q = vUv * vec2(3.0, 2.2);
+          float n = texture2D(uNoise, q * 0.35 + vec2(uTime * 0.012, -uTime * 0.07)).r, m = texture2D(uNoise, q * vec2(0.9, 0.3) + vec2(-uTime * 0.02 + n * 0.3, -uTime * 0.16)).r, core = pow(vN, 2.2);
+          vec3 col = mix(uC, uCrown.rgb * 1.2, min(0.8, length(uCrown.rgb))), pale = mix(col, vec3(0.8, 0.92, 1.0), 0.55);
+          vec3 c = col * (0.10 + 0.30 * smoothstep(0.35, 0.65, n)) * (0.35 + 0.65 * vN) + pale * core * core * (1.9 + uSurge * 3.0) * (0.55 + 0.9 * smoothstep(0.4, 0.62, m)) * uPulse;
+          // the glass itself: a dark edge, two long reflections, seams between its panes
+          c *= smoothstep(0.0, 0.28, vN); c += vec3(0.16, 0.18, 0.2) * (smoothstep(0.02, 0.0, abs(vUv.x - 0.93)) + 0.6 * smoothstep(0.012, 0.0, abs(vUv.x - 0.08)));
+          c *= 1.0 - 0.75 * smoothstep(0.012, 0.004, abs(fract(vUv.y * 5.0) - 0.5) / 5.0);
+          gl_FragColor = vec4(c * mix(0.35, 1.0, uDim), 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
     })))); col.position.set(0, 8.6, COL_Z); col.frustumCulled = false;
 
-    // ---- floating read-outs
-    const signs: Panel[] = [{ p: [-2.9, 3.1, -6.4], w: 1.7, h: 1.15, ry: 0.25, mode: 0, seed: 1 }, { p: [2.9, 3.5, -6.6], w: 1.9, h: 1.25, ry: -0.25, mode: 1, seed: 2 }, { p: [-13.6, 2.6, -5.8], w: 2.2, h: 1.5, mode: 0, seed: 3 }, { p: [13.6, 2.6, -5.8], w: 2.2, h: 1.5, mode: 1, seed: 4 }, { p: [-6.2, 6.4, -12.2], w: 3.6, h: 1.1, mode: 2, seed: 5 }];
-    this.put(panels(bin, u, signs, READOUT, { uMarks: { value: markStrip(bin, cast.marks) }, uShow: this.show }, true, 'uniform sampler2D uMarks; uniform vec4 uShow;'));
+    // ---- monitors: on the desks, on a stand by the cradle, under the catwalk
+    const signs: Panel[] = [{ p: [-2.9, 1.95, -6.4], w: 0.95, h: 0.6, ry: 0.25, mode: 0, seed: 1 }, { p: [2.9, 1.95, -6.6], w: 0.95, h: 0.6, ry: -0.25, mode: 1, seed: 2 }, { p: [-13.6, 1.9, -6.3], w: 1.5, h: 0.85, mode: 0, seed: 3 }, { p: [13.6, 1.9, -6.3], w: 1.5, h: 0.85, mode: 1, seed: 4 }, { p: [-6.2, 4.9, -13.4], w: 2.6, h: 0.5, mode: 2, seed: 5 }];
+    this.put(panels(bin, u, signs, READOUT, { uMarks: { value: markStrip(bin, cast.marks) }, uShow: this.show }, false, 'uniform sampler2D uMarks; uniform vec4 uShow;'));
 
     this.flows = this.put(plumes(bin, u, [
-      { p: [-11.8, 0.6, -15.3], w: 1.9, h: 7.4, foot: 1.2, lo: '#e0fcff', hi: '#38b8e8', a: 0.85, v: -7, light: 0.55 }, { p: [-9.6, 0.6, -15.3], w: 1.9, h: 7.4, foot: 1.2, lo: '#e0fcff', hi: '#38b8e8', a: 0.85, v: -8, light: 0.55 }, { p: [-7.4, 0.6, -15.3], w: 1.9, h: 7.4, foot: 1.2, lo: '#e0fcff', hi: '#38b8e8', a: 0.85, v: -7.5, light: 0.55 },
-      { p: [-9.6, 0.4, -14], w: 9, h: 2.8, foot: 0.9, lo: '#9fe8f0', hi: '#4a9aa0', a: 0.5, v: 0.8 }, { p: [DOOR_X, 0, -16.6], w: 8, h: 4.6, foot: 0.8, lo: '#a08fe0', hi: '#4a5a90', a: 0.5, v: 0.8 },
-      { p: [-3.4, 0.9, -8.4], w: 1.6, h: 5, foot: 0.12, lo: '#d8f4f0', hi: '#5a8a88', a: 0.45, v: 6, lean: -0.6 }, { p: [3.4, 0.9, -8.4], w: 1.6, h: 5, foot: 0.12, lo: '#d8f4f0', hi: '#5a8a88', a: 0.45, v: 6, lean: 0.6 },
+      { p: [-11.8, 0.6, -15.3], w: 1.9, h: 7.4, foot: 1.2, lo: '#8a9aa4', hi: '#5a6c78', a: 0.75, v: -7, light: 0.12 }, { p: [-9.6, 0.6, -15.3], w: 1.9, h: 7.4, foot: 1.2, lo: '#8a9aa4', hi: '#5a6c78', a: 0.75, v: -8, light: 0.12 }, { p: [-7.4, 0.6, -15.3], w: 1.9, h: 7.4, foot: 1.2, lo: '#8a9aa4', hi: '#5a6c78', a: 0.75, v: -7.5, light: 0.12 },
+      { p: [-9.6, 0.4, -14], w: 9, h: 2.8, foot: 0.9, lo: '#5a666c', hi: '#3a4348', a: 0.45, v: 0.8 }, { p: [DOOR_X, 0, -16.6], w: 8, h: 4.6, foot: 0.8, lo: '#6a7078', hi: '#3a4048', a: 0.45, v: 0.8 },
+      { p: [-3.4, 0.9, -8.4], w: 1.6, h: 5, foot: 0.12, lo: '#8a9092', hi: '#4a5052', a: 0.42, v: 6, lean: -0.6 }, { p: [3.4, 0.9, -8.4], w: 1.6, h: 5, foot: 0.12, lo: '#8a9092', hi: '#4a5052', a: 0.42, v: 6, lean: 0.6 },
     ]));
-    if (!low) this.put(haze(bin, u, [{ y: 0, z: -9.6, w: 40, h: 2.4, c: '#2a8a84', a: 0.4, v: 0.01 }, { y: 4, z: -16, w: 44, h: 9, c: '#1c6468', a: 0.45, v: 0.004 }]));
+    if (!low) this.put(haze(bin, u, [{ y: 0, z: -9.6, w: 40, h: 2.4, c: '#1c262c', a: 0.4, v: 0.01 }, { y: 4, z: -16, w: 44, h: 9, c: '#141c22', a: 0.45, v: 0.004 }]));
     const points: Beacon[] = [];
-    for (const s of [-1, 1]) for (let i = 0; i < 4; i++) points.push({ p: [s * (6 + i * 3.4), s < 0 ? 5.45 : 7.25, -13.8], c: '#c8f4ff', s: 1.6, k: 0.6 });
-    for (let i = 0; i < 26; i++) points.push({ p: [(q() - 0.5) * 34, 0.6 + q() * 5, -16.4], c: ['#5fffe0', '#ff8030', '#8fd8ff'][i % 3], s: 0.5, k: 1.2, mode: i % 3 ? BLINK.beacon : 0 });
-    points.push({ p: [DOOR_X, 4.6, WALL_Z - 18], c: '#a080ff', s: 9, k: 0.9 });
+    for (const s of [-1, 1]) for (let i = 0; i < 4; i++) points.push({ p: [s * (6 + i * 3.4), s < 0 ? 5.45 : 7.25, -13.8], c: '#e0f0ff', s: 0.9, k: 0.5 });
+    for (const x of [-6.2, 0, 6.2]) points.push({ p: [x, 6.3, -3.55], c: '#ffeed0', s: 1.7, k: 0.55 });
+    points.push({ p: [DOOR_X, 4.6, WALL_Z - 18], c: '#8cc0ff', s: 5, k: 0.5 });
     this.lights(points);
 
-    this.barriers(bake, (b) => { for (const z of [-5, -1.7, 1.6]) { b.cyl(P('#64727c', 'panel'), 0, 0, z, 0.3, 0.2, 0.4, 12); b.cyl(P('#38444e', 'panel'), 0, 0.4, z, 0.12, 0.12, 2.9, 10); b.cyl(P('#5fffe0', 'plain', 3), 0, 1.0, z, 0.15, 0.15, 0.1, 10); b.cyl(P('#5fffe0', 'plain', 3), 0, 2.4, z, 0.15, 0.15, 0.1, 10); b.add(new THREE.SphereGeometry(0.2, 12, 8), P('#d8a020', 'panel'), 0, 3.4, z); } });
-    // Energy fields between the posts.
+    // Both ends: a guard of steel posts and wire mesh, with a lamp on each post that lights when it is struck.
+    this.barriers(bake, (b, side) => {
+      for (const z of [-5, -1.7, 1.6]) { b.box(warn, 0, 0, z, 0.3, 0.05, 0.3); b.box({ ...P('#a8802a', 'steel') }, 0, 0, z, 0.12, 3.2, 0.12); b.cyl(P('#ff5030', 'plain', 1.6, 1), -side * 0.02, 3.2, z, 0.06, 0.05, 0.12, 12); }
+      for (const y of [0.25, 1.65, 3.1]) b.bar(steel, [0, y, -5], [0, y, 1.6], 0.03, 6); for (const [z0, z1] of [[-5, -1.7], [-1.7, 1.6]] as const) b.box(P('#c8c2b0', 'plain'), -side * 0.03, 1.9, (z0 + z1) / 2, 0.01, 0.34, 0.5);
+    });
     for (const i of [0, 1]) {
-      const f = this.put(new THREE.Mesh(bin.add(new THREE.PlaneGeometry(6.6, 3.1)), bin.add(new THREE.ShaderMaterial({
-        uniforms: { ...u, uHit: this.field[i], uC: this.colour }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
-        vertexShader: 'varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: `uniform vec3 uC; uniform float uTime, uDim, uHit; varying vec2 vP;
-          float hexd(vec2 p) { p = abs(p); return max(dot(p, vec2(0.5, 0.866)), p.x); }
-          void main() { vec2 r = vec2(1.0, 1.732), p = vP * 2.6, a = mod(p, r) - r * 0.5, b = mod(p - r * 0.5, r) - r * 0.5, g = dot(a, a) < dot(b, b) ? a : b;
-            float e = smoothstep(0.4, 0.5, hexd(g)), s = 0.5 + 0.5 * sin(vP.y * 7.0 - uTime * 5.0), edge = smoothstep(1.35, 1.55, abs(vP.y));
-            float k = e * (0.1 + 0.14 * s) + edge * 0.7 + 0.035 + uHit * (e * 0.8 + 0.1);
-            gl_FragColor = vec4(uC * k * (1.0 + uHit * 0.8) * uDim, 1.0);
+      const f = this.put(new THREE.Mesh(bin.add(new THREE.PlaneGeometry(6.6, 2.85)), bin.add(new THREE.ShaderMaterial({
+        uniforms: { ...u, uHit: this.field[i] }, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+        vertexShader: 'varying vec2 vP; uniform float uHit, uTime; void main() { vP = position.xy; vec3 p = position; p.z += uHit * 0.05 * sin(uTime * 60.0 + p.x * 4.0) * cos(p.x * 0.47) ; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }',
+        fragmentShader: `uniform vec3 uLampB; uniform float uDim, uHit, uMain; varying vec2 vP;
+          void main() { vec2 g = vec2(vP.x + vP.y, vP.x - vP.y) * 11.0, w = fwidth(g), l = abs(fract(g) - 0.5) - 0.42; float wire = max(smoothstep(-w.x, w.x, l.x), smoothstep(-w.y, w.y, l.y)), a = mix(wire, 0.17, smoothstep(0.25, 0.7, max(w.x, w.y)));
+            gl_FragColor = vec4((vec3(0.20, 0.21, 0.22) * uMain + uLampB * 0.25 + vec3(0.5, 0.4, 0.3) * uHit) * uDim, a * 0.9);
             #include <tonemapping_fragment>
             #include <colorspace_fragment>
           }`,
       }))));
-      f.position.set((i ? 1 : -1) * WALL, 1.75, -1.7); f.rotation.y = Math.PI / 2; f.renderOrder = 4;
+      f.position.set((i ? 1 : -1) * WALL, 1.68, -1.7); f.rotation.y = Math.PI / 2; f.renderOrder = 4;
     }
 
-    const grate = tex(bin, 1024, 1024, (g, w, h) => {
-      const r = rng(3); g.fillStyle = '#626c74'; g.fillRect(0, 0, w, h);
-      for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
-        const s = w / 4, X = x * s, Y = y * s, v = 88 + r() * 20; g.fillStyle = `rgb(${v},${v + 9},${v + 14})`; g.fillRect(X + 4, Y + 4, s - 8, s - 8);
-        if ((x + y) % 2) { g.fillStyle = '#000'; for (let i = 0; i < 9; i++) g.fillRect(X + 26, Y + 26 + i * 23, s - 52, 12); }
-        else { g.strokeStyle = 'rgba(255,255,255,.14)'; g.lineWidth = 3; for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) { const a = X + 24 + i * 28, b = Y + 24 + j * 28, d = (i + j) % 2 ? 7 : -7; g.beginPath(); g.moveTo(a - 7, b - d); g.lineTo(a + 7, b + d); g.stroke(); } }
-        g.fillStyle = '#23292e'; for (const [a, b] of [[14, 14], [s - 14, 14], [14, s - 14], [s - 14, s - 14]]) { g.beginPath(); g.arc(X + a, Y + b, 5, 0, 7); g.fill(); }
-      }
-      for (let i = 0; i < 2600; i++) { g.fillStyle = r() < 0.5 ? 'rgba(30,20,10,.18)' : 'rgba(255,255,255,.08)'; g.fillRect(r() * w, r() * h, 1 + r() * 6, 1 + r() * 2); }
-    });
-    this.ground({ map: grate, tile: [7, 7], tint: '#a8b8c0', gloss: 0.5, puddles: 0.2, rough: 0.05, sheen: '#123c40', under: '#25c8a6', zFar: WALL_Z, mirrors: [
-      { p: [0, 4, -9], c: '#48ffd8', r: 1.6, k: 1 }, { p: [-9.6, 3.4, -15], c: '#58c8f0', r: 1.8, k: 0.8 }, { p: [DOOR_X, 3.4, -19], c: '#a080ff', r: 1.5, k: 0.7 }, { p: [-11, 4.8, -4.4], c: '#ff3524', r: 0.4, k: 1.4 }, { p: [11, 4.8, -4.4], c: '#ff3524', r: 0.4, k: 1.4 },
+    const marks = tex(bin, 1024, 512, (g, W, H) => { // yellow lines, stencils, oil
+      const r = rng(3); g.clearRect(0, 0, W, H); g.strokeStyle = 'rgba(150,108,24,.85)'; g.lineWidth = 9; g.strokeRect(24, 60, W - 48, H - 130); g.setLineDash([26, 26]); g.lineWidth = 16; g.beginPath(); g.moveTo(0, 26); g.lineTo(W, 26); g.stroke(); g.setLineDash([]);
+      g.fillStyle = 'rgba(150,146,132,.6)'; g.font = '700 44px "Barlow Condensed", "Arial Narrow", sans-serif'; g.fillText('BAY 04', 60, 118); g.fillText('KEEP CLEAR', W - 260, 118);
+      g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(0,0,0,${r() * 0.7})`; g.fillRect(r() * W, r() * H, 1 + r() * 16, 1 + r() * 4); } g.globalCompositeOperation = 'source-over';
+      for (let i = 0; i < 18; i++) { const x = r() * W, y = r() * H, R = 14 + r() * 60, gr = g.createRadialGradient(x, y, 0, x, y, R); gr.addColorStop(0, 'rgba(6,6,7,.7)'); gr.addColorStop(1, 'rgba(6,6,7,0)'); g.fillStyle = gr; g.fillRect(x - R, y - R, 2 * R, 2 * R); }
+    }, false);
+    this.ground({ surf: 'metal_plate', size: 1.4, tint: '#5c5f61', rough: 0.72, sheen: 0.6, wet: 0.2, puddles: 0.45, metal: 0.75, joints: [2.4, 1.6, 0.008, 0.75], print: { map: marks, w: 19, d: 9, x: 0, z: -1.2, rough: 1 }, zFar: WALL_Z, mirrors: [
+      { p: [0, 3.6, -9], c: '#5ab0ff', r: 1.5, k: 1.1 }, { p: [0, 6.3, -3.6], c: '#fff0d8', r: 0.14, k: 160 }, { p: [-6.2, 6.3, -3.6], c: '#fff0d8', r: 0.14, k: 160 }, { p: [6.2, 6.3, -3.6], c: '#fff0d8', r: 0.14, k: 160 }, { p: [-10.7, 4.7, -4.4], c: '#ffffff', r: 0.3, k: 5, b: 1 },
     ] }, bake);
-    this.drift({ n: 110, c: '#5fffe0', k: 2.5, box: [-10, 0, -7, 10, 7, 2.5], v: [0.1, 0.5, 0], swirl: 0.15, size: 0.035 });
-    this.foreground([...along([{ cell: 0, y: -1.05, w: 0.8, h: 2.1, rate: 1.6 }, { cell: 2, y: -1.05, w: 0.8, h: 2.1, rate: 1.6 }], 1.9), ...along([{ cell: 1, y: -1.12, w: 1.5, h: 0.44, rate: 1.9, edge: 'low' }], 3.1), { cell: 3, x: -1.8, y: 0.3, w: 1.3, h: 0.85, rate: 1.4, edge: 'top', sway: 0.6 }, { cell: 3, x: 2, y: 0.3, w: 1.3, h: 0.85, rate: 1.4, edge: 'top', sway: 0.6, flip: true }], '#58c8b8', FORE);
+    this.drift({ n: 70, c: '#dfe8f0', k: 0.4, box: [-9, 0, -6, 9, 6, 2.5], v: [0.08, 0.12, 0], swirl: 0.2, size: 0.016 });
   }
 
   protected live(f: ArenaFrame) {
@@ -201,18 +211,22 @@ export class Reactor extends Base {
     this.pulseT += dt * (2.4 + 2.2 * tense + 4 * alarm); const beat = 0.62 + 0.38 * Math.pow(0.5 + 0.5 * Math.sin(this.pulseT), 2), strobe = Math.max(0, Math.sin(t * (2.2 + 4 * alarm))) ** 4;
     const dead = mood.koAge < 0.9 ? (Math.random() < mood.koAge ? 0.8 : 0.08) : 1;
     this.u.uPulse.value = beat * dead;
+    // The work lights fail as it gets worse (never all of them), and the beacons turn over amber into red.
+    const sick = alarm > 0.05 && Math.sin(t * 17) * Math.sin(t * 3.7) > 0.72 ? 0.55 : 1; this.u.uMain.value = (1 - 0.55 * alarm) * sick * (dead < 0.5 ? 0.3 : 1); this.key = (1 - 0.25 * alarm) * (sick < 1 ? 0.8 : 1);
+    this.u.uLampB.value.copy(this.lampB.copy(this.amber).lerp(this.red, alarm)).multiplyScalar((0.05 + 0.4 * tense + 1.5 * alarm) * (0.35 + 0.65 * strobe) * (1 - 0.8 * mood.hush));
     this.surge.value = Math.max(0, 1 - Math.abs(mood.koAge - 1.2) * 1.5) + mood.crown * 0.5;
     this.colour.value.copy(this.teal).lerp(this.amber, tense * 0.45 * (1 - alarm)).lerp(this.red, alarm); this.core2.copy(this.colour.value);
     for (let i = 0; i < 2; i++) this.field[i].value = this.kick[i].value;
-    glow.put(CELL.dot, 0, 3.8, -8.4, 14, 17, 0, this.core2, 0.17 * beat * dim * dead);
+    glow.put(CELL.dot, 0, 3.8, -8.4, 9, 12, 0, this.core2, 0.16 * beat * dim * dead);
 
     // Containment rings: each its own way, faster and more crooked as things get worse.
     const sp = 0.35 + 0.8 * tense + 1.6 * alarm + mood.crown * 3; for (let i = 0; i < 3; i++) { this.ringA[i] += dt * sp * SPIN[i]; const w = 0.05 + 0.1 * tense + 0.2 * alarm + 0.15 * mood.crown; P2.set(RING + i, 0, RING_Y[i] + Math.sin(t * 0.7 + i * 2) * 0.35, COL_Z, Math.sin(t * (0.6 + i * 0.13) + i) * w + 0.04, this.ringA[i], Math.cos(t * (0.5 + i * 0.17)) * w); }
 
     // Strobes.
-    for (const s of SIDES) { const k = (0.1 + 0.5 * tense + 0.5 * alarm) * strobe; glow.put(CELL.dot, s * 10.75, 4.77, -4.2, 3.4, 3.4, 0, this.red, (0.12 + 0.8 * k) * dim, 1.8); glow.put(CELL.flare, s * 10.75, 4.77, -4.2, 5.5, 1.8, 0, this.red, k * dim, 2); if (alarm > 0.02) { const a = t * 3.2 + s; this.beams.add(s * 10.75, 4.77, -4.4, 0.1, s * 10.75 + Math.sin(a) * 9, 3.4, -4.4 + Math.cos(a) * 9, 1.5, this.red, 0.5 * alarm * dim, 0.8); } }
+    for (const s of SIDES) { const k = (0.1 + 0.5 * tense + 0.5 * alarm) * strobe; glow.put(CELL.dot, s * 10.72, 4.7, -4.2, 1.6, 1.6, 0, this.lampB, (0.06 + 0.7 * k) * dim, 1.6); if (alarm > 0.02) { const a = t * 3.2 + s; this.beams.add(s * 10.75, 4.77, -4.4, 0.1, s * 10.75 + Math.sin(a) * 9, 3.4, -4.4 + Math.cos(a) * 9, 1.3, this.red, 0.2 * alarm * dim, 1); } }
     this.gain = alarm * 0.15 * strobe + this.surge.value * 0.25;
 
+    for (const x of LAMPS) this.beams.add(x, 6.3, -3.6, 0.3, x, 0, -3.1, 2.4, this.weld, 0.09 * this.u.uMain.value * dim, 1.3);
     this.machines(f, tense, alarm);
 
     // Steam: the joints breathe, then blow; geysers beside the cradle in the alarm.
@@ -224,11 +238,10 @@ export class Reactor extends Base {
     for (let i = 0; i < 2; i++) {
       const a = this.arcs[i], s = i ? 1 : -1; a.t -= dt;
       if (a.t < -0.6 - Math.random() * 4 * (1 - 0.7 * alarm)) { a.t = 0.22 + Math.random() * 0.25; a.r = Math.random() * 6; if (!this.low) glow.emit(BURST, s * 9.2, 3.7, -6.3, 6, this.arc, Math.PI / 2, 0.4); }
-      if (a.t > 0) { const j = Math.floor(t * 28 + a.r) % 3; this.bolt(f, s * 9.2, 3.8, -6.6, s * 3.2, 5 + j * 0.6, -8.4, (j - 1 || 0.6) * 2.2); glow.put(CELL.dot, s * 9.2, 3.7, -6.2, 2.8, 2.8, 0, this.arc, 0.7 * dim); }
-      else glow.put(CELL.dot, s * 9.2, 3.7, -6.2, 1.6, 1.6, 0, this.core2, 0.3 * dim);
+      if (a.t > 0) { const j = Math.floor(t * 28 + a.r) % 3; this.bolt(f, s * 9.2, 3.8, -6.6, s * 3.2, 5 + j * 0.6, -8.4, (j - 1 || 0.6) * 2.2); glow.put(CELL.dot, s * 9.2, 3.7, -6.2, 2.0, 2.0, 0, this.arc, 0.6 * dim); }
     }
     const r = this.roof; if ((r.t -= dt) < 0) { r.on = 0.35 + 0.3 * alarm; r.t = between(4, 9) * (1 - 0.7 * alarm) + 0.5; r.x = between(-5, 5); r.w = between(5, 9); r.seed = Math.random() * 9; if (alarm > 0.3) this.rumble = Math.max(this.rumble, 0.2); }
-    if (r.on > 0) { r.on -= dt; const j = Math.floor(t * 26 + r.seed) % 4; for (const s of SIDES) this.bolt(f, r.x, 6.9, -9, r.x + s * r.w, 6.1 + 0.3 * j, -9, (j % 2 ? 1 : -1) * 2.4); glow.put(CELL.dot, r.x, 6.8, -9, 14, 5, 0, this.core2, 0.35 * dim); }
+    if (r.on > 0) { r.on -= dt; const j = Math.floor(t * 26 + r.seed) % 4; for (const s of SIDES) this.bolt(f, r.x, 6.9, -9, r.x + s * r.w, 6.1 + 0.3 * j, -9, (j % 2 ? 1 : -1) * 2.4); glow.put(CELL.dot, r.x, 6.8, -9, 9, 4, 0, this.arc, 0.16 * dim); }
 
     if (this.flash > 0) { const q = this.flash * this.flash * 0.14, c = this.core2; this.u.uFlash.value.setRGB(c.r * q + q * 0.3, c.g * q + q * 0.3, c.b * q + q * 0.3); } else this.u.uFlash.value.setRGB(0, 0, 0);
     this.show.value.set(mood.crown > 0.2 ? 2 + mood.crownWho : 0, tense, alarm, 0);
@@ -243,7 +256,7 @@ export class Reactor extends Base {
     const d = this.door; if ((d.t -= dt) < 0) { d.to = d.to > 0.5 ? 0 : 1; d.t = d.to ? between(7, 11) : between(5, 10); this.rumble = Math.max(this.rumble, 0.22); }
     const to = alarm > 0.5 ? 0.72 + 0.03 * Math.sin(t * 31) * (Math.sin(t * 2.1) > 0.6 ? 1 : 0) : d.to; d.open += Math.max(-dt * 0.6, Math.min(dt * 0.6, to - d.open));
     P2.set(DOOR_L, DOOR_X - d.open * 2.7, 0, WALL_Z + 0.2); P2.set(DOOR_R, DOOR_X + d.open * 2.7, 0, WALL_Z + 0.2);
-    P2.set(HEART, DOOR_X, 4.4 + Math.sin(t), WALL_Z - 20, t * 0.9, t * 0.7, 0); if (d.open > 0.05) for (let i = -1; i < 2; i++) this.beams.add(DOOR_X + i * 0.4, 3.6, WALL_Z - 4, 0.6 * d.open, DOOR_X + i * 2.6 - 2, 0, -8, 1.8 * d.open, VIOLET, 0.42 * d.open * dim, 0.8);
+    P2.set(HEART, DOOR_X, 4.4 + Math.sin(t), WALL_Z - 20, t * 0.9, t * 0.7, 0); if (d.open > 0.05) for (let i = -1; i < 2; i++) this.beams.add(DOOR_X + i * 0.4, 3.6, WALL_Z - 4, 0.6 * d.open, DOOR_X + i * 2.6 - 2, 0, -8, 1.8 * d.open, HAZE, 0.16 * d.open * dim, 0.9);
 
     // Arms: pick a pose, go there, work, pick another. In the alarm they thrash.
     for (let s = 0; s < 2; s++) {
@@ -251,11 +264,11 @@ export class Reactor extends Base {
       if ((h.t -= dt) < 0) { h.weld = !h.weld && Math.random() < 0.6 ? 1 : 0; h.t = h.weld ? between(1, 2.2) : between(0.9, 2.2) * (1 - 0.6 * alarm); if (!h.weld) { h.ta = between(-0.15, 0.65); h.tb = between(0.6, 1.5); h.tc = between(0.1, 1.1); h.ty = between(-0.6, 0.6); } }
       h.a += (h.ta - h.a) * sp; h.b += (h.tb - h.b) * sp; h.c += (h.tc - h.c) * sp; h.yaw += (h.ty - h.yaw) * sp;
       P2.set(b, a.x, 0.75, a.z, 0, h.yaw + (a.f > 0 ? 0 : Math.PI), -h.a * 0.35); P2.on(b, b + 1, 0, 2.15, 0, 0, 0, -h.b); P2.on(b + 1, b + 2, 0, 1.65, 0, 0, 0, -h.c);
-      if (h.weld && dim > 0.4) { V.set(0, 1.35, 0).applyMatrix4(P2.m[b + 2]); if (Math.random() < 0.7) { glow.put(CELL.flare, V.x, V.y, V.z, 2.4, 1.8, 0, this.weld, 0.9, 3); glow.put(CELL.dot, V.x, V.y, V.z - 0.2, 5, 4, 0, this.weld, 0.3); } glow.emit(FALL_SPARK, V.x, V.y, V.z, times(this.low ? 12 : 34, dt), this.weld, -1.57, 0.7); }
+      if (h.weld && dim > 0.4) { V.set(0, 1.35, 0).applyMatrix4(P2.m[b + 2]); if (Math.random() < 0.7) { glow.put(CELL.dot, V.x, V.y, V.z, 0.5, 0.5, 0, this.weld, 1, 5); glow.put(CELL.dot, V.x, V.y, V.z - 0.2, 2.6, 2.2, 0, this.weld, 0.2); } glow.emit(FALL_SPARK, V.x, V.y, V.z, times(this.low ? 12 : 34, dt), this.weld, -1.57, 0.7); }
     }
     // The crane carries a cell from one end to the other.
     const c = this.crane, dx = c.to - c.x; c.v += (Math.sign(dx) * Math.min(2.4 + alarm * 1.5, Math.abs(dx)) - c.v) * Math.min(1, dt * 1.5); c.x += c.v * dt; if (Math.abs(dx) < 0.15) { c.to = between(-13, 13); }
-    const low = 1.2 + 0.55 * Math.sin(t * 0.37), sw = c.v * 0.05 + 0.02 * Math.sin(t * 1.6); P2.set(TROLLEY, c.x, 7.4, -6.7); P2.set(CAGE, c.x - sw * low, 6.9 - low, -6.7, 0, t * 0.2, sw); glow.put(CELL.dot, c.x - sw * 3, 6 - low, -6.3, 2.6, 3, 0, this.core2, 0.4 * dim);
+    const low = 1.2 + 0.55 * Math.sin(t * 0.37), sw = c.v * 0.05 + 0.02 * Math.sin(t * 1.6); P2.set(TROLLEY, c.x, 7.4, -6.7); P2.set(CAGE, c.x - sw * low, 6.9 - low, -6.7, 0, t * 0.2, sw); glow.put(CELL.dot, c.x - sw * 3, 6 - low, -6.3, 1.5, 1.8, 0, this.core2, 0.12 * dim);
     P2.set(WHEEL, -7.7, 1.75, -6.75, 0, 0, t * (0.5 + 3 * tense)); P2.set(FANS, -15, 4.2, -16.4, 0, 0, t * 4); P2.set(FANS + 1, 14.6, 4.2, -16.4, 0, 0, -t * 3.4);
   }
 
@@ -268,29 +281,14 @@ export class Reactor extends Base {
   bump(side: number, y: number, f: ArenaFrame) { super.bump(side, y, f); this.arcs[side < 0 ? 0 : 1].t = 0.5; f.glow.emit(GLASS, side * (WALL - 0.1), Math.max(1, y), -0.5, this.low ? 6 : 16, this.arc, side < 0 ? 0.6 : 2.5); }
   play(i: number) { if (i === 0) { this.door.to = 1; this.door.t = 8; } else if (i === 1) this.roof.t = 0; else if (i === 2) { this.crane.x = -6; this.crane.to = 6; } else if (i === 3) for (const h of this.hands) { h.weld = 1; h.t = 2; } }
 }
-const V = new THREE.Vector3(), VIOLET = C('#9a7cff');
+const LAMPS = [-6.2, 0, 6.2], V = new THREE.Vector3(), HAZE = C('#dce6f0');
 
-/** Read-outs: a trace, a dial, a scrolling band. They turn amber, then to a red warning. */
+/** Monitors: a trace, a dial, a row of bars. They turn amber, then to a red warning. */
 const READOUT = /* glsl */ `
-  float t = uTime + seed * 7.0; vec3 base = mix(mix(vec3(0.2, 1.0, 0.82), vec3(1.0, 0.6, 0.12), uShow.y), vec3(1.0, 0.16, 0.08), uShow.z), c = vec3(0.0); float blink = 0.55 + 0.45 * sign(sin(uTime * 9.0));
-  vec2 e = abs(q) - vec2(vAsp - 0.06, 0.94); float inside = step(max(e.x, e.y), 0.0), cor = step(-0.35, e.x) * step(-0.35, e.y); c += base * smoothstep(0.03, 0.01, abs(max(e.x, e.y))) * (0.35 + cor);
-  if (uShow.x > 1.5 && mode < 1.5) { vec2 p = q * 0.5 + 0.5; c += uCrown.rgb * 2.2 * texture2D(uMarks, vec2((clamp((p.x - 0.5) * 1.05 + 0.5, 0.0, 1.0) + uShow.x - 2.0) * 0.25, clamp(p.y, 0.0, 1.0))).a; }
-  else if (mode > 1.5) { float k = fract(q.x * 0.9 - uTime * (0.3 + uShow.z)); c += base * smoothstep(0.06, 0.0, abs(k - 0.5 + abs(q.y) * 0.25) - 0.09) * step(abs(q.y), 0.6) * (0.5 + 0.5 * uShow.y); }
-  else if (uShow.z > 0.5) { float tr = ngon(q + vec2(0.0, 0.12), 3.0, 0.42); c += base * (ring(tr, 0.06) + fill(box2(q + vec2(0.0, 0.02), vec2(0.045, 0.2))) + fill(length(q + vec2(0.0, 0.34)) - 0.055)) * blink * 1.6; c += base * 0.2 * step(0.5, fract((q.x + q.y) * 2.5 - uTime)) * step(0.72, abs(q.y)); }
-  else if (mode < 0.5) { float y = 0.12 * sin(q.x * 9.0 + t * 3.0) + (0.12 + 0.3 * uShow.y) * sin(q.x * 3.1 - t * 1.7) * sin(t * 0.9 + q.x * 7.0); c += base * smoothstep(0.05, 0.0, abs(q.y - 0.2 - y)); vec2 g = fract(q * 5.0); c += base * 0.12 * step(0.94, max(g.x, g.y)); for (int i = 0; i < 6; i++) { float f = float(i), h = 0.1 + 0.3 * hash1(f + floor(t * 2.0)); c += base * 0.6 * fill(box2(q - vec2(-0.9 + f * 0.36, -0.8 + h * 0.5), vec2(0.11, h * 0.5))); } }
-  else { float d = length(q), a = atan(q.y, q.x); c += base * (ring(d - 0.7, 0.03) + ring(d - 0.45, 0.02) * step(0.0, sin(a * 3.0 + t)) + ring(d - 0.58, 0.09) * step(0.3, sin(a * 24.0)) * step(0.0, sin(a - t * 0.6))); c += base * fill(ngon(turn(t * 0.4) * q, 6.0, 0.2)) * (0.5 + 0.5 * sin(t * 3.0)); }
-  return (c * (0.8 + 0.2 * sin(q.y * 90.0 + uTime * 8.0)) + base * 0.07) * inside * 1.5;`;
-
-/** A pillar of pipes, a rail with a chain, a heavy valve, loops of cable. */
-function FORE(g: CanvasRenderingContext2D, cell: number) {
-  const dark = '#000', lit = '#b0b0b0';
-  const pipe = (x: number, w: number, y0 = -1.2, y1 = 1.2) => { g.fillStyle = dark; g.fillRect(x - w / 2, y0, w, y1 - y0); g.fillStyle = lit; g.fillRect(x + w * 0.3, y0, w * 0.1, y1 - y0); };
-  const cuff = (x: number, y: number, w: number) => { g.fillStyle = dark; g.fillRect(x - w / 2, y, w, 0.13); g.fillStyle = lit; g.fillRect(x - w / 2, y, w, 0.025); };
-  switch (cell) {
-    case 0: pipe(-0.35, 0.36); pipe(0.12, 0.2); pipe(0.4, 0.12); cuff(-0.35, -0.55, 0.5); cuff(-0.35, 0.3, 0.5); cuff(0.12, -0.1, 0.32); g.fillStyle = dark; g.fillRect(0.0, 0.3, 0.7, 0.5); g.fillStyle = '#fff'; g.fillRect(0.12, 0.4, 0.08, 0.06); g.fillRect(0.28, 0.4, 0.08, 0.06); break;
-    case 1: for (const x of [-0.8, 0.1, 0.9]) pipe(x, 0.14, -0.6); g.strokeStyle = dark; g.lineWidth = 0.1; for (const [a, b] of [[-0.8, 0.1], [0.1, 0.9]]) { g.beginPath(); g.moveTo(a, -0.5); g.quadraticCurveTo((a + b) / 2, 0.15, b, -0.5); g.stroke(); g.beginPath(); g.moveTo(a, 0.15); g.quadraticCurveTo((a + b) / 2, 0.75, b, 0.15); g.stroke(); } break;
-    case 2: pipe(0.1, 0.5); cuff(0.1, -0.45, 0.75); cuff(0.1, 0.4, 0.75); g.strokeStyle = dark; g.lineWidth = 0.1; g.beginPath(); g.ellipse(-0.45, 0, 0.3, 0.38, 0, 0, 7); g.stroke(); for (let i = 0; i < 3; i++) { g.beginPath(); g.moveTo(-0.45, 0); g.lineTo(-0.45 + Math.cos(i * 2.1) * 0.3, Math.sin(i * 2.1) * 0.38); g.stroke(); } g.fillStyle = dark; g.fillRect(-0.45, -0.06, 0.5, 0.12); g.strokeStyle = lit; g.lineWidth = 0.02; g.beginPath(); g.ellipse(-0.45, 0, 0.33, 0.41, 0, 3.4, 5.6); g.stroke(); break;
-    case 3: for (let i = 0; i < 4; i++) { g.strokeStyle = dark; g.lineWidth = 0.13 - i * 0.02; g.beginPath(); g.moveTo(-1, -0.9 + i * 0.15); g.bezierCurveTo(-0.5, 0.2 + i * 0.2, 0.1, 0.3 + i * 0.1, 1, -1.05); g.stroke(); } g.fillStyle = dark; g.fillRect(-1.1, -1.1, 2.2, 0.16); break;
-    default: break;
-  }
-}
+  float t = uTime + seed * 7.0; vec3 base = mix(mix(vec3(0.45, 0.72, 0.66), vec3(0.95, 0.6, 0.2), uShow.y), vec3(0.95, 0.16, 0.1), uShow.z), c = vec3(0.012, 0.016, 0.018); float blink = 0.55 + 0.45 * sign(sin(uTime * 7.0));
+  if (uShow.x > 1.5 && mode < 1.5) { vec2 p = q * 0.5 + 0.5; c += uCrown.rgb * 1.2 * texture2D(uMarks, vec2((clamp((p.x - 0.5) * 1.05 + 0.5, 0.0, 1.0) + uShow.x - 2.0) * 0.25, clamp(p.y, 0.0, 1.0))).a; }
+  else if (mode > 1.5) { float i = floor(q.x * 3.0), h = hash1(i + floor(t * 1.5)); c += base * 0.5 * step(abs(fract(q.x * 3.0) - 0.5), 0.36) * step(q.y, -0.6 + 1.3 * h * (0.5 + 0.5 * uShow.y)) * step(-0.75, q.y); }
+  else if (uShow.z > 0.5) { float tr = ngon(q + vec2(0.0, 0.12), 3.0, 0.42); c += base * 0.8 * (ring(tr, 0.05) + fill(box2(q + vec2(0.0, 0.02), vec2(0.045, 0.2))) + fill(length(q + vec2(0.0, 0.34)) - 0.055)) * blink; }
+  else if (mode < 0.5) { float y = 0.1 * sin(q.x * 9.0 + t * 3.0) + (0.1 + 0.25 * uShow.y) * sin(q.x * 3.1 - t * 1.7) * sin(t * 0.9 + q.x * 7.0); c += base * 0.8 * smoothstep(0.04, 0.0, abs(q.y - 0.2 - y)); vec2 g = fract(q * 5.0); c += base * 0.04 * step(0.95, max(g.x, g.y)); for (int i = 0; i < 6; i++) { float f = float(i), h = 0.1 + 0.3 * hash1(f + floor(t * 2.0)); c += base * 0.35 * fill(box2(q - vec2(-0.9 + f * 0.36, -0.8 + h * 0.5), vec2(0.11, h * 0.5))); } }
+  else { float d = length(q), a = atan(q.y, q.x); c += base * 0.6 * (ring(d - 0.7, 0.02) + ring(d - 0.58, 0.08) * step(0.5, sin(a * 24.0)) * step(0.0, sin(a - t * 0.4))); c += base * 0.8 * fill(box2(turn(0.8 * sin(t * 0.7)) * q - vec2(0.0, 0.25), vec2(0.015, 0.28))); }
+  return c;`;

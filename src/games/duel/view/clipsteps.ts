@@ -105,7 +105,7 @@ export class Footwork {
           const ex = f.x - wx, ez = f.z - wz, e = Math.hypot(ex, ez);
           if (e > 0.12) { f.x = wx + (ex * 0.12) / e; f.z = wz + (ez * 0.12) / e; } // it may lag this much, no more
           f.ox = f.x - wx; f.oz = f.z - wz;
-        } else { const k = Math.exp(-dt * 16); f.ox *= k; f.oz *= k; f.x = wx + f.ox; f.z = wz + f.oz; }
+        } else { const k = Math.exp(-dt * 24); f.ox *= k; f.oz *= k; f.x = wx + f.ox; f.z = wz + f.oz; }
         f.ankle.x += f.x - wx; f.ankle.z += f.z - wz;
         if (f.low < 0) f.ankle.y -= f.low;
         continue;
@@ -117,6 +117,7 @@ export class Footwork {
         const tz = wz + v * (left + 0.035), k = smooth(u);
         f.x = f.sx + (wx - f.sx) * k; f.z = f.sz + (tz - f.sz) * k;
         const up = f.high * Math.sin(Math.PI * Math.min(1, u * 1.05)) ;
+        f.ox = f.x - wx; f.oz = f.z - wz; // (should the pose pick it up now, it goes on from here)
         f.ankle.x += f.x - wx; f.ankle.z += f.z - wz; f.ankle.y += Math.max(0, up);
         // heel first off the floor, toe last on to it
         const tip = 0.55 * Math.sin(Math.PI * Math.min(1, u * 1.5)) * clamp(f.high * 9, 0, 1) * (v * (tz - f.sz) >= -0.01 || tz > f.sz ? 1 : -0.4);
@@ -131,6 +132,7 @@ export class Footwork {
         const oe = other.len === 0 && other.low < 0.035 && Number.isFinite(other.x) ? Math.hypot(other.x - other.ball.x, other.z - at - other.ball.z) : 0;
         if (e >= oe || e > trip * 1.8) { f.sx = f.x; f.sz = f.z; f.t = 0; f.len = clamp(0.125 - fast * 0.011, 0.06, 0.125); f.high = clamp(0.03 + e * 0.22, 0.035, 0.13); }
       }
+      f.ox = ex; f.oz = ez;
       f.ankle.x += ex; f.ankle.z += ez;
       if (f.low < 0) f.ankle.y -= f.low;
     }

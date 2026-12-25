@@ -11,6 +11,7 @@ import { throwPose } from '../sim/throws';
 import type { FighterState, MoveDef, MoveSlot } from '../sim/types';
 import { FighterModel, makeRim } from './fighters';
 import { preloadHeroes } from './heroes';
+import { clothTexture, placeLight } from './realkit';
 
 /** What they show off, in turn: the light string, the heavy string, a throw on a stand-in, and a special. */
 const SHOWCASE: MoveSlot[][] = [['light', 'light2', 'light3'], ['heavy', 'heavy2'], ['throw'], ['special1']];
@@ -28,32 +29,38 @@ function airborne(def: MoveDef, tick: number): number {
 }
 
 export const createPreview: LookPreviewFactory = async ({ render: core, assets, stage }) => {
-  await preloadHeroes(assets);
+  await preloadHeroes(assets, false);
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0b0c12);
-  scene.fog = new THREE.Fog(0x0b0c12, 12, 30);
-  const env = core.skyEnvironment('#1d2230', '#5a5f72', '#0b0c11', ['#ffffff', '#ffcf5a']);
+  scene.background = new THREE.Color(0x08090b);
+  scene.fog = new THREE.Fog(0x08090b, 4.5, 12);
+  const env = placeLight(core, 'studio_small_08', { turn: 0.3, sat: 0.5, sky: '#fff6ea', ground: '#1c1a17', contrast: 1.3, max: 30 }).env;
   scene.environment = env;
-  if (env) scene.environmentIntensity = 0.6;
+  if (env) scene.environmentIntensity = 0.3;
 
   const boost = env ? 1 : 1.5;
-  const key = new THREE.DirectionalLight(0xfff0dc, 3.2 * boost);
+  const key = new THREE.DirectionalLight(0xfff0dc, 3.8 * boost);
   key.position.set(4, 7, 6);
-  const rimL = new THREE.DirectionalLight(0x8fbaff, 2.6 * boost);
+  const rimL = new THREE.DirectionalLight(0xdce8ff, 4.2 * boost);
   rimL.position.set(-5, 4, -6);
-  const fill = new THREE.DirectionalLight(0xffffff, 0.9 * boost);
+  const fill = new THREE.DirectionalLight(0xffffff, 0.25 * boost);
   fill.position.set(-4, 2, 6);
-  const hemi = new THREE.HemisphereLight(0xa9b4d0, 0x1a1c24, 1.2 * boost);
+  const hemi = new THREE.HemisphereLight(0xb4bcc8, 0x2a2622, 0.2 * boost);
   scene.add(key, rimL, fill, hemi);
 
-  const floorMat = new THREE.MeshStandardMaterial({ color: 0x0c0d12, roughness: 0.35, metalness: 0.55 });
+  // The plinth is a steel disc on a dark studio floor; its stains come from the picture the suits are worn with.
+  const wear = clothTexture().clone(); wear.repeat.set(2, 2); wear.needsUpdate = true;
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x121314, roughness: 0.8, metalness: 0 });
   const floor = new THREE.Mesh(new THREE.CircleGeometry(30, 48).rotateX(-Math.PI / 2), floorMat);
-  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x15171f, roughness: 0.3, metalness: 0.7 });
-  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.35, 0.12, 48), plinthMat);
+  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x3c3f42, roughness: 0.75, metalness: 0.7, roughnessMap: wear });
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.3, 0.12, 64), plinthMat);
   plinth.position.y = 0.06;
-  const ringMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.3, 0.012, 6, 96).rotateX(Math.PI / 2), ringMat);
+  const ringMat = new THREE.MeshStandardMaterial({ color: 0x1a1b1d, roughness: 0.5, metalness: 0.4 });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.28, 0.014, 8, 96).rotateX(Math.PI / 2), ringMat);
   ring.position.y = 0.12;
+  if (core.preset.shadows !== 'none') {
+    key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -0.0006; key.shadow.normalBias = 0.02; key.shadow.radius = 2.5;
+    const c = key.shadow.camera; c.left = -2.6; c.right = 2.6; c.top = 2.8; c.bottom = -2.6; c.near = 1; c.far = 18; floor.receiveShadow = plinth.receiveShadow = true;
+  }
   scene.add(floor, plinth, ring);
 
   const camera = new THREE.PerspectiveCamera(30, innerWidth / Math.max(1, innerHeight), 0.1, 60);
@@ -61,8 +68,8 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
   turntable.position.y = 0.12;
   scene.add(turntable);
   const rim = makeRim();
-  rim.color.value.set('#a8c4ff');
-  rim.strength.value = 0.5;
+  rim.color.value.set('#dfe8f6');
+  rim.strength.value = 0.04;
 
   let model: FighterModel | null = null;
   let shown = '';
@@ -118,7 +125,7 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
   const dbg = { dist: 0, lookY: 0.98, angle: NaN as number, pause: false, state: '', slot: '', tick: 0, anim: '', facing: 1 as 1 | -1, y0: 0, vx: 0, vy: 0, hold: false };
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__duelPreview = { dbg, core, fs, get model() { return model; }, view: (d: number, y: number, a: number) => { dbg.dist = d; dbg.lookY = y; dbg.angle = a; } };
 
-  core.finish = { saturation: 1.08, contrast: 1.06, warmth: 0.02, vignette: 0.45, grain: 0.012, motionBlur: 0, bloom: 0.6 };
+  core.finish = { saturation: 1.12, contrast: 1.3, warmth: 0.01, vignette: 0.45, grain: 0.03, motionBlur: 0, bloom: 0.16, curve: 'soft' };
   core.renderer.toneMappingExposure = 1;
   core.setView(scene, camera);
 
@@ -134,7 +141,6 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
       scene.add(model.world);
       fs.fighter = pick.fighter;
       fs.state = 'idle'; fs.move = null; fs.stateTicks = 0;
-      ringMat.color.copy(model.colours.glow).multiplyScalar(1.4);
       model.flare(1);
       showT = 1.6; showIdx = 0;
     },
@@ -210,7 +216,7 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
       stage.removeEventListener('pointerup', up);
       stage.removeEventListener('pointercancel', up);
       model?.dispose(); extra?.dispose();
-      for (const m of [floorMat, plinthMat, ringMat]) m.dispose();
+      for (const m of [floorMat, plinthMat, ringMat, wear]) m.dispose();
       for (const o of [floor, plinth, ring]) o.geometry.dispose();
       for (const l of [key, rimL, fill]) l.dispose();
       scene.environment = null;

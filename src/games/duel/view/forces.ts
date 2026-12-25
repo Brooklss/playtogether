@@ -1,5 +1,5 @@
 /**
- * Two shapes made of pure force: the dome a hero throws up when they burst out
+ * Two things you feel more than see: the swell of air and grit a hero throws up when they burst out
  * of a combo, and the wall of pressure between two fighters locked in a clash.
  * Both are there from the start and simply hidden while nothing happens.
  */
@@ -27,7 +27,7 @@ export class Forces {
           void main() {
             float fr = pow(1.0 - abs(dot(normalize(vN), normalize(cameraPosition - vW))), 2.2), a = atan(vP.z, vP.x) / 6.2832;
             float n = texture2D(uNoise, vec2(a * 4.0, vP.y * 0.9 - uTime * 1.3)).r, ribs = smoothstep(0.5, 0.66, n), foot = smoothstep(0.22, 0.0, vP.y);
-            vec3 c = uC * (fr * 2.2 + ribs * fr * 2.0 + foot * 1.5 + 0.07) + vec3(1.0) * pow(fr, 4.0) * 1.2;
+            vec3 c = mix(uC, vec3(0.8), 0.45) * (fr * 0.5 + ribs * fr * 0.8 + foot * (0.4 + ribs) * 0.9 + 0.01);
             gl_FragColor = vec4(c * uA, 1.0);
             #include <tonemapping_fragment>
             #include <colorspace_fragment>
@@ -53,7 +53,7 @@ export class Forces {
           float rays = smoothstep(0.54, 0.7, n) * smoothstep(R * 0.35, R, r) * smoothstep(R * 1.9, R, r), wave = exp(-pow((r - (1.0 - uK.z) * 2.6) * 7.0, 2.0)) * uK.z;
           vec3 c = side * (halo * 1.0 + shell * 1.5 + second + rays * (0.4 + 0.8 * uK.w) + wave * 1.8) + vec3(1.0, 0.98, 0.94) * (seam * 2.4 + wave * 0.6);
           c *= smoothstep(2.95, 2.2, abs(p.x)) * smoothstep(2.45, 1.8, abs(p.y));
-          gl_FragColor = vec4(c * uK.x * 0.42, 1.0);
+          gl_FragColor = vec4(c * uK.x * 0.26, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,

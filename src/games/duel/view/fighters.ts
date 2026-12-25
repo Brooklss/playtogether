@@ -11,7 +11,7 @@ import type { RenderCore } from '../../../platform/render/renderCore';
 import { FIGHTERS, type FighterId, type FighterInfo } from '../config/fighters';
 import { GRAB } from '../sim/props';
 import { MOVES } from '../sim/moves';
-import type { AnimId, FighterState, MoveDef, MoveSlot } from '../sim/types';
+import { MOVE_SLOTS, type AnimId, type FighterState, type MoveDef, type MoveSlot } from '../sim/types';
 import { Bin } from './bin';
 import { buildBlocky } from './blocky';
 import { HeroBody, heroReady } from './heroes';
@@ -20,9 +20,11 @@ import { FLAT, heading, heldAt, heldPose, holdPose, turnSteps, type Grip } from 
 import { Hand } from './hands';
 import { rocked } from './acts';
 import { Motion } from './motion';
-import { P, POSE_N, Rig, dimsFor, type Dims } from './rig';
+import { P, POSE_N, Rig, dimsFor, legFK, legReach, type Dims } from './rig';
 import { cycleOf } from './clipmap';
+import { shuffleCycle } from './katasteps';
 import { Limb, SHUFFLE, STRIDE, buildPoses, newAnimInfo, targetPose, type AnimInfo, type PoseSet } from './poses';
+import { BUTT } from './katashaft';
 import type { Rim } from './rim';
 
 export { makeRim, type Rim } from './rim';
@@ -78,9 +80,12 @@ const REACH = new Map<FighterId, Partial<Record<MoveSlot, readonly [number, numb
 /** Blows that must meet the rival, and how high on a standing body (share of their height). */
 const MEETS: ReadonlySet<MoveSlot> = new Set<MoveSlot>(['light', 'light2', 'light3', 'heavy', 'heavy2', 'forwardLight', 'forwardHeavy', 'dashAttack', 'crouchHeavy']);
 const AIM: Partial<Record<AnimId, number>> = { jab: 0.87, cross: 0.87, leap: 0.86, elbow: 0.87, backfist: 0.88, slash: 0.74, hook: 0.8, palm: 0.72, strike: 0.8 };
+/** Parts of two bodies that cannot be in one place, and how far apart they have to stay (m). */
+const BULK: readonly (readonly [AnchorName, AnchorName, number])[] = [['chest', 'chest', 0.1], ['head', 'head', 0.25], ['head', 'chest', 0.12], ['chest', 'head', 0.12], ['back', 'back', 0.5]];
 /** Metres between the two when one swings the other round. */
 const SWING = 1.15;
 
+const _ankle = new THREE.Vector3(), _sole = new THREE.Quaternion();
 const _across = new THREE.Vector3(), _upward = new THREE.Vector3(), _ahead = new THREE.Vector3(), _basis = new THREE.Matrix4();
 
 /** Points a trail can follow. */
@@ -114,6 +119,8 @@ export class FighterModel implements HasAnchors {
   private vis = 1;
   private thin = 1;
   private plant = 0;
+  /** Ticks the front hand has been off the shaft: it opens only if it stays off. */
+  private slip = 0;
   private started = false;
   private readonly from = new Float32Array(POSE_N);
   private chained = false;
@@ -131,12 +138,16 @@ export class FighterModel implements HasAnchors {
   /** Drawn this far from where the simulation says (only during and just after a throw). */
   private readonly off = new THREE.Vector3();
   /** How a thrown body was let go: its pitch, the pitch it must land with, and its turn. */
-  private readonly carry = { on: false, tip: 0, flat: 0, yaw: 0 };
+  private readonly carry = { on: false, tip: 0, flat: 0, yaw: 0, style: 'slam' as NonNullable<MoveDef['throwStyle']> };
   private readonly spot = new THREE.Vector3();
   /** Clash: where it began, how it stands, and the winner's follow-through (ticks left). */
   private clashX = 0;
   private lead = 0;
+  private lastThrow = false;
   private after = 0;
+  /** Just broken out of a grab (1), or had one broken (-1); and the ticks left of it. */
+  private broke = 0;
+  private broken = 0;
   private toldLead = NaN;
   private toldLeft = NaN;
   /** Lights of this air string so far. */
@@ -151,7 +162,11 @@ export class FighterModel implements HasAnchors {
   /** Drawn this far along the stage from where the simulation has them, so that a blow lands on the rival and not short of them or through them. */
   private lunge = 0;
   private want = 0;
+  /** How far the hands move up a long weapon for a rival this near (m). */
+  private choke = 0;
   private lift = 0;
+  /** Pushed back this far from a rival whose body it would otherwise stand in (m, away from them). */
+  private clear = 0;
   /** Has been drawn since the last cut (so the hands may no longer jump). */
   private settled = false;
   private metX = 0;
@@ -209,18 +224,23 @@ export class FighterModel implements HasAnchors {
     this.hero?.pose(this.rig, this.motion.pose);
   }
 
+  /** Does this move have to land on the rival, wherever they stand? */
+  private meets(slot: MoveSlot) { return MEETS.has(slot) || (!!this.poses.katas[slot] && !slot.startsWith('air') && slot !== 'special2' && !MOVES[this.id][slot].projectile); }
+
   /** Strike each blow once at the origin and see how far it carries. */
   private measure() {
     if (!this.hero || REACH.has(this.id)) return;
     const out: Partial<Record<MoveSlot, readonly [number, number, number]>> = {}, a = this.anim;
     const fs: FighterState = { fighter: 0, x: 0, y: 0, vx: 0, vy: 0, facing: 1, health: 1, maxHealth: 1, meter: 0, state: 'attack', move: null, stateTicks: 0, combo: 0, reel: 'none', recharge: [0, 0], style: 0, holding: -1, wins: 0 };
-    for (const slot of MEETS) {
+    for (const slot of MOVE_SLOTS) {
+      if (!this.meets(slot)) continue;
       const def = MOVES[this.id][slot];
       fs.move = slot; fs.stateTicks = def.hitTicks?.[0] ?? def.startup;
       targetPose(this.target, this.id, this.poses, this.d, fs, def, 0, 0, a, this.motion.react);
       this.rig.apply(this.target); this.hero.pose(this.rig, this.target);
       this.root.updateMatrixWorld(true);
       if (a.limb === Limb.None) { this.anchor(def.anim === 'headbutt' ? 'eyes' : 'chest', _ahead); _ahead.x += def.anim === 'headbutt' ? 0.05 : 0.24; } else { this.limbPoints(a.limb, _across, _ahead); if (_across.x > _ahead.x) _ahead.copy(_across); }
+      if (BUTT[this.id]?.includes(slot)) { this.anchor('weaponButt', _ahead); if (this.id === 'foldwalker') _ahead.x += 0.62; }
       out[slot] = [_ahead.x, _ahead.y, this.target[P.px] * this.info.costume.height];
     }
     REACH.set(this.id, out);
@@ -232,9 +252,19 @@ export class FighterModel implements HasAnchors {
     let to = 0, rate = 9;
     if (def && far && r && slot && fs.y < 0.3 && r.y < 1.2 && r.state !== 'down' && r.state !== 'getup' && r.state !== 'thrown') {
       const s = def.hitTicks?.[0] ?? def.startup, t = fs.stateTicks, D = (this.rivalX - x) * f, tall = FIGHTERS[r.fighter]?.costume.height ?? 1, armed = this.poses.shaft;
-      if (t <= s + 1 && r.state !== 'launched') {
+      if (armed && this.poses.katas[slot] && this.anim.limb === Limb.HandR) {
+        // A long weapon is shortened for somebody close: the hands choke up on it, so that the point stops at them.
+        if (t <= s + 1) {
+          const room = D - 0.12, back = Math.max(-0.75, Math.min(0, D - 0.72 - far[2]));
+          this.want = D > 0.2 ? back : 0; this.choke = D > 0.2 ? Math.max(0, Math.min(def.anim === 'stab' ? 0.95 : 0.32, far[0] + back - room)) / this.info.costume.height : 0;
+        }
+        const k = clamp01((t - s * 0.35) / (s * 0.45)) * (1 - clamp01((t - s - def.active - 1) / 9));
+        this.target[P.slide] += (BUTT[this.id]?.includes(slot) ? 0.6 : -1) * this.choke * k;
+      } else if (t <= s + 1 && r.state !== 'launched') {
         const gap = Math.min(armed ? 0 : D - 0.13 - far[0], D - (armed ? 0.95 : 0.66) - far[2]); // on the mark, but never inside them
-        this.want = D > 0.2 && (armed || gap < 0.75) ? Math.max(-0.5, Math.min(armed ? 0 : 0.5, gap)) : 0;
+        // a leg that is too long for the distance folds (below), so a kick gives way less
+        const kick = this.anim.limb >= Limb.FootL && !!this.poses.katas[slot];
+        this.want = D > 0.2 && (armed || gap < 0.75) ? Math.max(kick ? -0.3 : -0.5, Math.min(armed ? 0 : 0.5, gap)) : 0;
         const aim = AIM[def.anim], low = r.state === 'crouch' || r.state === 'crouchBlock';
         this.lift = aim && !armed && this.want !== 0 ? Math.max(-0.45, Math.min(0.6, ((low ? aim * 0.68 : aim) * 1.8 * tall - far[1]) / 0.72)) : 0;
       }
@@ -243,6 +273,39 @@ export class FighterModel implements HasAnchors {
       if (k > 0) this.target[this.anim.limb === Limb.HandL ? P.aLx : P.aRx] += this.lift * k * (this.anim.limb === Limb.HandL || this.anim.limb === Limb.HandR ? 1 : 0);
     }
     if (!frozen) this.lunge += (to - this.lunge) * (1 - Math.exp(-dt * rate));
+    if (slot && r && this.anim.limb >= Limb.FootL && this.poses.katas[slot]?.folds) this.fold(r, x, f);
+  }
+
+  /** A foot stops at the body it meets: the knee of the kicking leg stays bent by as much as the rival is too near. */
+  private fold(r: FighterState, x: number, f: number) {
+    if (r.state === 'down' || r.state === 'thrown' || Math.abs(r.y - this.root.position.y) > 1.5) return;
+    const i = this.anim.limb === Limb.FootL ? 0 : 1, H = this.info.costume.height, D = (this.rivalX - x - this.lunge) * f, t = this.target;
+    if (D < 0.35) return;
+    legFK(t, i, this.d, _ankle, _sole);
+    _across.set(0, -this.d.ankle, 0.16).applyQuaternion(_sole);
+    const over = Math.max(0, _across.z) + _ankle.z - (D - 0.12) / H;
+    if (over <= 0 || _ankle.y < 0.2) return;
+    const side = 1 - clamp01((Math.abs(_ankle.x) - 0.3) / 0.25);
+    _ankle.z -= Math.min(over, 0.6) * side;
+    legReach(t, i, this.d, _ankle, _sole);
+  }
+
+  /** Two bodies do not stand in one place: where chests, heads or hips would, both give way, half each. */
+  private room(fs: FighterState, x: number, dt: number, frozen: boolean) {
+    const r = this.rival, him = r ? DRAWN_BY.get(r) : undefined, f = fs.facing === -1 ? -1 : 1;
+    let want = 0;
+    const solid = (s: FighterState) => s.y < 0.7 && s.state !== 'down' && s.state !== 'thrown' && s.state !== 'dodge' && s.state !== 'ko' && s.state !== 'clash' && s.move !== 'throw' && s.move !== 'backThrow' && s.move !== 'finisher';
+    if (r && him && him !== this && him.started && solid(fs) && solid(r) && (this.rivalX - x) * f > 0.3 && (r.facing || 1) !== f && Math.abs(him.root.position.x - this.rivalX) < 0.8) {
+      let over = 0;
+      for (let k = 0; k < BULK.length; k++) {
+        const [mine, his, need] = BULK[k];
+        this.anchor(mine, _across); him.anchor(his, _ahead);
+        const dy = Math.abs(_across.y - _ahead.y); if (dy > 0.3) continue;
+        over = Math.max(over, need * (1 - (dy / 0.3) ** 2 * 0.6) - (_ahead.x - _across.x) * f);
+      }
+      want = clamp01((over + this.clear + him.clear) / 1.2) * 0.6;
+    }
+    if (!frozen) this.clear += (want - this.clear) * (1 - Math.exp(-dt * (want > this.clear ? 40 : 9)));
   }
 
   /** World position of a point on the body as drawn this frame (after `update`), written into `out`. */
@@ -311,7 +374,8 @@ export class FighterModel implements HasAnchors {
     if (!frozen) {
       // Phase of the feet, tied to the ground covered so that they do not slide.
       const H = this.info.costume.height * 4;
-      if (this.poses.clips && (fs.state === 'walk' || fs.state === 'dash')) { const h = this.info.costume.height; this.walk += (fwd * dt * TAU) / (h * cycleOf(fwd / h, fs.state === 'dash')); }
+      if (fs.state === 'walk' && fs.holding < 0) { if (this.wasState !== 'walk') this.walk = fwd < 0 ? TAU * 0.88 : 0; const h = this.info.costume.height; this.walk += (fwd * dt * TAU) / (h * shuffleCycle(this.id, fwd / h)); }
+      else if (this.poses.clips && (fs.state === 'walk' || fs.state === 'dash')) { const h = this.info.costume.height; this.walk += (fwd * dt * TAU) / (h * cycleOf(fwd / h, fs.state === 'dash')); }
       else if (fs.state === 'walk') this.walk += (fwd * dt * TAU * SHUFFLE.floor * 2) / (H * STRIDE.walk);
       else if (fs.state === 'dash') this.walk += (Math.max(3, Math.abs(fwd)) * dt * TAU) / (H * STRIDE.dash);
       else if (fs.state === 'hit' || fs.state === 'block') this.walk += (fwd * dt * TAU) / (H * STRIDE.hit);
@@ -335,8 +399,9 @@ export class FighterModel implements HasAnchors {
     this.throwing(fs, def, x, y, dt, frozen);
     this.nearing(fs, x, dt, frozen);
     this.meeting(fs, def, x, dt, frozen);
+    this.room(fs, x, dt, frozen);
     if (!this.started) { m.snap(); this.started = true; this.hero?.hands.snap(); this.vis = this.anim.vis; this.thin = this.anim.thin; this.plant = this.anim.plantW; }
-    m.step(this.target, this.anim, fs, Math.max(0, dt), frozen, x + this.off.x + this.lunge);
+    m.step(this.target, this.anim, fs, Math.max(0, dt), frozen, x + this.off.x + this.lunge - this.clear * facing);
     if (!frozen) {
       this.vis += (this.anim.vis - this.vis) * Math.min(1, dt * 30);
       this.plant += (this.anim.plantW - this.plant) * Math.min(1, dt * 40);
@@ -345,14 +410,14 @@ export class FighterModel implements HasAnchors {
     const f = facing, T = m.turn;
     this.root.rotation.y = T > 0 ? -facing * Math.PI * T * T * (3 - 2 * T) : 0;
     const v = Math.max(0.001, this.vis);
-    this.root.position.set(x + this.off.x + this.lunge, y + this.off.y, z + this.off.z);
+    this.root.position.set(x + this.off.x + this.lunge - this.clear * facing, y + this.off.y, z + this.off.z);
     if (!frozen) this.thin += (this.anim.thin - this.thin) * Math.min(1, dt * 34);
     this.root.scale.set(f * v * this.thin, v, v);
     this.root.visible = v > 0.01;
     this.glowBoost = Math.max(0, this.glowBoost - dt * 1.4);
     const power = this.glowBoost + this.anim.glow + (fs.state === 'attack' && (fs.move === 'crownArt' || def?.projectile) ? 0.35 : 0) + (this.anim.limb === Limb.None && def?.anim === 'eyebeam' && this.anim.phase === 1 && fs.state === 'attack' ? 0.8 : 0);
     if (this.hero) {
-      { const a = this.anim; if (!frozen) { this.hero.hands.jolt(0, m.jolt[0] * 0.55); this.hero.hands.jolt(1, m.jolt[1] * 0.55); } this.hero.hands.step(frozen ? dt * 0.4 : dt, a.handL === Hand.Grip && this.poses.shaft && this.hero.offHand < 0.5 ? Hand.Guard : a.handL, a.handR, a.handRate, time, a.life, a.flexL, a.flexR); }
+      { const a = this.anim; if (!frozen) { this.slip = this.hero.offHand < 0.5 ? Math.min(4, this.slip + dt * 60) : 0; this.hero.hands.jolt(0, m.jolt[0] * 0.55); this.hero.hands.jolt(1, m.jolt[1] * 0.55); } this.hero.hands.step(frozen ? dt * 0.4 : dt, a.handL === Hand.Grip && this.poses.shaft && this.slip > 2.5 ? Hand.Guard : a.handL, a.handR, a.handRate, time, a.life, a.flexL, a.flexR); }
       const pl = this.hero.plant, H = this.info.costume.height;
       pl.w = this.plant; pl.y = -(y + this.off.y) / H; pl.z = this.anim.plantZ / H;
       if (!frozen) this.hero.stow += ((this.anim.stow ? 1 : 0) - this.hero.stow) * Math.min(1, dt * 16);
@@ -362,6 +427,7 @@ export class FighterModel implements HasAnchors {
       this.hero.setGlow(power);
     } else if (this.glowMat) this.glowMat.emissiveIntensity = 1.3 * (1 + power * 2.5);
     this.root.updateMatrixWorld(true);
+    this.brace();
     if (DRAWN_BY.get(fs) !== this) DRAWN_BY.set(fs, this);
     // Hands onto the held body. Whichever of the two is drawn last has both in place.
     if (this.holding) this.grip();
@@ -370,6 +436,21 @@ export class FighterModel implements HasAnchors {
       this.hero.cape.mesh.visible = this.root.visible && v * this.thin > 0.6;
       this.hero.cape.update(frozen ? 0 : dt, time, fs.facing || 1);
     }
+  }
+
+  /** Palms that carry weight stand on the floor. */
+  private brace() {
+    const body = this.hero, g = this.anim.palm;
+    if (!body || (g[0].w < 0.02 && g[1].w < 0.02)) return;
+    for (let i = 0 as 0 | 1; ; i = 1) {
+      const q = g[i];
+      if (q.w >= 0.02) {
+        this.rig.yaw.localToWorld(this.spot.set(q.x, 0, q.z)); this.spot.y = -0.02;
+        body.grab(i, this.spot, 0.04, q.w);
+      }
+      if (i === 1) break;
+    }
+    this.root.updateMatrixWorld(true);
   }
 
   /** What the pose needs to know and the state alone does not say. */
@@ -384,6 +465,8 @@ export class FighterModel implements HasAnchors {
       if (this.wasState === 'clash' && this.lead > 0.3 && (fs.state === 'idle' || fs.state === 'walk')) this.after = 16;
       this.toldLead = this.toldLeft = NaN; a.shove = 0; this.lead = 0;
     }
+    if (began && fs.state === 'block' && (this.wasState === 'thrown' || (this.wasState === 'attack' && this.rival?.state === 'block' && this.lastThrow))) { this.broke = this.wasState === 'thrown' ? 1 : -1; this.broken = 17; }
+    this.lastThrow = fs.state === 'attack' && (fs.move === 'throw' || fs.move === 'backThrow');
     if (fs.y <= 0.02 && fs.state !== 'attack') this.lights = 0;
     if (began && fs.state === 'attack' && fs.move === 'airLight') this.lights++;
     a.other = this.lights > 0 && this.lights % 2 === 0;
@@ -404,6 +487,16 @@ export class FighterModel implements HasAnchors {
         this.anim.rate = 45;
         if (!this.poses.shaft && this.id !== 'zephyra') this.anim.handL = this.anim.handR = Hand.Spread;
         if (!frozen) this.after -= dt * 60;
+      }
+    }
+    if (this.broken > 0) {
+      // The grip is broken: forearms burst up and out between the arms that held; the other's hands are flung off and they rock back.
+      if (fs.state !== 'block' && fs.state !== 'idle' && fs.state !== 'walk') this.broken = 0;
+      else {
+        const p = this.broke > 0 ? this.poses.acts.burst : this.poses.moments.stagger, w = clamp01(this.broken / 9), u = w * w * (3 - 2 * w), pole = this.poses.shaft;
+        for (let i = 0; i < POSE_N; i++) if (!pole || i < P.spP || i > P.slide) this.target[i] += (p[i] - this.target[i]) * u * (this.broke > 0 ? 0.9 : 0.8);
+        this.anim.rate = 60; if (!pole && this.id !== 'zephyra') this.anim.handL = this.anim.handR = Hand.Spread;
+        if (!frozen) this.broken -= dt * 60;
       }
     }
     const r = this.rival, at = this.rivalDef?.hitTicks;
@@ -440,46 +533,54 @@ export class FighterModel implements HasAnchors {
       this.style = style; this.grabP = (fs.stateTicks - S) / (R - S);
       holdPose(target, h, clamp01(p), clamp01((t - R) / Math.max(1, end - R)), this.poses.stance);
       const turned = heading(style, clamp01(p), swap), flipped = (fs.facing === -1 ? -1 : 1) !== this.grabFace;
-      target[P.yaw] = flipped ? Math.PI + turned : -turned;
+      target[P.yaw] += flipped ? Math.PI + turned : -turned;
       if (turned > 0.1 && p < 1 && style !== 'toss') turnSteps(target, turned, this.d);
       anim.rate = p < 1 ? 85 : 30; anim.limb = Limb.None; anim.planted = style !== 'suplex' && style !== 'spin'; anim.look = style === 'suplex' || turned > 0.1 ? 0 : 0.7;
       anim.handL = anim.handR = p < 0.88 || style === 'slam' ? Hand.Claw : Hand.Spread; anim.handRate = 30;
       if (this.poses.shaft) anim.handR = Hand.Grip;
       if (style === 'knees' && def!.hitTicks) for (let i = 0; i < def!.hitTicks.length - 1; i++) {
         // draw the knee back, drive it in, put it down
-        const q = t - def!.hitTicks[i], k = this.poses.keys.knee;
-        if (q < -7 || q > 7) continue;
-        const key = q < -2.5 ? k.a : k.h, w = q < -2.5 ? clamp01((q + 7) / 3) : 1 - clamp01((q - 1.5) / 5);
-        for (let c = 0; c < POSE_N; c++) if (c < P.aLx || c > P.wR) target[c] += (key[c] - target[c]) * w;
-        anim.planted = false; anim.limb = Limb.FootR;
+        const q = t - def!.hitTicks[i], k = this.poses.kneeing[i % 2];
+        if (q < -8 || q > 8) continue;
+        const w = q < 0 ? clamp01((q + 8) / 4) : 1 - clamp01((q - 2) / 6), on = clamp01((q + 4) / 4), yaw = target[P.yaw];
+        for (let c = 0; c < POSE_N; c++) if (c < P.aLx || c > P.wR) target[c] += (k.a[c] + (k.h[c] - k.a[c]) * on * on - target[c]) * w * w * (3 - 2 * w);
+        target[P.yaw] = yaw; anim.limb = i % 2 ? Limb.FootL : Limb.FootR;
       }
     }
     if (fs.state === 'thrown' && rival && this.rivalDef?.throwStyle && this.rivalDef.releaseTick) {
       const rd = this.rivalDef, S = rd.startup, style = rd.throwStyle!, swap = rival.move === 'backThrow';
       const raw = (rival.stateTicks - S) / (rd.releaseTick! - S), p = clamp01(raw), own = this.info.costume.height, his = FIGHTERS[rival.fighter]?.costume.height ?? 1;
-      heldPose(target, this.poses.helds[style], clamp01(raw + (frozen ? 0 : 0.03)));
+      const held = this.poses.helds[style], ahead = clamp01(raw + (frozen ? 0 : 0.03));
+      heldPose(target, held, Math.max(0, ahead - 0.03)); const before = heldAt.tip;
+      heldPose(target, held, ahead);
+      // whatever hangs loose comes after the turn: legs and arms trail it, the head is last
+      const lag = Math.max(-1.1, Math.min(1.1, (heldAt.tip - before) * 3.2));
+      target[P.tLx] += 0.5 * lag; target[P.tRx] += 0.65 * lag; target[P.kL] = Math.max(0, target[P.kL] + 0.35 * Math.abs(lag)); target[P.kR] = Math.max(0, target[P.kR] + 0.2 * Math.abs(lag)); target[P.aLx] += 0.6 * lag; target[P.aRx] += 0.5 * lag; target[P.spX] -= 0.16 * lag; target[P.hdX] -= 0.3 * lag;
       const turned = heading(style, p, swap);
       target[P.yaw] = turned; target[P.spP] = heldAt.tip + 0.25; // a spear still in hand stays level with the ground
       if (style === 'knees' && rd.hitTicks) for (let i = 0; i < rd.hitTicks.length - 1; i++) {
         const q = rival.stateTicks - rd.hitTicks[i];
         if (q >= 0 && q < 9) { const w = 1 - q / 9; target[P.spX] += 0.3 * w; target[P.pelX] += 0.25 * w; target[P.tLx] += 0.5 * w; target[P.tRx] += 0.4 * w; target[P.hdX] -= 0.3 * w; }
       }
-      anim.rate = 85; anim.planted = false; anim.look = 0; anim.handL = Hand.Claw; anim.handR = this.poses.shaft ? Hand.Grip : Hand.Claw;
+      anim.rate = 38 + 47 * clamp01(p / 0.25); anim.planted = p < 0.2; anim.look = 0; anim.handL = Hand.Claw; anim.handR = this.poses.shaft ? Hand.Grip : Hand.Claw;
       // Drawn where the hands are: the hips at the height of the choreography.
       const stand = this.d.hipY * own, w = clamp01(p / 0.3), hips = stand + (heldAt.h * his - stand) * w * w * (3 - 2 * w);
       off.y = hips - (y + stand); off.x = 0; off.z = 0;
+      if (style === 'knees') off.x = (fs.facing === -1 ? 1 : -1) * 0.3 * clamp01(p / 0.3) * (1 - clamp01((p - 0.85) / 0.15)); // room for the knee
       if (style === 'spin') {
         const k = clamp01((p - 0.12) / 0.3), f = fs.facing === -1 ? 1 : -1;
         off.x = (this.rivalX + f * SWING * Math.cos(turned) - x) * k; off.z = SWING * Math.sin(turned) * k;
       }
-      carry.on = true; carry.tip = heldAt.tip; carry.flat = FLAT[style]; carry.yaw = Math.round(turned / Math.PI) * Math.PI;
+      carry.on = true; carry.tip = heldAt.tip; carry.flat = FLAT[style]; carry.style = style; carry.yaw = Math.round(turned / Math.PI) * Math.PI;
       return;
     }
     if (!frozen) off.multiplyScalar(Math.exp(-dt * (fs.state === 'launched' ? 5 : fs.state === 'win' || fs.state === 'idle' ? 7 : 20)));
     if (!carry.on) return;
     if (fs.state === 'launched') {
       // The turn they were given goes on until they are flat on their back.
-      const u = clamp01((fs.stateTicks + 1) / 22);
+      const u = clamp01((fs.stateTicks + 1) / 22), K = this.poses.helds[carry.style].on, last = K[K.length - 1].pose, still = 1 - clamp01((fs.stateTicks - 2) / 7);
+      // still the shape it was let go in (or hit the floor in); the flight opens it
+      if (still > 0) for (let i = P.pelX; i < POSE_N; i++) target[i] += (last[i] - target[i]) * still * (3 - 2 * still) * still;
       target[P.tumble] = carry.tip + (carry.flat - carry.tip) * (1 - (1 - u) * (1 - u));
       target[P.yaw] = carry.yaw; target[P.spP] = target[P.tumble] + 0.25; anim.rate = 34;
     } else if (fs.state === 'down' || fs.state === 'ko') target[P.yaw] = carry.yaw;
@@ -508,7 +609,7 @@ export class FighterModel implements HasAnchors {
   }
 
   /** Snap to the current pose (new round, teleports). */
-  snap() { this.started = false; this.settled = false; this.holding = false; this.carry.on = false; this.lunge = 0; this.off.set(0, 0, 0); this.motion.snap(); this.hero?.cape?.reset(); }
+  snap() { this.started = false; this.settled = false; this.holding = false; this.carry.on = false; this.lunge = 0; this.clear = 0; this.off.set(0, 0, 0); this.motion.snap(); this.hero?.cape?.reset(); }
 
   dispose() {
     this.root.removeFromParent();

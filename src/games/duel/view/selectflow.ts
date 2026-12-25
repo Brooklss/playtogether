@@ -19,8 +19,8 @@ export interface Seat { who: SeatWho; fighter: number; outfit: number; locked: b
 export interface Pick { fighter: number; outfit: number }
 type Step = 'fighter' | 'reveal' | 'stage' | 'done';
 
-/** Host → guest: the table as the host has it. `n` = serial of the match being prepared, `g` = the guest's side. */
-export interface SelMessage { k: 'sel'; n: number; g: 0 | 1; step: Step; seats: [number, number, number][]; left: number; stage: number; ask: boolean }
+/** Host → everybody: the table as the host has it. `n` = serial of the match being prepared, `g` = the guest's side, `who` = their peer id (anybody else only watches). */
+export interface SelMessage { k: 'sel'; n: number; g: 0 | 1; who: string; step: Step; seats: [number, number, number][]; left: number; stage: number; ask: boolean }
 /** Guest → host: my cursor. */
 export interface CursorMessage { k: 'c'; n: number; f: number; o: number; l: boolean }
 
@@ -84,6 +84,8 @@ export interface FlowSetup {
   stage: number;
   /** The fighter the lobby gave the computer, or -1 = a surprise. */
   cpuFighter: number;
+  /** Peer id of whoever plays against the host. */
+  guest: () => string | null;
 }
 
 export class SelectFlow {
@@ -91,10 +93,13 @@ export class SelectFlow {
   seats: [Seat, Seat];
   mine: 0 | 1;
   serial: number;
+  /** Neither seat is mine: somebody else plays the host, I look on. */
+  watching = false;
   step: Step = 'fighter';
   stage: number;
   private stageFixed: boolean;
   private cpuFighter: number;
+  private guest: () => string | null;
   private left = FIGHTER_SECONDS;
   private waited = 0;
   /** Host: the guest has been heard from on this screen. */
@@ -109,7 +114,7 @@ export class SelectFlow {
   onStageKnown: (stage: number) => void = () => {};
 
   constructor(private ctx: GameContext, readonly set: SelectSet, s: FlowSetup, touch: boolean) {
-    this.seats = s.seats; this.mine = s.mine; this.serial = s.serial; this.stage = Math.max(0, s.stage); this.stageFixed = s.stage >= 0; this.cpuFighter = s.cpuFighter;
+    this.seats = s.seats; this.mine = s.mine; this.serial = s.serial; this.stage = Math.max(0, s.stage); this.stageFixed = s.stage >= 0; this.cpuFighter = s.cpuFighter; this.guest = s.guest;
     this.screen = new SelectScreen(ctx.hud, {
       move: (d) => this.act(this.handOf(), d < 0 ? 'left' : 'right'),
       outfit: (d) => this.act(this.handOf(), d < 0 ? 'up' : 'down'),
@@ -145,6 +150,7 @@ export class SelectFlow {
 
   private act(seat: 0 | 1, a: Act) {
     const s = this.seats[seat], sfx = this.ctx.audio;
+    if (this.watching) return;
     if (this.step === 'stage') {
       if (!this.host || this.pause > 0) return;
       const n = STAGE_LIST.length;
@@ -178,7 +184,7 @@ export class SelectFlow {
   }
 
   private tap(x: number, y: number) {
-    if (this.step !== 'fighter') return;
+    if (this.step !== 'fighter' || this.watching) return;
     const i = this.handOf(), f = this.set.pick(x, y);
     if (f >= 0 && !this.seats[i].locked) this.choose(i, f);
   }
@@ -285,9 +291,9 @@ export class SelectFlow {
     const net = this.ctx.net;
     if (!this.online) return;
     if (this.host) {
-      const m: SelMessage = { k: 'sel', n: this.serial, g: (1 - this.mine) as 0 | 1, step: this.step, seats: this.seats.map((s) => [s.fighter, s.outfit, s.locked ? 1 : 0]) as [number, number, number][], left: Math.round(this.left * 10) / 10, stage: this.stage, ask: this.asked() };
+      const m: SelMessage = { k: 'sel', n: this.serial, g: (1 - this.mine) as 0 | 1, who: this.guest() ?? '', step: this.step, seats: this.seats.map((s) => [s.fighter, s.outfit, s.locked ? 1 : 0]) as [number, number, number][], left: Math.round(this.left * 10) / 10, stage: this.stage, ask: this.asked() };
       net.send('ds', m);
-    } else {
+    } else if (!this.watching) {
       const s = this.seats[this.mine], m: CursorMessage = { k: 'c', n: this.serial, f: s.fighter, o: s.outfit, l: s.locked };
       net.send('ds', m, net.hostId());
     }
@@ -309,13 +315,14 @@ export class SelectFlow {
   table(m: SelMessage) {
     if (m.n !== this.serial || !Array.isArray(m.seats)) return;
     if (this.mine !== m.g) { const s = this.seats; this.seats = [s[1], s[0]]; this.mine = m.g; }
-    // Whatever happened to the connection before: there is a host over there, and me here.
-    this.seats[this.mine].who = 'local'; this.seats[1 - this.mine].who = 'remote';
+    this.watching = m.who !== this.ctx.net.selfId;
+    // Whatever happened to the connection before: there is a host over there, and me (or whoever plays them) here.
+    this.seats[this.mine].who = this.watching ? 'remote' : 'local'; this.seats[1 - this.mine].who = 'remote';
     const ok = (t: [number, number, number]) => Number.isInteger(t?.[0]) && t[0] < FIGHTERS.length && t[1] >= 0 && t[1] < OUTFITS.length;
     for (const i of [0, 1] as const) {
       const t = m.seats[i], s = this.seats[i];
-      if (!ok(t) || (i === this.mine && m.step === 'fighter')) continue;
-      if (i !== this.mine && t[2] && !s.locked) this.ctx.audio.sfx('duelReady', 0.5, 0.85);
+      if (!ok(t) || (i === this.mine && m.step === 'fighter' && !this.watching)) continue;
+      if ((i !== this.mine || this.watching) && t[2] && !s.locked) this.ctx.audio.sfx('duelReady', 0.5, 0.85);
       s.fighter = t[0]; s.outfit = t[1]; s.locked = !!t[2];
     }
     const step = this.step;
@@ -349,13 +356,17 @@ export class SelectFlow {
     const w = this.seats[i].who, net = this.ctx.net;
     if (this.couch) return SEAT_LIGHT[i];
     if (w === 'local') return net.self().color || SEAT_LIGHT[i];
-    if (w === 'remote') return this.rival()?.color || SEAT_LIGHT[i];
+    if (w === 'remote') return this.person(i)?.color || SEAT_LIGHT[i];
     return CPU_LIGHT;
   }
-  private rival(): PlayerInfo | undefined { const net = this.ctx.net; return net.players().find((p) => p.id !== net.selfId); }
+  /** Who sits in a remote seat. */
+  private person(i: number): PlayerInfo | undefined {
+    const net = this.ctx.net, id = this.host || (this.watching && i === this.mine) ? this.guest() : net.hostId();
+    return net.players().find((p) => p.id === id);
+  }
 
   /** What outfit 3 is dyed with. */
-  colour(i: number): string { const w = this.seats[i].who; return w === 'local' ? this.ctx.net.self().color : w === 'remote' ? this.rival()?.color ?? '' : w === 'local2' ? SEAT_LIGHT[i] : '#9aa4b5'; }
+  colour(i: number): string { const w = this.seats[i].who; return w === 'local' ? this.ctx.net.self().color : w === 'remote' ? this.person(i)?.color ?? '' : w === 'local2' ? SEAT_LIGHT[i] : '#9aa4b5'; }
 
   /** Move the lights and the graphics to where the cursors are. */
   private point(quiet: boolean) {
@@ -377,13 +388,13 @@ export class SelectFlow {
     const views = this.seats.map((s, i): SeatView | null => {
       if (s.who === 'none') return null;
       if (s.who === 'cpu' && s.fighter < 0) return null; // the controls have that side until the reveal
-      const who = s.who === 'cpu' ? 'Computer' : couch ? `Player ${i + 1}` : s.who === 'local' ? self.name || 'You' : this.rival()?.name ?? 'Rival';
+      const who = s.who === 'cpu' ? 'Computer' : couch ? `Player ${i + 1}` : s.who === 'local' ? self.name || 'You' : this.person(i)?.name ?? 'Rival';
       const status = s.locked ? 'Locked in' : s.who === 'cpu' ? 'Who will it be?' : 'Choosing';
       const k = i === this.mine ? 'p1' : 'p2';
       return { who, light: this.light(i), fighter: s.fighter, outfit: s.outfit, colour: this.colour(i), locked: s.locked, status, keys: couch ? (s.locked ? `${k === 'p1' ? 'G' : 'Numpad 2 or full stop'}: change` : `${k === 'p1' ? 'A D: fighter, W S: outfit' : 'Arrows: fighter and outfit'}, ${CONFIRM_KEYS[k]}: confirm`) : undefined };
     }) as [SeatView | null, SeatView | null];
     const hand = this.handOf(), choosing = this.step === 'fighter';
-    this.screen.title(this.step === 'stage' ? 'Choose the stage' : 'Choose your fighter', this.step === 'stage' ? (this.host ? '' : `${this.rival()?.name ?? 'The host'} is choosing`) : this.step === 'reveal' ? 'Your rival' : '');
+    this.screen.title(this.step === 'stage' ? 'Choose the stage' : 'Choose your fighter', this.step === 'stage' ? (this.host ? '' : `${this.person(1 - this.mine)?.name ?? 'The host'} is choosing`) : this.step === 'reveal' ? 'Your rival' : '');
     this.screen.draw(views, hand, choosing, couch ? 'Click a hero, or use your keys' : 'Left and right: fighter. Up and down: outfit. J or Enter: confirm. K: change your mind.');
     this.screen.pickStage(this.step === 'stage' ? this.stage : null, this.host, this.host ? (solo || couch ? 'Left and right to choose, J or Enter to fight. K goes back to the fighters.' : 'Left and right to choose, J or Enter to fight.') : 'The host picks the stage.');
   }

@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import type { RenderCore } from '../../../platform/render/renderCore';
 import type { Bin } from './bin';
 import { Slot } from './garment';
+import { clothTexture } from './realkit';
 import type { Rim } from './rim';
 
 export interface CostumeLook {
@@ -41,29 +42,33 @@ float cCrack(vec3 p) { vec3 i = floor(p), f = fract(p); float a = 9.0, b = 9.0;
     vec3 g = vec3(x, y, z), c = i + g; vec3 o = vec3(cH(c), cH(c + 17.1), cH(c + 41.7)); vec3 r = g + 0.15 + 0.7 * o - f; float d = dot(r, r);
     if (d < a) { b = a; a = d; } else if (d < b) b = d; }
   return sqrt(b) - sqrt(a); }
-float cHeight; float cGlow; float cStitch;
+uniform sampler2D uWear;
+float cHeight; float cGlow; float cStitch; float cBare; float cDirt;
 `;
 const FRAG_COLOR = /* glsl */ `#include <color_fragment>
 int kind = int(vKind + 0.5);
 float px = max(length(fwidth(vP)), 1e-6);          // metres per pixel
 float fine = 1.0 - smoothstep(0.0009, 0.0028, px);  // detail fades out with distance
-cHeight = 0.0; cGlow = vFx.x; cStitch = 0.0;
-vec3 col = vCol * vFx.y;
-float grime = cN(vP * 23.0);
+cHeight = 0.0; cGlow = vFx.x * 0.5; cStitch = 0.0; cBare = 0.0;
+vec3 col = vCol * vFx.y; { float cl = dot(col, vec3(0.3, 0.55, 0.15)); col = mix(vec3(cl), col, 0.86); }
+vec2 wu = vP.xy * vec2(1.0, 1.1) + vP.z * vec2(0.83, 0.31);
+vec4 wr = texture2D(uWear, wu * 3.4), wf = texture2D(uWear, wu.yx * 11.0 + 0.4);
+float grime = wr.b * 0.65 + wf.b * 0.35, edgeW = 1.0 - smoothstep(0.0, 0.007 + px, vFx.w);
+cDirt = smoothstep(0.42, 0.7, grime);
 if (kind == 1 || kind == 8) {        // woven cloth: a fine twill (knit: coarse ribs)
   float s = kind == 8 ? 330.0 : 900.0;
   float w = kind == 8 ? sin(vFx.z * s) : sin((vP.x + vP.y) * s) * sin((vP.y - vP.x + vP.z) * s);
-  float wf = 1.0 - smoothstep(0.0005, 0.0012, px);   // gone before it can shimmer
-  cHeight = w * (kind == 8 ? 0.0009 : 0.00018) * wf;
-  col *= 0.93 + 0.14 * grime + 0.05 * w * wf;
+  float wfade = 1.0 - smoothstep(0.0005, 0.0012, px);   // gone before it can shimmer
+  cHeight = w * (kind == 8 ? 0.0009 : 0.00018) * wfade + wr.r * 0.0042;
+  col *= (0.66 + 0.56 * grime) * (0.84 + 0.3 * wr.r) + 0.05 * w * wfade;
 } else if (kind == 2) {              // leather: soft creases and worn patches
-  float g = cN(vP * 260.0);
-  cHeight = g * 0.0007 * fine;
-  col *= mix(0.78, 1.16, grime) * (0.92 + 0.16 * g * fine);
+  float g = wf.g;
+  cHeight = g * 0.0006 + wr.r * 0.0030;
+  col = col * mix(0.55, 1.2, grime) + vec3(0.05, 0.04, 0.03) * edgeW * 0.6; cBare = wr.a * 0.5;
 } else if (kind == 3) {              // brushed metal
-  float b = cN(vec3(vP.x * 70.0, vP.y * 1500.0, vP.z * 70.0));
-  cHeight = b * 0.00008 * fine;
-  col *= 0.93 + 0.1 * b * fine + 0.08 * grime;
+  float b = texture2D(uWear, vec2(wu.x * 2.0, vP.y * 42.0)).g;
+  cHeight = b * 0.0001 * fine + wr.a * 0.0004;
+  col *= (0.62 + 0.5 * grime) * (0.9 + 0.2 * b); col = mix(col, col * vec3(0.42, 0.36, 0.30), cDirt * 0.55 * (1.0 - edgeW)); cBare = edgeW * 0.7 + wr.a * 0.5;
 } else if (kind == 4) {              // moulded rubber: small raised dots
   vec2 d = fract(vec2(vP.x + vP.z, vP.y) * 150.0) - 0.5;
   cHeight = (1.0 - smoothstep(0.15, 0.35, length(d))) * 0.0006 * fine;
@@ -75,10 +80,12 @@ if (kind == 1 || kind == 8) {        // woven cloth: a fine twill (knit: coarse 
   float aa = px * 17.0;
   col *= mix(0.35, 1.0, smoothstep(0.03, 0.12 + aa, c));
   float open = smoothstep(0.52, 0.68, cN(vP * 11.0 + 3.7));
-  cGlow += (1.0 - smoothstep(0.018, 0.05 + aa, c)) * open * 1.25 * step(0.01, vFx.x + 1.0);
+  cGlow += (1.0 - smoothstep(0.018, 0.05 + aa, c)) * open * 0.5 * step(0.01, vFx.x + 1.0);
 } else if (kind == 6) {              // painted metal with chips along the edges
-  float chip = smoothstep(0.62, 0.72, cN(vP * 120.0)) * (1.0 - smoothstep(0.002, 0.009, vFx.w));
-  col = mix(col * (0.95 + 0.1 * grime), vec3(0.42), chip * 0.8);
+  // Sprayed on, used hard: bare metal along the edges, scratches, dust that has settled where nothing rubs.
+  float chip = max(smoothstep(0.46, 0.62, wf.b + 0.2 * wf.g) * (1.0 - smoothstep(0.002, 0.010, vFx.w)), smoothstep(0.35, 0.75, wr.a + (wf.b - 0.5) * 0.5));
+  cBare = chip; cHeight = wf.g * 0.00022 - chip * 0.0005;
+  col *= 0.46 + 0.50 * grime; col = mix(col, vec3(0.06, 0.05, 0.042), cDirt * 0.55 * (1.0 - edgeW)); col = mix(col, vec3(0.36, 0.35, 0.34), chip * 0.9);
 }
 if (vFx.w < 0.9 && kind != 6) {      // a stitched seam just inside the edge
   float line = 1.0 - smoothstep(0.0008, 0.0008 + px, abs(vFx.w - 0.0055));
@@ -91,10 +98,10 @@ if (vFx.w < 0.9 && kind != 6) {      // a stitched seam just inside the edge
 diffuseColor.rgb = col;
 `;
 const FRAG_ROUGH = /* glsl */ `#include <roughnessmap_fragment>
-roughnessFactor = clamp(vMat.z * (0.88 + 0.24 * grime), 0.05, 1.0);
+roughnessFactor = clamp(vMat.z * (0.70 + 0.45 * grime + 0.25 * wf.g) + cDirt * 0.16 - cBare * 0.14 - (kind == 2 ? 0.10 : 0.0), 0.12, 1.0);
 `;
 const FRAG_METAL = /* glsl */ `#include <metalnessmap_fragment>
-metalnessFactor = vMat.w;
+metalnessFactor = kind == 6 ? cBare * 0.9 : vMat.w * (1.0 - 0.45 * cDirt);
 `;
 const FRAG_NORMAL = /* glsl */ `#include <normal_fragment_maps>
 { vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition); vec2 dH = vec2(dFdx(cHeight), dFdy(cHeight));
@@ -102,8 +109,12 @@ const FRAG_NORMAL = /* glsl */ `#include <normal_fragment_maps>
   vec3 g = sign(det) * (dH.x * r1 + dH.y * r2);
   normal = normalize(max(abs(det), 1e-12) * normal - g); }
 `;
+/** What faces down or lies close to the body sees little of the sky. */
+const FRAG_LIGHT = /* glsl */ `#include <aomap_fragment>
+{ float o = mix(1.0, 0.72 + 0.28 * smoothstep(0.0, 0.012, vFx.w), 0.6) * (0.75 + 0.25 * smoothstep(0.0, 0.9, vP.y)); reflectedLight.indirectDiffuse *= o; reflectedLight.indirectSpecular *= o * o; }
+`;
 const FRAG_EMIT = /* glsl */ `#include <emissivemap_fragment>
-if (kind == 7) { float scan = 0.82 + 0.18 * sin(vP.y * 420.0); totalEmissiveRadiance += vCol * cGlow * (0.55 + uPower) * mix(1.0, scan, fine); }
+if (kind == 7) { float scan = 0.82 + 0.18 * sin(vP.y * 420.0); totalEmissiveRadiance += vCol * cGlow * (0.45 + uPower) * mix(1.0, scan, fine); }
 else totalEmissiveRadiance += (kind == 5 ? uGlowC : vCol) * cGlow * (0.55 + uPower);
 { float rimF = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0); totalEmissiveRadiance += rimColor * (rimStrength * rimF * rimF * rimF * 0.8 * min(1.0, vFx.y * vFx.y)); }
 `;
@@ -117,13 +128,14 @@ export function costumeMaterial(core: RenderCore, look: CostumeLook, rim: Rim, b
     const prev = m.onBeforeCompile.bind(m);
     m.onBeforeCompile = (s, r) => {
       prev(s, r);
-      Object.assign(s.uniforms, { uPal: pal, uGlowC: glow, uPower: power, rimColor: rim.color, rimStrength: rim.strength });
+      Object.assign(s.uniforms, { uPal: pal, uGlowC: glow, uPower: power, uWear: { value: clothTexture() }, rimColor: rim.color, rimStrength: rim.strength });
       s.vertexShader = VERT + s.vertexShader.replace('#include <begin_vertex>', VERT_MAIN);
       s.fragmentShader = FRAG + s.fragmentShader
         .replace('#include <color_fragment>', FRAG_COLOR)
         .replace('#include <roughnessmap_fragment>', FRAG_ROUGH)
         .replace('#include <metalnessmap_fragment>', FRAG_METAL)
         .replace('#include <normal_fragment_maps>', FRAG_NORMAL)
+        .replace('#include <aomap_fragment>', FRAG_LIGHT)
         .replace('#include <emissivemap_fragment>', FRAG_EMIT);
     };
     const key = m.customProgramCacheKey.bind(m);

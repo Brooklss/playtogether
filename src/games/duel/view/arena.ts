@@ -12,6 +12,7 @@ import type * as THREE from 'three';
 import type { RenderCore } from '../../../platform/render/renderCore';
 import type { FinishLook } from '../../../platform/render/film';
 import type { Mood } from './mood';
+import type { Grade, Place, PlaceLight } from './realkit';
 import type { Mark } from './scenery';
 import type { Sprites } from './sprites';
 import type { StageUniforms } from './stagekit';
@@ -28,8 +29,11 @@ export interface ArenaLook {
   /** Colour of the shader rim on the fighters. */
   edge: string; edgeStrength: number;
   background: string;
-  env: [string, string, string];
+  /** The real place whose light this stage has, how it is graded, and how strong it is on the heroes and in reflections. */
+  place: Place; grade: Grade; envK: number;
   finish: FinishLook;
+  /** How brightly the main light shows on the floor round the fighters. */
+  pool: number;
   exposure: number;
   dust: string;
   /** Hit sparks lean towards this colour. */
@@ -55,7 +59,7 @@ export interface ArenaFrame {
 }
 
 /** Who fights, for screens and crowds. */
-export interface Cast { marks: [Mark, Mark]; colours: [THREE.Color, THREE.Color] }
+export interface Cast { marks: [Mark, Mark]; colours: [THREE.Color, THREE.Color]; names: [string, string] }
 
 /** Moments a stage answers to. */
 export type Cue = 'round' | 'fight' | 'crown' | 'ko' | 'match' | 'blow';
@@ -64,6 +68,8 @@ export interface Arena {
   group: THREE.Group;
   look: ArenaLook;
   u: StageUniforms;
+  /** The captured light of the place. */
+  light: PlaceLight;
   update(f: ArenaFrame): void;
   /** A blow heavy enough to shake the building: dust and sparks fall from the set near `x`. */
   shake(x: number, strength: number, f: ArenaFrame): void;
@@ -74,6 +80,8 @@ export interface Arena {
   rumble: number;
   /** Extra light on the heroes: a passing searchlight, lightning (0 = none). */
   gain: number;
+  /** What the main light on the heroes is multiplied with: below 1 when the stage's lamps fail. */
+  key: number;
   /** Development: start a set-piece now. */
   play(piece: number): void;
   dispose(): void;

@@ -198,6 +198,145 @@ export function legReach(p: Pose, i: 0 | 1, d: Dims, ankle: THREE.Vector3, foot:
   return far - dist;
 }
 
+// ------------------------------------------------------------ poses described in space
+
+/** A direction or a place in model space: to the hero's left, up, and ahead. */
+export type V3 = readonly [left: number, up: number, ahead: number];
+const TAU = Math.PI * 2;
+/** `v` brought to within half a turn of `to`. */
+const beside = (v: number, to: number) => v - TAU * Math.round((v - to) / TAU);
+const _e2 = new THREE.Euler();
+/** Of the two ways to write a turn in Euler angles, the one nearer to `x, y, z`; into `_eu`. `mid`: the middle axis is x (order YXZ) or y (XYZ). */
+function nearest(q: THREE.Quaternion, order: 'YXZ' | 'XYZ', x: number, y: number, z: number): number {
+  _eu.setFromQuaternion(q, order);
+  if (order === 'YXZ') _e2.set(Math.PI - _eu.x, _eu.y + Math.PI, _eu.z + Math.PI, order); else _e2.set(_eu.x + Math.PI, Math.PI - _eu.y, _eu.z + Math.PI, order);
+  let best = Infinity;
+  const pick = [_eu.x, _eu.y, _eu.z, _e2.x, _e2.y, _e2.z];
+  for (let k = 0; k < 2; k++) {
+    const a = beside(pick[k * 3], x), b = beside(pick[k * 3 + 1], y), c = beside(pick[k * 3 + 2], z), off = (a - x) ** 2 + (b - y) ** 2 + (c - z) ** 2;
+    if (off < best) { best = off; _eu.set(a, b, c, order); }
+  }
+  return best;
+}
+
+/** Middle, first and last axis of each limb's ball joint, and whether the middle one is x (shoulders) or y (hips). */
+const BALLS = [[P.tLy, P.tLx, P.tLz], [P.tRy, P.tRx, P.tRz], [P.aLx, P.aLy, P.aLz], [P.aRx, P.aRy, P.aRz]] as const;
+/**
+ * Three angles say the same turn in two ways, and in as many more as there are
+ * whole turns. Rewrite the limbs of `p` (and their speeds `v`) the way that is
+ * nearest to `to`, so that going there takes the short way.
+ */
+export function likeness(p: Pose, to: Pose, v: Float32Array | null = null) {
+  for (let b = 0; b < 4; b++) {
+    const [m, x, z] = BALLS[b];
+    if (Math.abs(p[x] - to[x]) + Math.abs(p[z] - to[z]) + Math.abs(p[m] - to[m]) < 2.2) continue;
+    const m1 = beside(p[m], to[m]), x1 = beside(p[x], to[x]), z1 = beside(p[z], to[z]), m2 = beside(Math.PI - p[m], to[m]), x2 = beside(p[x] + Math.PI, to[x]), z2 = beside(p[z] + Math.PI, to[z]);
+    if (Math.abs(m2 - to[m]) + Math.abs(x2 - to[x]) + Math.abs(z2 - to[z]) + 0.01 < Math.abs(m1 - to[m]) + Math.abs(x1 - to[x]) + Math.abs(z1 - to[z])) { p[m] = m2; p[x] = x2; p[z] = z2; if (v) v[m] = -v[m]; } else { p[m] = m1; p[x] = x1; p[z] = z1; }
+  }
+}
+
+/** The turn of something that faces `turn` (+ = to the hero's left) and leans `ahead` and `left` from the upright, in radians. */
+function facing(q: THREE.Quaternion, turn: number, ahead: number, left: number) {
+  const a = Math.hypot(ahead, left);
+  q.setFromAxisAngle(Y, turn);
+  if (a > 1e-6) q.premultiply(_qi.setFromAxisAngle(_a.set(ahead / a, 0, -left / a), a));
+  return q;
+}
+
+/** Hips: turned and leaning. */
+export function aimHips(p: Pose, turn: number, ahead: number, left: number) {
+  facing(_qh, turn, ahead, left); nearest(_qh, 'YXZ', 0, turn, 0);
+  p[P.tumble] = _eu.x; p[P.yaw] = _eu.y; p[P.roll] = _eu.z; p[P.pelX] = p[P.pelY] = p[P.pelZ] = 0;
+}
+
+/** Chest: turned and leaning, whatever the hips do; the bend between the two is shared out over waist, belly and ribs. */
+export function aimChest(p: Pose, turn: number, ahead: number, left: number) {
+  hipsTurn(p, _qh).invert();
+  facing(_qf, turn, ahead, left).premultiply(_qh);
+  if (_qf.w < 0) _qf.set(-_qf.x, -_qf.y, -_qf.z, -_qf.w);
+  const share = (k: number, x: number, y: number, z: number) => { _qk.identity().slerp(_qf, k); _eu.setFromQuaternion(_qk, 'XYZ'); p[x] = _eu.x; p[y] = _eu.y; p[z] = _eu.z; };
+  share(0.2, P.pelX, P.pelY, P.pelZ); share(0.42, P.spX, P.spY, P.spZ); share(0.38, P.chX, P.chY, P.chZ);
+}
+
+/**
+ * An arm by where its two halves point, seen from the chest: `out` to its own
+ * side, up, and to the front. Of all the ways to write that down, the one
+ * nearest to the arm in `was`, so that the way from one to the other is short.
+ */
+export function aimArm(p: Pose, i: 0 | 1, up: V3, fore: V3, was: Pose) {
+  const s = i ? -1 : 1, o = i ? P.aRx : P.aLx, u = i ? P.uR : P.uL;
+  _a.set(up[0] * s, up[1], up[2]).normalize(); _j.set(fore[0] * s, fore[1], fore[2]).normalize();
+  const bend = Math.acos(clamp(_a.dot(_j), -1, 1));
+  _hx.crossVectors(_j, _a);
+  if (_hx.lengthSq() < 1e-4) _hx.set(1, 0, 0).addScaledVector(_a, -_a.x);
+  _hx.normalize(); _hy.copy(_a).negate(); _hz.crossVectors(_hx, _hy);
+  _qt.setFromRotationMatrix(_mt.makeBasis(_hx, _hy, _hz));
+  let best = Infinity;
+  for (let k = -8; k <= 8; k++) {
+    const tw = k * 0.15;
+    _qk.copy(_qt).multiply(_qi.setFromAxisAngle(Y, -tw));
+    const c = nearest(_qk, 'YXZ', -was[o], was[o + 2] * s, was[o + 1] * s) + 0.35 * (tw - was[u] * s) ** 2;
+    if (c < best) { best = c; p[o] = -_eu.x; p[o + 2] = _eu.y * s; p[o + 1] = _eu.z * s; p[u] = tw * s; }
+  }
+  p[o + 3] = Math.min(bend, 2.45);
+}
+
+/** A leg by where thigh and shin point; `cap` = the way the kneecap faces when the leg is straight. The foot keeps its own angles. */
+export function aimLeg(p: Pose, i: 0 | 1, thigh: V3, shin: V3, cap: V3 | undefined, was: Pose) {
+  hipsTurn(p, _qh);
+  _a.set(thigh[0], thigh[1], thigh[2]).normalize(); _j.set(shin[0], shin[1], shin[2]).normalize();
+  const bend = Math.acos(clamp(_a.dot(_j), -1, 1));
+  _hy.copy(_a).negate();
+  if (cap) _hx.set(cap[0], cap[1], cap[2]).cross(_a); else _hx.crossVectors(_a, _j);
+  if (_hx.lengthSq() < 1e-6) _hx.copy(X).applyQuaternion(_qh); _hx.normalize(); _hz.crossVectors(_hx, _hy);
+  _qt.setFromRotationMatrix(_mt.makeBasis(_hx, _hy, _hz)).premultiply(_qi.copy(_qh).invert());
+  setThigh(p, i, was); p[i ? P.kR : P.kL] = Math.min(bend, 2.6);
+}
+function setThigh(p: Pose, i: 0 | 1, was: Pose) {
+  if (i) { nearest(_qt, 'XYZ', -was[P.tRx], -was[P.tRy], -was[P.tRz]); p[P.tRx] = -_eu.x; p[P.tRy] = -_eu.y; p[P.tRz] = -_eu.z; } else { nearest(_qt, 'XYZ', -was[P.tLx], was[P.tLy], was[P.tLz]); p[P.tLx] = -_eu.x; p[P.tLy] = _eu.y; p[P.tLz] = _eu.z; }
+}
+
+/** The ball of the foot, from the ankle, when it is flat. */
+export const BALL = 0.135;
+const _foot = new THREE.Quaternion(), _an = new THREE.Vector3();
+/** Stand on a foot: its ball at `left, ahead` on the floor, pointing `turn` to the left, heel raised by `heel`; the knee goes over the toes. */
+export function standOn(p: Pose, i: 0 | 1, d: Dims, left: number, ahead: number, turn: number, heel: number, was: Pose, high = 0) {
+  _foot.setFromAxisAngle(Y, turn).multiply(_qk.setFromAxisAngle(X, heel));
+  _an.set(0, d.ankle, -BALL).applyQuaternion(_foot); _an.x += left; _an.z += ahead; _an.y += high;
+  hipsTurn(p, _qh);
+  // turn the thigh so that the knee opens over the toes, then bend it to the place
+  _hx.set(Math.cos(turn), 0, -Math.sin(turn));
+  _j.set(i ? -d.hipW : d.hipW, 0, 0).applyQuaternion(_qh); _j.y += d.hipY + p[P.py]; _j.z += p[P.px];
+  _hy.copy(_j).sub(_an).normalize(); _hx.addScaledVector(_hy, -_hx.dot(_hy)).normalize(); _hz.crossVectors(_hx, _hy);
+  _qt.setFromRotationMatrix(_mt.makeBasis(_hx, _hy, _hz)).premultiply(_qi.copy(_qh).invert());
+  setThigh(p, i, was);
+  legReach(p, i, d, _an, _foot);
+  // (the solve writes the thigh its own way: back beside where it was)
+  thighTurn(p, i, _qt); setThigh(p, i, was);
+}
+
+/** The way a shaft points (model space), written against the hips. */
+export function aimShaft(p: Pose, to: V3, was: Pose) {
+  hipsTurn(p, _qh).invert(); _a.set(to[0], to[1], to[2]).normalize().applyQuaternion(_qh);
+  const pitch = Math.asin(clamp(_a.y, -1, 1)), yaw = Math.atan2(_a.x, _a.z);
+  // over the top is another way of saying behind
+  const y1 = beside(yaw, was[P.spW]), y2 = beside(yaw + Math.PI, was[P.spW]), p1 = beside(pitch, was[P.spP]), p2 = beside(Math.PI - pitch, was[P.spP]);
+  const a = (y1 - was[P.spW]) ** 2 + (p1 - was[P.spP]) ** 2, b = (y2 - was[P.spW]) ** 2 + (p2 - was[P.spP]) ** 2;
+  p[P.spW] = a <= b ? y1 : y2; p[P.spP] = a <= b ? p1 : p2;
+}
+
+/** Upper arm and forearm (seen from the chest: out, up, front) that bring the fist of a pose to a place in model space; the elbow hangs down and out. */
+export function armTo(rig: Rig, p: Pose, i: 0 | 1, at: V3): readonly [V3, V3] {
+  rig.apply(p); rig.yaw.updateMatrixWorld(true);
+  const s = i ? -1 : 1, sh = i ? rig.shR : rig.shL, A = rig.d.UA, B = rig.d.FA + 0.07;
+  _a.set(at[0], at[1], at[2]); rig.yaw.localToWorld(_a); rig.chest.worldToLocal(_a).sub(sh.position);
+  const L = clamp(_a.length(), Math.abs(A - B) + 0.03, A + B - 0.004); _a.normalize();
+  const along = (A * A + L * L - B * B) / (2 * L), off = Math.sqrt(Math.max(0, A * A - along * along));
+  _j.set(s * 0.62, -0.75, -0.25); _j.addScaledVector(_a, -_j.dot(_a)).normalize();
+  _hx.copy(_a).multiplyScalar(along).addScaledVector(_j, off); _hy.copy(_a).multiplyScalar(L).sub(_hx);
+  return [[_hx.x * s, _hx.y, _hx.z], [_hy.x * s, _hy.y, _hy.z]];
+}
+
 /** The joint hierarchy. Meshes hang off these groups. */
 export class Rig {
   readonly root = new THREE.Group();

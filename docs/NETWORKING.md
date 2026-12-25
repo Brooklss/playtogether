@@ -67,5 +67,6 @@ Because traffic falls back to encrypted HTTPS/WSS MQTT relays automatically, **p
 * `src/platform/net/memoryTransport.ts`: solo play and automated tests.
 * `src/platform/net/session.ts`: room lifecycle, lobby sync, chat, host migration, reconnect, and split-host merging.
 * `src/games/racing/net/protocol.ts`: Turbo Trails binary input & snapshot codec.
+* `src/games/duel/net/protocol.ts`, `src/games/duel/net/sync.ts`: Crownbreakers' packets, and how host and guest stay together (prediction, events told exactly once, decisions that wait for the host). Tested over simulated bad lines in `tests/duel-online.test.ts`, which also runs whole rooms with people coming and going (`tests/duel/peers.ts`).
 
 To swap to another transport (e.g. your own WebSocket server), implement `Transport` and return it from `makeTransport()` in `src/platform/app.ts`.

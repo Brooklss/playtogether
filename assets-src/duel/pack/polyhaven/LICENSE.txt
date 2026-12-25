@@ -1,0 +1,8 @@
+The files in this folder are from Poly Haven (https://polyhaven.com) and are
+released under CC0 1.0 Universal (public domain):
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Lighting maps (HDRIs, 1k):  rooftop_night, hansaplatz, autoshop_01, studio_small_08
+Surface textures (1k):      concrete_floor_worn_001, painted_concrete, worn_asphalt,
+                            metal_plate, rusty_metal_02, factory_wall, red_brick_03,
+                            dirty_carpet

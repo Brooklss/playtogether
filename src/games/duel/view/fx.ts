@@ -14,7 +14,7 @@ import type { AnchorName } from './anchors';
 import { Arcs, StormCell } from './lightning';
 import { Bin } from './bin';
 import { CELL, SpriteSheet, Sprites, rng, type Style } from './sprites';
-import { FX_LIGHTS, type StageUniforms } from './stagekit';
+import { FX_LIGHTS, REFLECT, type StageUniforms } from './stagekit';
 
 export type AnchorFn = (who: number, name: AnchorName, out: THREE.Vector3) => THREE.Vector3;
 
@@ -23,50 +23,51 @@ const UP = Math.PI / 2, DOWN = -Math.PI / 2;
 // ---------------------------------------------------------------- particle styles
 
 const S = {
-  streakHeavy: { cell: CELL.streak, size: 0.06, life: 0.32, speed: 17, spread: 1.15, grav: -8, drag: 3.6, streak: 0.042, hot: 3.4, vz: 2, jitter: 0.08 },
-  streakLight: { cell: CELL.streak, size: 0.055, life: 0.22, speed: 10, spread: 1.0, grav: -6, drag: 3, streak: 0.045, hot: 4, vz: 1, jitter: 0.05 },
-  streakBlock: { cell: CELL.streak, size: 0.045, life: 0.26, speed: 9, spread: 2.0, grav: -9, drag: 2.5, streak: 0.045, hot: 4, vz: 1, jitter: 0.1 },
-  shower: { cell: CELL.streak, size: 0.045, life: 0.75, speed: 8, spread: 2.6, up: 2, grav: -15, drag: 0.7, streak: 0.035, hot: 5, vz: 2, jitter: 0.1, floor: true },
-  star: { cell: CELL.star, size: 1, grow: 1.35, life: 0.14, exact: true, hot: 2, fade: 0.7 },
-  flash: { cell: CELL.dot, size: 1, grow: 1.5, life: 0.13, exact: true, hot: 1.5, alpha: 0.8 },
-  ring: { cell: CELL.ring, size: 0.45, grow: 4.5, life: 0.26, exact: true, hot: 1.6, fade: 1.4 },
-  bigRing: { cell: CELL.ring, size: 0.8, grow: 6, life: 0.36, exact: true, hot: 1.2, alpha: 0.7, fade: 1.8 },
-  floorRing: { cell: CELL.ring, size: 1, grow: 6, life: 0.45, exact: true, hot: 2.4, flat: true, fade: 1.2 },
-  lines: { cell: CELL.lines, size: 1.5, grow: 2.0, life: 0.17, exact: true, hot: 1.5, alpha: 0.75 },
-  shield: { cell: CELL.shield, size: 0.82, grow: 1.2, life: 0.24, exact: true, hot: 2, fade: 0.8 },
-  flare: { cell: CELL.flare, size: 2.2, grow: 0.7, life: 0.2, exact: true, hot: 3 },
-  mote: { cell: CELL.dot, size: 0.11, grow: 0.3, life: 0.6, speed: 3, drag: 2, hot: 3.5, vz: 1.5, jitter: 0.15 },
-  rise: { cell: CELL.dot, size: 0.1, grow: 0.3, life: 0.9, speed: 1.2, up: 3.2, drag: 0.8, hot: 3.5, vz: 0.8, jitter: 0.5 },
-  tail: { cell: CELL.dot, size: 0.22, grow: 0.15, life: 0.26, hot: 2.4, jitter: 0.03, drag: 0 },
-  dust: { cell: CELL.smoke, size: 0.5, grow: 3.0, life: 0.75, speed: 2.4, spread: 2.6, up: 0.45, drag: 3.2, alpha: 0.42, spin: 1.2, jitter: 0.12, vz: 1.0, fade: 0.9 },
-  dustBig: { cell: CELL.smoke, size: 0.95, grow: 3.0, life: 1.25, speed: 5, spread: 2.9, up: 0.7, drag: 3.4, alpha: 0.5, spin: 1, jitter: 0.25, vz: 2, fade: 0.8 },
-  trailDust: { cell: CELL.smoke, size: 0.55, grow: 2.2, life: 0.8, speed: 0.4, up: 0.8, drag: 1.5, alpha: 0.36, spin: 1.5, jitter: 0.25 },
+  streakHeavy: { cell: CELL.streak, size: 0.026, life: 0.32, speed: 17, spread: 1.15, grav: -8, drag: 3.6, streak: 0.03, hot: 5, vz: 2, jitter: 0.08 },
+  streakLight: { cell: CELL.streak, size: 0.022, life: 0.22, speed: 10, spread: 1.0, grav: -6, drag: 3, streak: 0.032, hot: 4.5, vz: 1, jitter: 0.05 },
+  streakBlock: { cell: CELL.streak, size: 0.02, life: 0.26, speed: 9, spread: 2.0, grav: -9, drag: 2.5, streak: 0.032, hot: 4.5, vz: 1, jitter: 0.1 },
+  shower: { cell: CELL.streak, size: 0.02, life: 0.75, speed: 8, spread: 2.6, up: 2, grav: -15, drag: 0.7, streak: 0.028, hot: 7, vz: 2, jitter: 0.1, floor: true },
+  star: { cell: CELL.star, size: 1, grow: 1.35, life: 0.14, exact: true, hot: 1.6, fade: 0.7, alpha: 0.5 },
+  flash: { cell: CELL.dot, size: 1, grow: 1.5, life: 0.13, exact: true, hot: 1.6, alpha: 0.42 },
+  ring: { cell: CELL.ring, size: 0.45, grow: 4.5, life: 0.26, exact: true, hot: 0.8, fade: 1.4, alpha: 0.35 },
+  bigRing: { cell: CELL.ring, size: 0.8, grow: 6, life: 0.36, exact: true, hot: 0.7, alpha: 0.3, fade: 1.8 },
+  floorRing: { cell: CELL.ring, size: 1, grow: 6, life: 0.45, exact: true, hot: 0.9, flat: true, fade: 1.2, alpha: 0.4 },
+  shield: { cell: CELL.shield, size: 0.6, grow: 1.2, life: 0.24, exact: true, hot: 2.2, fade: 0.8 },
+  flare: { cell: CELL.flare, size: 1.5, grow: 0.7, life: 0.2, exact: true, hot: 1.8, alpha: 0.6 },
+  mote: { cell: CELL.dot, size: 0.05, grow: 0.3, life: 0.6, speed: 3, drag: 2, hot: 4, vz: 1.5, jitter: 0.15 },
+  rise: { cell: CELL.dot, size: 0.045, grow: 0.3, life: 0.9, speed: 1.2, up: 3.2, drag: 0.8, hot: 4, vz: 0.8, jitter: 0.5 },
+  tail: { cell: CELL.dot, size: 0.13, grow: 0.15, life: 0.26, hot: 1.6, jitter: 0.03, drag: 0, alpha: 0.6 },
+  dust: { cell: CELL.smoke, size: 0.5, grow: 3.0, life: 0.75, speed: 2.4, spread: 2.6, up: 0.45, drag: 3.2, alpha: 0.26, spin: 1.2, jitter: 0.12, vz: 1.0, fade: 0.9 },
+  dustBig: { cell: CELL.smoke, size: 0.95, grow: 3.0, life: 1.25, speed: 5, spread: 2.9, up: 0.7, drag: 3.4, alpha: 0.32, spin: 1, jitter: 0.25, vz: 2, fade: 0.8 },
+  trailDust: { cell: CELL.smoke, size: 0.55, grow: 2.2, life: 0.8, speed: 0.4, up: 0.8, drag: 1.5, alpha: 0.24, spin: 1.5, jitter: 0.25 },
   fire: { cell: CELL.fire, size: 0.9, grow: 1.7, life: 0.38, speed: 3.2, up: 1.2, drag: 3, alpha: 0.9, spin: 3, jitter: 0.25, hot: 3, vz: 1 },
-  black: { cell: CELL.smoke, size: 0.9, grow: 2.9, life: 1.35, speed: 1.6, up: 1.7, drag: 1.3, alpha: 0.55, spin: 1, jitter: 0.3, vz: 0.8 },
+  black: { cell: CELL.smoke, size: 0.9, grow: 2.9, life: 1.35, speed: 1.6, up: 1.7, drag: 1.3, alpha: 0.5, spin: 1, jitter: 0.3, vz: 0.8 },
   rocketSmoke: { cell: CELL.smoke, size: 0.24, grow: 3.0, life: 0.75, speed: 0.3, drag: 1, alpha: 0.4, spin: 1, jitter: 0.04 },
-  exhaust: { cell: CELL.dot, size: 0.16, grow: 0.3, life: 0.3, speed: 3.5, spread: 0.6, hot: 3, jitter: 0.07, drag: 1 },
-  spit: { cell: CELL.streak, size: 0.04, life: 0.4, speed: 8, spread: 2.4, grav: -14, drag: 0.8, streak: 0.045, hot: 6, vz: 2, jitter: 0.05, floor: true },
-  crack: { cell: CELL.crack, size: 1, life: 6, exact: true, flat: true, alpha: 0.9, fade: 0.35 },
-  hotCrack: { cell: CELL.crack, size: 1, grow: 1, life: 1.1, exact: true, flat: true, hot: 3, fade: 1.6 },
+  exhaust: { cell: CELL.dot, size: 0.13, grow: 0.3, life: 0.3, speed: 3.5, spread: 0.6, hot: 3, jitter: 0.07, drag: 1 },
+  spit: { cell: CELL.streak, size: 0.018, life: 0.4, speed: 8, spread: 2.4, grav: -14, drag: 0.8, streak: 0.032, hot: 7, vz: 2, jitter: 0.05, floor: true },
+  crack: { cell: CELL.crack, size: 1, life: 6, exact: true, flat: true, alpha: 0.8, fade: 0.35 },
+  hotCrack: { cell: CELL.crack, size: 1, grow: 1, life: 1.1, exact: true, flat: true, hot: 0.8, fade: 1.6, alpha: 0.22 },
   scorch: { cell: CELL.scorch, size: 1, life: 5, exact: true, flat: true, alpha: 0.75, fade: 0.4 },
-  scorchHot: { cell: CELL.dot, size: 0.5, life: 0.9, exact: true, flat: true, hot: 2.5, fade: 1.4 },
+  scorchHot: { cell: CELL.dot, size: 0.5, life: 0.9, exact: true, flat: true, hot: 1.5, fade: 1.4 },
   // Close combat. `aim` turns them along the blow.
-  burst: { cell: CELL.burst, size: 1.3, grow: 1.6, life: 0.15, exact: true, hot: 1.8, aim: 0.7, fade: 0.7 },
-  glint: { cell: CELL.glint, size: 0.95, grow: 0.55, life: 0.12, exact: true, hot: 3, aim: 1, fade: 0.5 },
+  burst: { cell: CELL.burst, size: 1.1, grow: 1.6, life: 0.15, exact: true, hot: 2.4, aim: 0.7, fade: 0.7 },
+  glint: { cell: CELL.glint, size: 0.8, grow: 0.55, life: 0.12, exact: true, hot: 2.2, aim: 1, fade: 0.5 },
+  /** Dust beaten out of cloth, and sweat and water that catch the light. */
+  cloth: { cell: CELL.smoke, size: 0.22, grow: 3.4, life: 0.55, speed: 2.6, spread: 1.3, up: 0.3, drag: 4, alpha: 0.3, spin: 1.5, jitter: 0.08, vz: 0.6, fade: 0.9 },
+  spray: { cell: CELL.dot, size: 0.026, life: 0.42, speed: 5.5, spread: 1.5, up: 0.8, grav: -11, drag: 1.6, hot: 0.9, vz: 1.4, jitter: 0.06, floor: true },
   /** A shock ring seen from the side: narrow along the blow, tall across it. */
-  shock: { cell: CELL.ring, size: 0.16, grow: 4.6, life: 0.2, exact: true, hot: 2, aim: 2.7, fade: 1.3 },
-  rim: { cell: CELL.rim, size: 0.55, grow: 4.2, life: 0.3, exact: true, hot: 2.6, fade: 1.3 },
-  cut: { cell: CELL.streak, size: 4.4, grow: 1.25, life: 0.13, exact: true, hot: 3.5, aim: 0.05, fade: 0.8 },
-  jabStreak: { cell: CELL.streak, size: 0.05, life: 0.17, speed: 11, spread: 0.7, grav: -3, drag: 4, streak: 0.045, hot: 4, vz: 0.6, jitter: 0.04 },
-  metal: { cell: CELL.streak, size: 0.035, life: 0.5, speed: 13, spread: 0.95, up: 1, grav: -13, drag: 1.4, streak: 0.045, hot: 6, vz: 2, jitter: 0.04, floor: true },
-  shard: { cell: CELL.shard, size: 0.21, grow: 0.6, life: 0.62, speed: 6.5, spread: 1.9, up: 1.6, grav: -11, drag: 1.2, spin: 11, jitter: 0.42, hot: 1.7, vz: 2.4, fade: 0.6, floor: true },
+  shock: { cell: CELL.ring, size: 0.16, grow: 4.6, life: 0.2, exact: true, hot: 0.7, aim: 2.7, fade: 1.3, alpha: 0.35 },
+  rim: { cell: CELL.rim, size: 0.55, grow: 4.2, life: 0.3, exact: true, hot: 0.8, fade: 1.3, alpha: 0.35 },
+  jabStreak: { cell: CELL.streak, size: 0.02, life: 0.17, speed: 11, spread: 0.7, grav: -3, drag: 4, streak: 0.032, hot: 5, vz: 0.6, jitter: 0.04 },
+  metal: { cell: CELL.streak, size: 0.018, life: 0.5, speed: 13, spread: 0.95, up: 1, grav: -13, drag: 1.4, streak: 0.034, hot: 8, vz: 2, jitter: 0.04, floor: true },
+  shard: { cell: CELL.shard, size: 0.11, grow: 0.6, life: 0.62, speed: 6.5, spread: 1.9, up: 1.6, grav: -11, drag: 1.2, spin: 11, jitter: 0.42, hot: 0.9, vz: 2.4, fade: 0.6, floor: true, alpha: 0.7 },
   rain: { cell: CELL.streak, size: 0.026, life: 0.42, speed: 17, spread: 0.05, drag: 0, streak: 0.04, alpha: 0.6, hot: 1.3, fade: 0.4 },
   splash: { cell: CELL.ring, size: 0.1, grow: 3.2, life: 0.22, exact: true, flat: true, alpha: 0.35, hot: 1.1 },
-  skid: { cell: CELL.smoke, size: 0.6, grow: 2.8, life: 0.8, speed: 6.5, spread: 0.35, up: 0.3, drag: 3.6, alpha: 0.42, spin: 1.2, jitter: 0.12, vz: 1.4, fade: 0.9 },
+  skid: { cell: CELL.smoke, size: 0.6, grow: 2.8, life: 0.8, speed: 6.5, spread: 0.35, up: 0.3, drag: 3.6, alpha: 0.26, spin: 1.2, jitter: 0.12, vz: 1.4, fade: 0.9 },
 } satisfies Record<string, Style>;
 
 /** What kind of blow landed; add them up. */
-export const HIT = { heavy: 1, blocked: 2, big: 4, ender: 8, counter: 16, low: 32 } as const;
+export const HIT = { heavy: 1, blocked: 2, big: 4, ender: 8, counter: 16, low: 32, /** What was struck, if not cloth and leather: steel, or stone. */ steel: 64, stone: 128 } as const;
 
 // ---------------------------------------------------------------- shapes
 
@@ -92,7 +93,12 @@ function rock(detail: number, seed: number, rough = 0.32, jag = 0.12, squash = n
   const cuts = Array.from({ length: 9 }, () => ({ n: new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize(), d: 0.62 + r() * rough }));
   const h = (a: number) => { const s = Math.sin(a) * 43758.5; return s - Math.floor(s); };
   for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i); const q = Math.round(v.x * 50) * 1.7 + Math.round(v.y * 50) * 3.1 + Math.round(v.z * 50) * 5.3 + seed; v.x += (h(q) - 0.5) * jag; v.y += (h(q + 9) - 0.5) * jag; v.z += (h(q + 17) - 0.5) * jag; v.multiply(squash); for (const c of cuts) { const k = v.dot(c.n); if (k > c.d) v.addScaledVector(c.n, c.d - k); } P.setXYZ(i, v.x, v.y, v.z); }
-  return merge([g]);
+  const out = merge([g]);
+  // Weathered: corners take the mean of the faces round them, mostly.
+  const Q = out.getAttribute('position'), M = out.getAttribute('normal'), sum = new Map<string, THREE.Vector3>(), key = (i: number) => `${Math.round(Q.getX(i) * 200)},${Math.round(Q.getY(i) * 200)},${Math.round(Q.getZ(i) * 200)}`;
+  for (let i = 0; i < Q.count; i++) { const k = key(i), t = sum.get(k) ?? new THREE.Vector3(); sum.set(k, t.add(v.fromBufferAttribute(M, i))); }
+  for (let i = 0; i < Q.count; i++) { const t = sum.get(key(i))!; v.fromBufferAttribute(M, i).lerp(t.clone().normalize(), 0.7).normalize(); M.setXYZ(i, v.x, v.y, v.z); }
+  return out;
 }
 
 function spikeGeo(): THREE.BufferGeometry {
@@ -141,13 +147,13 @@ class Solids {
       uniforms: { ...u, uBody: { value: new THREE.Color(body) }, uGlow: { value: glow } },
       vertexShader: `attribute float mask; varying vec3 vN, vP, vC; varying float vM; varying vec3 vW;
         void main() { vec4 w = instanceMatrix * vec4(position, 1.0); vW = w.xyz; vP = position; vM = mask; vC = instanceColor; vN = normalize(mat3(instanceMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }`,
-      fragmentShader: `uniform sampler2D uNoise; uniform vec3 uBody; uniform float uGlow; uniform vec4 uFxPos[${FX_LIGHTS}]; uniform vec3 uFxCol[${FX_LIGHTS}]; varying vec3 vN, vP, vC, vW; varying float vM;
+      fragmentShader: `uniform sampler2D uNoise; uniform vec3 uBody; uniform float uGlow, uMain; ${REFLECT} uniform vec4 uFxPos[${FX_LIGHTS}]; uniform vec3 uFxCol[${FX_LIGHTS}]; varying vec3 vN, vP, vC, vW; varying float vM;
         void main() {
-          vec3 N = normalize(vN); float t = texture2D(uNoise, (vP.xy + vP.z * vec2(0.6, 0.8)) * 0.4).r;
-          vec3 l = vec3(0.34, 0.36, 0.44) + vec3(1.0, 0.95, 0.85) * max(0.0, dot(N, normalize(vec3(-0.3, 0.8, 0.55)))) * 0.9 + vec3(0.5, 0.6, 0.9) * pow(1.0 - abs(dot(N, normalize(cameraPosition - vW))), 3.0) * 0.6;
+          vec2 sq = vP.xy + vP.z * vec2(0.6, 0.8); vec4 t4 = texture2D(uNoise, sq * 0.4); float t = t4.r; vec3 N = normalize(vN + (vec3(texture2D(uNoise, sq * 1.3).r, texture2D(uNoise, sq.yx * 1.3 + 0.3).r, t) - 0.5) * 1.1);
+          vec3 V = normalize(cameraPosition - vW), l = vec3(0.10) + mirrorOf(N, 1.0) + vec3(1.0, 0.95, 0.87) * max(0.0, dot(N, normalize(vec3(-0.35, 0.8, 0.5)))) * 0.95 * uMain; vec3 sh = mirrorOf(reflect(-V, N), 0.35) * (0.06 + 0.5 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0));
           for (int i = 0; i < ${FX_LIGHTS}; i++) { vec3 d = uFxPos[i].xyz - vW; l += uFxCol[i] * max(0.0, dot(N, normalize(d))) * 0.8 / (dot(d, d) + 0.8); }
-          vec3 c = uBody * l * (0.35 + 1.3 * t);
-          c = mix(c, vC * uGlow, min(1.0, vM)) + vC * uGlow * max(0.0, vM - 1.0);
+          vec3 c = uBody * l * (0.3 + 1.2 * t) + sh;
+          c = mix(c, vC * uGlow, min(1.0, vM) * 0.8) + vC * uGlow * max(0.0, vM - 1.0);
           ${seams ? 'vec2 w = vP.xy * 0.33 + vP.z * 0.21; float s = abs(texture2D(uNoise, w * 0.5 + t * 0.01).r - 0.585); c += vC * smoothstep(0.02, 0.0, s) * uGlow * smoothstep(1.1, 0.0, vP.y);' : ''}
           gl_FragColor = vec4(c, 1.0);
           #include <tonemapping_fragment>
@@ -195,7 +201,7 @@ class Ribbon {
             r += (n - 0.5) * 0.16 * smoothstep(0.05, 0.4, r);
             float core = smoothstep(0.17, 0.05, r + (m - 0.5) * 0.05), sheath = smoothstep(0.4, 0.2, r) * (0.35 + 1.0 * m), glow = exp(-r * r * 6.5) * (1.0 - smoothstep(0.7, 1.0, r));
             float wisps = smoothstep(0.62, 0.8, m + n * 0.35) * smoothstep(0.7, 0.3, r);
-            c = (vec3(1.0, 0.93, 0.8) * core * 4.0 + uC * uC * sheath * 2.2 + uC * uC * glow * 0.5 + uC * uC * wisps * 2.2) * fl;
+            c = (vec3(1.0, 0.93, 0.8) * core * 5.0 + uC * uC * sheath * 1.5 + uC * uC * glow * 0.45 + uC * uC * wisps * 1.0) * fl;
           } else {
             q.y -= sin(q.x * 5.0 - uTime * 60.0) * uShake * smoothstep(0.0, 0.5, q.x) * smoothstep(uL, uL - 0.5, q.x);
             float r = length(vec2(along, q.y)) / uW, k = fract(q.x * 2.6 + uTime * 7.0), hx = fract(q.x * 6.0 + uTime * 2.0) - 0.5;
@@ -265,7 +271,7 @@ export class Trail {
       const cut = 1 - this.wide[i] * Math.sqrt(q), j = i * 6;
       pa[j] += (p[j + 3] - p[j]) * cut; pa[j + 1] += (p[j + 4] - p[j + 1]) * cut; pa[j + 2] += (p[j + 5] - p[j + 2]) * cut;
       if (this.on[i] > 0) any = true;
-      const kb = k * 0.15, kt = k * 3, w = k * k * 0.8, o = i * 6;
+      const kb = 0, kt = k * 0.03, w = k * k * 0.035, o = i * 6;
       ca[o] = c.r * kb; ca[o + 1] = c.g * kb; ca[o + 2] = c.b * kb;
       ca[o + 3] = c.r * kt + w; ca[o + 4] = c.g * kt + w; ca[o + 5] = c.b * kt + w;
     }
@@ -309,15 +315,14 @@ export class Fx {
   // Crown Art backdrop and the white K.O. flash.
   private back: THREE.Mesh; private backU: Record<string, THREE.IUniform>; private backK = 0; private crownT = 0; private crownWho = 0;
   private white: THREE.Mesh; private whiteK = 0;
-  /** The comic-panel backdrop of an impact frame, and how strong it is right now (set by the stage each frame). */
-  private panelM: THREE.Mesh | null = null; private panelU: Record<string, THREE.IUniform> | null = null;
-  panelK = 0;
+  /** A heavy blow makes the lamps dip for a frame or two: how far, set by the stage each frame. */
+  dip = 0;
   private time = 0;
   // Lightning, and the storm that sends it: who called it, and until when (seconds) it still gathers.
   private arcs: Arcs; private zaps: Zap[] = []; readonly cell: StormCell; private cellT = 0; private cellWho = 0;
   // scratch
   private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler(); private p = new THREE.Vector3(); private s = new THREE.Vector3(); private a = new THREE.Vector3(); private b = new THREE.Vector3(); private c = new THREE.Color();
-  private readonly W = new THREE.Color(1, 1, 1); private readonly dark = new THREE.Color('#0a080a'); private readonly stone = new THREE.Color('#6f675e'); private readonly metal = new THREE.Color('#3a4048'); private readonly smoke = new THREE.Color('#2a2628'); private readonly guard = new THREE.Color('#8fdcff'); private readonly flame = new THREE.Color('#ff8a30');
+  private readonly W = new THREE.Color(1, 1, 1); private readonly dark = new THREE.Color('#0a080a'); private readonly stone = new THREE.Color('#57524b'); private readonly metal = new THREE.Color('#3a4048'); private readonly smoke = new THREE.Color('#2a2628'); private readonly guard = new THREE.Color('#8fdcff'); private readonly flame = new THREE.Color('#ff8a30');
 
   constructor(private core: RenderCore, scene: THREE.Scene, camera: THREE.PerspectiveCamera, private u: StageUniforms, private glowC: [THREE.Color, THREE.Color], private dust: THREE.Color, private at: AnchorFn, private outdoors = false) {
     const b = this.bin, name = core.preset.name;
@@ -332,7 +337,7 @@ export class Fx {
     this.rocks = new Solids(b, u, rock(1, 3, 0.25, 0.5, new THREE.Vector3(1.25, 0.7, 0.9)), this.low ? 40 : 90, '#ffffff', 0);
     // Chunks take their own colour as the body colour: a glow of 1 on a mask of 0 does nothing, so tint in the shader.
     (this.rocks.mesh.material as THREE.ShaderMaterial).fragmentShader = (this.rocks.mesh.material as THREE.ShaderMaterial).fragmentShader.replace('uBody * l', 'vC * l');
-    this.boulders = new Solids(b, u, rock(3, 7, 0.26), 5, '#5e534a', 2.4, true);
+    this.boulders = new Solids(b, u, rock(6, 7, 0.26), 5, '#57504a', 1.1, true);
     this.spikes = new Solids(b, u, spikeGeo(), 14, '#4e453e', 1.5, true);
     this.knives = new Solids(b, u, daggerGeo(), 8, '#b8c4cc', 2.4);
     this.rockets = new Solids(b, u, rocketGeo(), 10, '#5a626c', 2);
@@ -350,17 +355,16 @@ export class Fx {
     for (let i = 0; i < 14; i++) this.zaps.push({ x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0, w: 0, jag: 0, forks: 0, seed: 0, age: 9, life: 0, again: 0, k: 0, c: new THREE.Color() });
     const r = rng(40); for (let i = 0; i < this.seeds.length; i++) this.seeds[i] = r();
 
-    // Streaks of light racing behind the heroes during a Crown Art.
+    // During a Crown Art the hero's own light hangs in the haze behind them.
     this.backU = { ...u, uC: { value: new THREE.Color() }, uK: { value: 0 }, uO: { value: new THREE.Vector2() } };
     this.back = new THREE.Mesh(b.add(new THREE.PlaneGeometry(60, 34)), b.add(new THREE.ShaderMaterial({
       uniforms: this.backU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       vertexShader: 'varying vec2 vP; void main() { vP = (modelMatrix * vec4(position, 1.0)).xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: `uniform sampler2D uNoise; uniform vec3 uC; uniform float uK, uTime; uniform vec2 uO; varying vec2 vP;
         void main() {
-          vec2 d = vP - uO; float r = length(d), a = atan(d.y, d.x) / 6.2832;
-          float n = texture2D(uNoise, vec2(a * 3.0 + 0.5, r * 0.012 - uTime * 0.9)).r, m = texture2D(uNoise, vec2(a * 7.0, r * 0.02 - uTime * 1.6 + 0.3)).r;
-          float ray = smoothstep(0.5, 0.74, n) + smoothstep(0.55, 0.72, m) * 0.7;
-          vec3 c = uC * uC * (ray * ray * smoothstep(0.8, 5.0, r) * 0.6 + exp(-r * 0.9) * 0.55);
+          vec2 d = vP - uO; float r = length(d);
+          float n = texture2D(uNoise, d * 0.05 + vec2(uTime * 0.03, -uTime * 0.05)).r;
+          vec3 c = uC * (exp(-r * 0.9) * 0.13 + exp(-r * 0.3) * 0.018) * (0.3 + 1.3 * n) * smoothstep(-0.1, 1.6, vP.y);
           gl_FragColor = vec4(c * uK, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -368,33 +372,6 @@ export class Fx {
     })));
     this.back.position.set(0, 6, -2.4); this.back.renderOrder = 3; this.back.frustumCulled = false; this.back.visible = false;
     g.add(this.back);
-    // Impact frame: for a frame or two the place behind the fighters turns to ink, with one jagged burst of light. Not on Low.
-    if (!this.low) {
-      this.panelU = { uC: { value: new THREE.Color() }, uK: { value: 0 }, uO: { value: new THREE.Vector4() } };
-      this.panelM = new THREE.Mesh(b.add(new THREE.PlaneGeometry(60, 34)), b.add(new THREE.ShaderMaterial({
-        uniforms: this.panelU, transparent: true, depthWrite: true,
-        vertexShader: 'varying vec2 vP; void main() { vP = (modelMatrix * vec4(position, 1.0)).xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: `uniform vec3 uC; uniform float uK; uniform vec4 uO; varying vec2 vP;
-          float h(float n) { return fract(sin(n * 91.345 + uO.w) * 47453.5453); }
-          void main() {
-            vec2 d = vP - uO.xy; d = vec2(d.x * uO.z, d.y);
-            float r = length(vec2(d.x - 0.25, d.y)), a = atan(d.y, d.x) / 6.28318 + 0.5;
-            // Spikes of the burst: long ones along the blow, short ones elsewhere.
-            float s = a * 30.0, i = floor(s), f = abs(fract(s) - 0.5) * 2.0, ahead = 0.5 + 0.5 * cos((a - 0.5) * 6.28318);
-            float R = mix(1.15, 1.15 + (0.35 + h(i)) * (0.7 + 1.9 * ahead), 1.0 - f), w = fwidth(r) * 1.5;
-            float inside = 1.0 - smoothstep(R - w, R + w, r);
-            // Ink lines running outward.
-            float q = a * 150.0, k = floor(q), l = step(0.72, h(k + 7.0)) * smoothstep(0.5, 0.15, abs(fract(q) - 0.5)) * smoothstep(2.2 + 2.5 * h(k), 5.5 + 3.0 * h(k), r);
-            vec3 ink = uC * 0.018 + vec3(0.004, 0.004, 0.007);
-            vec3 c = mix(ink + uC * l * 0.4, mix(uC * 0.8, vec3(1.0, 0.95, 0.85) * 0.75, smoothstep(1.1, 0.15, r)), inside);
-            gl_FragColor = vec4(c, uK);
-            #include <tonemapping_fragment>
-            #include <colorspace_fragment>
-          }`,
-      })));
-      this.panelM.position.set(0, 6, -2.2); this.panelM.renderOrder = 4; this.panelM.frustumCulled = false; this.panelM.visible = false;
-      g.add(this.panelM);
-    }
     this.white = new THREE.Mesh(plane, b.add(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })));
     this.white.position.z = -0.3; this.white.scale.set(3, 3, 1); this.white.renderOrder = 999; this.white.frustumCulled = false; this.white.visible = false;
     camera.add(this.white);
@@ -427,12 +404,7 @@ export class Fx {
     if (glow) this.glow.emit(S.hotCrack, x, 0.02, 0.05, 1, glow, 0, size * 0.95);
   }
   dustPuff(x: number, n: number, k = 1, dir = UP) { this.soft.emit(dir === UP ? S.dust : S.trailDust, x, 0.12, 0.05, this.count(n), this.dust, dir, k); }
-  whiteFlash() { this.whiteK = 0.55; }
-  /** Where the next impact frame bursts from, and which way the blow went. The stage switches it on through `panelK`. */
-  aimPanel(x: number, y: number, dir: number, c: THREE.Color) {
-    if (!this.panelU) return;
-    (this.panelU.uC.value as THREE.Color).copy(c); (this.panelU.uO.value as THREE.Vector4).set(x, y, dir < 0 ? -1 : 1, Math.random() * 6);
-  }
+  whiteFlash() { this.whiteK = 0.32; }
 
   // ---------------------------------------------------------- blows
 
@@ -440,11 +412,12 @@ export class Fx {
    * A blow lands at x, y. `dir` is the side it drives towards, `tilt` how far
    * its path rises (or falls) from level, `how` a sum of HIT flags.
    *
-   *   light    a clean glint and a tight fan of sparks
-   *   heavy    a one-sided burst, a shock ring across the blow, a shower
-   *   ender    all that, with speed lines and the floor answering
-   *   counter  a hair-thin circle and one long cut of light through the point
-   *   blocked  the guard's hexagon, sparks thrown back
+   *   light    a short flash on both bodies, and a little of what was struck:
+   *            dust and spray from cloth, sparks from steel, chips from stone
+   *   heavy    more of it, driven along the blow, and dust off the floor
+   *   ender    all that along the floor too
+   *   counter  a hard white flash
+   *   blocked  a small cold flash, sparks thrown back
    */
   hit(x: number, y: number, dir: number, tilt: number, how: number, col: THREE.Color) {
     const g = this.glow, a = dir > 0 ? tilt : Math.PI - tilt, heavy = !!(how & HIT.heavy), big = !!(how & HIT.big), ender = !!(how & HIT.ender);
@@ -456,33 +429,21 @@ export class Fx {
       this.light(x, y, 0.9, this.guard, 1.1, 1.6, 0.18);
       return;
     }
-    const k = big ? 1.5 : ender ? 1.35 : heavy ? 1.1 : 0.75, hot = this.c.copy(col).lerp(this.W, 0.35);
+    const k = big ? 1.4 : ender ? 1.2 : heavy ? 1 : 0.7, hot = this.c.copy(col).lerp(this.W, 0.35), steel = !!(how & HIT.steel), rocky = !!(how & HIT.stone), hard = steel || rocky || big;
+    // Light on both bodies and the floor first; then what the blow knocks loose.
+    this.light(x, y, 0.85, hot, (big ? 2.8 : ender ? 2.2 : heavy ? 1.7 : 1.0) * (hard ? 1 : 0.75), heavy || ender ? 2.6 : 1.7, big ? 0.3 : heavy || ender ? 0.2 : 0.13);
+    g.emit(S.flash, x, y, 0.45, 1, hot, 0, k * (hard ? 0.55 : 0.4)); g.emit(S.glint, x, y, 0.5, 1, hot, 0, k * (hard ? 0.7 : 0.4));
+    if (steel || big) { g.emit(S.metal, x, y, 0.45, this.count(heavy || ender ? 26 : 9), this.c.copy(this.flame).lerp(this.W, 0.5), a, k * 0.85); if (heavy || ender) g.emit(S.shower, x, y, 0.4, this.count(12), this.flame, a + 0.5 * dir, k * 0.8); }
+    if (rocky) { this.rubble(x, y, 0.2, heavy || ender ? 9 : 4, this.stone, heavy ? 5 : 3.4, 0.06, a, 1.3); this.soft.emit(S.skid, x, y, 0.2, this.count(heavy ? 6 : 3), this.dust, a, 0.7); }
+    if (!steel && !rocky) { // cloth and leather give up dust, and a fine spray that catches the lamps
+      this.soft.emit(S.cloth, x, y, 0.25, this.count(heavy || ender ? 7 : 3), this.dust, a, k); g.emit(S.spray, x, y, 0.35, this.count(heavy || ender ? 16 : 7), this.pale, a, k);
+      if (big) g.emit(S.streakHeavy, x, y, 0.45, this.count(12), hot, a, k);
+    }
     if (heavy || ender) {
-      g.emit(S.star, x, y, 0.5, 1, hot, 0, k * (ender || big ? 0.38 : 0.5));
-      g.emit(S.flash, x, y, 0.45, 1, col, 0, k * 0.45);
-      g.emit(S.burst, x, y, 0.48, 1, col, a, k * 1.15);
-      g.emit(S.shock, x, y, 0.42, 1, col, a, k);
-      g.emit(S.streakHeavy, x, y, 0.45, this.count(big ? 28 : ender ? 24 : 16), hot, a, k);
-      g.emit(S.shower, x, y, 0.4, this.count(big || ender ? 16 : 8), col, a + 0.5 * dir, k * 0.8);
-      if (ender || big) {
-        g.emit(S.lines, x, y, 0.4, 1, hot, 0, k * 1.15); g.emit(S.ring, x, y, 0.4, 1, col, 0, k * 0.9);
-        g.emit(S.floorRing, x, 0.03, 0, 1, col, 0, 0.7);
-        this.soft.emit(S.skid, x, 0.1, 0.05, this.count(8), this.dust, dir > 0 ? 0 : Math.PI, 1);
-      } else this.dustPuff(x, 4, 0.8);
-      if (big) g.emit(S.bigRing, x, y, 0.35, 1, col, 0, 1);
-      this.light(x, y, 0.8, col, big ? 3 : ender ? 2.6 : 2, 2.4, big ? 0.3 : 0.22);
-    } else {
-      g.emit(S.glint, x, y, 0.5, 1, hot, 0.2 * dir, k * 1.15);
-      g.emit(S.flash, x, y, 0.45, 1, col, 0, k * 0.75);
-      g.emit(S.jabStreak, x, y, 0.45, this.count(9), hot, a, 1);
-      this.light(x, y, 0.8, col, 1.2, 1.5, 0.12);
+      if (hard) g.emit(S.burst, x, y, 0.48, 1, hot, a, k * 0.8);
+      if (ender || big) { this.soft.emit(S.skid, x, 0.1, 0.05, this.count(8), this.dust, dir > 0 ? 0 : Math.PI, 1); if (big) g.emit(S.bigRing, x, y, 0.35, 1, col, 0, 0.8); } else this.dustPuff(x, 4, 0.8);
     }
-    if (how & HIT.counter) {
-      g.emit(S.rim, x, y, 0.52, 1, this.W, 0, 1.05); g.emit(S.rim, x, y, 0.5, 1, col, 0, 0.6);
-      g.emit(S.cut, x, y, 0.54, 1, this.W, a, 1); g.emit(S.cut, x, y, 0.54, 1, hot, a + Math.PI, 0.8);
-      g.emit(S.glint, x, y, 0.56, 1, this.W, 0, 1.25);
-      this.light(x, y, 0.9, this.W, 2.4, 2.4, 0.2);
-    }
+    if (how & HIT.counter) { g.emit(S.flash, x, y, 0.56, 1, this.W, 0, 0.9); g.emit(S.metal, x, y, 0.5, this.count(12), this.W, a, 0.8); this.light(x, y, 0.9, this.W, 2, 2.4, 0.18); }
     // Low blows scrape the floor.
     if (how & HIT.low) { this.soft.emit(S.skid, x, 0.08, 0.1, this.count(heavy ? 9 : 4), this.dust, dir > 0 ? 0 : Math.PI, heavy ? 1 : 0.7); this.rubble(x, 0.1, 0.15, heavy ? 8 : 3, this.stone, heavy ? 4.5 : 3, 0.07, dir > 0 ? 0.7 : Math.PI - 0.7, 0.9); }
   }
@@ -496,12 +457,12 @@ export class Fx {
     g.emit(S.metal, x, y, 0.5, this.count(8), col, a + Math.PI, 0.5);
     this.light(x, y, 1, this.W, 2.8, 2.6, 0.22);
   }
-  /** The guard gives way: its hexagon swells and comes apart in splinters, driven along the blow (`dir`). */
+  /** The guard gives way: a hard flash, sparks and dust driven along the blow (`dir`). */
   shatter(x: number, y: number, dir: number, col: THREE.Color) {
     const g = this.glow, a = dir > 0 ? 0 : Math.PI;
     g.emit(S.shield, x, y, 0.45, 1, this.guard, 0, 1.25);
-    g.emit(S.shard, x, y, 0.5, this.count(30), this.guard, a + 0.25 * dir, 1.1); g.emit(S.shard, x, y, 0.55, this.count(6), this.W, a, 0.7);
-    g.emit(S.burst, x, y, 0.48, 1, col, a, 1.2); g.emit(S.lines, x, y, 0.4, 1, this.guard, 0, 1);
+    g.emit(S.metal, x, y, 0.5, this.count(34), this.c.copy(this.flame).lerp(this.W, 0.6), a + 0.25 * dir, 1.1); this.soft.emit(S.cloth, x, y, 0.3, this.count(9), this.dust, a, 1.4);
+    g.emit(S.burst, x, y, 0.48, 1, col, a, 1.2);
     g.emit(S.shock, x, y, 0.42, 1, col, a, 1.4);
     this.soft.emit(S.skid, x, 0.1, 0.05, this.count(8), this.dust, a, 1);
     this.light(x, y, 1, this.guard, 3, 2.6, 0.28);
@@ -528,7 +489,7 @@ export class Fx {
   throwLand(x: number, col: THREE.Color, k: number) {
     this.floorSlam(x, col, k);
     this.soft.emit(S.skid, x, 0.1, 0.1, this.count(9), this.dust, 0, k); this.soft.emit(S.skid, x, 0.1, 0.1, this.count(9), this.dust, Math.PI, k);
-    this.glow.emit(S.lines, x, 0.35, 0.4, 1, col, 0, 1.5 * k); this.glow.emit(S.flash, x, 0.25, 0.4, 1, this.W, 0, 1.3 * k); this.glow.emit(S.shower, x, 0.2, 0.3, this.count(16), col, UP, 1.1 * k);
+    this.glow.emit(S.flash, x, 0.25, 0.4, 1, this.W, 0, 1.3 * k); this.glow.emit(S.shower, x, 0.2, 0.3, this.count(16), col, UP, 1.1 * k);
     this.light(x, 0.7, 0.9, this.W, 3, 2.8, 0.25);
   }
   /** …or let go in full swing. */
@@ -543,7 +504,7 @@ export class Fx {
     const Y = Math.max(0.5, y + 0.9), g = this.glow, away = side > 0 ? Math.PI : 0;
     this.soft.emit(S.dustBig, x, Y, 0.2, this.count(12), this.dust, away, 1);
     this.rubble(x, Y, 0, 14, this.stone, 7, 0.13, away - side * -0.3, 2);
-    g.emit(S.bigRing, x, Y, 0.3, 1, this.W, 0, 1); g.emit(S.star, x, Y, 0.4, 1, this.W, 0, 1.6); g.emit(S.lines, x, Y, 0.35, 1, col, 0, 1.6);
+    g.emit(S.bigRing, x, Y, 0.3, 1, this.W, 0, 1); g.emit(S.star, x, Y, 0.4, 1, this.W, 0, 1.6);
     g.emit(S.shower, x, Y, 0.3, this.count(20), col, away, 1.1);
     this.light(x - side * 0.6, Y, 1, this.W, 1.8, 2.4, 0.25);
     this.crack(x - side * 0.4, 1.8);
@@ -682,7 +643,7 @@ export class Fx {
   crownArt(who: number, x: number, y: number) {
     const c = this.glowC[who], g = this.glow;
     this.crownT = 1.3; this.crownWho = who;
-    g.emit(S.bigRing, x, y + 1.1, 0.3, 1, c, 0, 1.5); g.emit(S.lines, x, y + 1.1, 0.35, 1, this.W, 0, 2.3); g.emit(S.flare, x, y + 1.2, 0.4, 1, c, 0, 2.6);
+    g.emit(S.bigRing, x, y + 1.1, 0.3, 1, c, 0, 1.5); g.emit(S.flare, x, y + 1.2, 0.4, 1, c, 0, 2.6);
     g.emit(S.floorRing, x, 0.03, 0, 1, c, 0, 1.4); g.emit(S.rise, x, y + 0.3, 0.1, this.count(45), c, UP, 1.5);
     this.crack(x, 3, c); this.rubble(x, 0.1, 0.2, 10, this.stone, 5, 0.09, UP, 1); this.dustPuff(x, 10, 1.4);
     this.light(x, y + 1.4, 1.2, c, 3.5, 3, 0.6);
@@ -723,7 +684,7 @@ export class Fx {
     switch (kind) {
       case 'boulder':
         this.rubble(x, 0.35, 0.1, 30, this.stone, 8, 0.2, UP, 2.4); this.soft.emit(S.dustBig, x, 0.2, 0.1, n(20), this.dust, UP, 1.35);
-        this.crack(x, 3.6, c); g.emit(S.floorRing, x, 0.03, 0, 1, c, 0, 1.5); g.emit(S.lines, x, 0.5, 0.3, 1, c, 0, 1.7); g.emit(S.flash, x, 0.4, 0.3, 1, c, 0, 2.4); g.emit(S.shower, x, 0.3, 0.3, n(16), c, UP, 1.2);
+        this.crack(x, 3.6, c); g.emit(S.floorRing, x, 0.03, 0, 1, c, 0, 1.5); g.emit(S.flash, x, 0.4, 0.3, 1, c, 0, 2.4); g.emit(S.shower, x, 0.3, 0.3, n(16), c, UP, 1.2);
         this.light(x, 0.8, 0.8, c, 5, 3.2, 0.35); return 0.75;
       case 'rocket':
         g.emit(S.star, x, y + 0.2, 0.4, 1, this.W, 0, 1.9); g.emit(S.flash, x, y + 0.2, 0.3, 1, this.flame, 0, 3.4); g.emit(S.fire, x, y + 0.3, 0.2, n(14), this.flame, UP, 1.15); g.emit(S.fire, x, y + 0.3, 0.3, n(6), c, UP, 0.8);
@@ -777,7 +738,7 @@ export class Fx {
       case 'boulder': {
         const R = 0.62, near = Math.max(0, 1 - y / 9);
         this.decals.put(CELL.blob, x, 0.016, 0, 0.7 + 1.9 * near, (0.7 + 1.9 * near) * 0.7, 0, this.dark, 0.3 + 0.55 * near, 1, true);
-        g.put(CELL.marker, x, 0.02, 0, 2.6 - near * 0.9, 1.9 - near * 0.7, this.time * 1.5, c, 0.35 + 0.4 * near, 1.5, true);
+        g.put(CELL.marker, x, 0.02, 0, 2.6 - near * 0.9, 1.9 - near * 0.7, this.time * 1.5, c, 0.35 + 0.4 * near, 1.1, true);
         this.boulders.put(this.place(x, Math.max(R * 0.6, y), 0, t * 3 + v.seed, v.seed, t * 2.2, R), c);
         if (y < 14) { this.soft.emit(S.trailDust, x, y + R, -0.05, this.rate(34, dt), this.dust, UP, 1); g.put(CELL.streak, x, y + 1.6, -0.1, 3.4, 1.3, DOWN, c, 0.32); if (Math.random() < dt * 16) this.rubble(x, y + 0.4, 0, 1, this.stone, 1.5, 0.07); }
         break;
@@ -822,7 +783,7 @@ export class Fx {
       }
       case 'blast': {
         const a = Math.atan2(v.vy, v.vx || dir), f = 1 + 0.15 * Math.sin(this.time * 70);
-        g.put(CELL.streak, x - Math.cos(a) * 1.0, y - Math.sin(a) * 1.0, 0.1, 2.7, 0.75 * f, a, c, 1, 2.6); g.put(CELL.dot, x, y, 0.12, 1.5 * f, 1.5 * f, 0, c, 0.8, 2); g.put(CELL.dot, x, y, 0.16, 0.52, 0.52, 0, this.W, 1, 5); g.put(CELL.flare, x, y, 0.17, 1.7 * f, 0.9, a + UP, c, 0.8, 2);
+        g.put(CELL.streak, x - Math.cos(a) * 1.0, y - Math.sin(a) * 1.0, 0.1, 2.7, 0.75 * f, a, c, 1, 2.6); g.put(CELL.dot, x, y, 0.12, 1.5 * f, 1.5 * f, 0, c, 0.8, 2); g.put(CELL.dot, x, y, 0.16, 0.42, 0.42, 0, this.W, 1, 6); g.put(CELL.flare, x, y, 0.17, 1.7 * f, 0.9, a + UP, c, 0.8, 2);
         g.emit(S.tail, x - dir * 0.2, y, 0, this.rate(50, dt), c, 0, 1);
         this.steady(x, y, 0.7, c, 2.6, 2);
         break;
@@ -862,7 +823,7 @@ export class Fx {
     const fl = 0.85 + 0.15 * Math.sin(this.time * 71);
     if (struck || Math.abs(ex) > 9) {
       const back = Math.atan2(-uy, -ux);
-      g.put(CELL.star, ex, ey, z + 0.2, 1.35 * wide * fl, 1.35 * wide * fl, this.time * 23, c, 0.8, 1.8); g.put(CELL.dot, ex, ey, z + 0.18, 1.9 * wide, 1.9 * wide, 0, c, 0.45, 1.3); g.put(CELL.dot, ex, ey, z + 0.22, 0.5 * wide, 0.5 * wide, 0, this.W, 1, 3.5); g.put(CELL.lines, ex, ey, z + 0.15, 2.0 * wide, 2.0 * wide, this.time * 17, c, 0.3, 1.5);
+      g.put(CELL.star, ex, ey, z + 0.2, 1.35 * wide * fl, 1.35 * wide * fl, this.time * 23, c, 0.8, 1.8); g.put(CELL.dot, ex, ey, z + 0.18, 1.9 * wide, 1.9 * wide, 0, c, 0.45, 1.3); g.put(CELL.dot, ex, ey, z + 0.22, 0.5 * wide, 0.5 * wide, 0, this.W, 1, 3.5);
       g.emit(S.spit, ex, Math.max(0.05, ey), z + 0.1, this.rate(110 * this.many, dt), this.c.copy(c).lerp(this.W, 0.3), back, 1.15); g.emit(S.mote, ex, ey, z, this.rate(40 * this.many, dt), c, back, 0.8);
       this.soft.emit(S.trailDust, ex, Math.max(0.1, ey), 0, this.rate(16, dt), this.smoke, UP, 0.9);
       if (struck === 2) { this.decals.emit(S.scorch, ex, 0.013, 0.02, this.rate(26, dt), this.dark, 0, 0.75 * wide); g.emit(S.scorchHot, ex, 0.02, 0.02, this.rate(40, dt), c, 0, 1.1 * wide); if (Math.random() < dt * 14) this.rubble(ex, 0.05, 0.1, 2, this.stone, 4.5, 0.06, UP, 1.6); }
@@ -905,7 +866,7 @@ export class Fx {
 
   // ---------------------------------------------------------- stage objects
 
-  private readonly amber = new THREE.Color('#ffb03a'); private readonly cyan = new THREE.Color('#43ffe2'); private readonly pale = new THREE.Color('#dfe8f0');
+  private readonly amber = new THREE.Color('#ffb03a'); private readonly cyan = new THREE.Color('#8fc4ff'); private readonly pale = new THREE.Color('#dfe8f0');
 
   /** Contact shadow of an object. */
   blob(x: number, w: number, a: number) { this.decals.put(CELL.blob, x, 0.013, -0.02, w, w * 0.6, 0, this.dark, a, 1, true); }
@@ -933,15 +894,15 @@ export class Fx {
   knockLoose(x: number, y: number, dir: number, who: number) { const a = dir > 0 ? 0.1 : Math.PI - 0.1; this.glow.emit(S.burst, x, y, 0.4, 1, this.flame, a, 1.1); this.glow.emit(S.metal, x, y, 0.35, this.count(18), this.c.copy(this.flame).lerp(this.W, 0.4), a, 0.9); this.glow.emit(S.shock, x, y, 0.36, 1, this.glowC[who], a, 1); this.light(x, y, 0.9, this.flame, 2.2, 2.2, 0.2); }
   /** A thrown object goes to pieces. */
   smash(x: number, y: number, skin: string) {
-    const col = skin === 'cardoor' ? this.c.set('#2f7f8c') : skin === 'speaker' ? this.c.set('#4a3560') : this.c.set('#aab4c0');
+    const col = skin === 'cardoor' ? this.c.set('#3f5058') : skin === 'speaker' ? this.c.set('#26262a') : this.c.set('#8d9192');
     this.rubble(x, y, 0.1, 20, col, 6.5, 0.17, UP, 3.4); this.rubble(x, y, 0.1, 8, this.metal, 7, 0.1, UP, 3); this.glow.emit(S.star, x, y, 0.45, 1, this.W, 0, 0.8); this.glow.emit(S.metal, x, y, 0.4, this.count(24), this.amber, UP, 1); this.glow.emit(S.ring, x, y, 0.35, 1, this.amber, 0, 0.9);
-    if (skin === 'speaker') this.glow.emit(S.spit, x, y, 0.3, this.count(18), this.cyan, UP, 1); if (skin === 'cardoor') this.glow.emit(S.shard, x, y, 0.4, this.count(14), this.guard, UP, 0.8);
+    if (skin === 'speaker') this.glow.emit(S.spit, x, y, 0.3, this.count(18), this.flame, UP, 0.8); if (skin === 'cardoor') this.glow.emit(S.shard, x, y, 0.4, this.count(14), this.pale, UP, 0.7);
     this.soft.emit(S.dustBig, x, Math.max(0.3, y), 0, this.count(9), this.dust, UP, 0.8); this.light(x, y, 0.9, this.amber, 2.2, 2.4, 0.2);
   }
   /** A barrel (fire) or a canister (freezing coolant) goes up. */
   explode(x: number, y: number, cold: boolean) {
     const g = this.glow, n = (v: number) => this.count(v), hot = cold ? this.cyan : this.flame, Y = Math.max(0.5, y), calm = this.core.reducedMotion;
-    g.emit(S.flash, x, Y, 0.45, 1, hot, 0, calm ? 2.6 : 4.4); g.emit(S.star, x, Y, 0.5, 1, this.W, 0, 2.7); g.emit(S.lines, x, Y, 0.4, 1, hot, 0, 2.5); g.emit(S.bigRing, x, Y, 0.35, 1, hot, 0, 1.4); g.emit(S.rim, x, Y, 0.42, 1, this.W, 0, 2.2); g.emit(S.floorRing, x, 0.03, 0, 1, hot, 0, 1.7);
+    g.emit(S.flash, x, Y, 0.45, 1, hot, 0, calm ? 2.6 : 4.4); g.emit(S.star, x, Y, 0.5, 1, this.W, 0, 2.7); g.emit(S.bigRing, x, Y, 0.35, 1, hot, 0, 1.4); g.emit(S.rim, x, Y, 0.42, 1, this.W, 0, 2.2); g.emit(S.floorRing, x, 0.03, 0, 1, hot, 0, 1.7);
     if (cold) { g.emit(S.shard, x, Y, 0.4, n(38), this.c.copy(this.cyan).lerp(this.W, 0.5), UP, 1.4); g.emit(S.mote, x, Y, 0.3, n(40), hot, UP, 2.2); this.soft.emit(S.dustBig, x, 0.4, 0.1, n(14), this.c.copy(this.pale).multiplyScalar(0.55), UP, 1.5); this.soft.emit(S.trailDust, x, 0.6, -0.1, n(8), this.c, UP, 2); }
     else { g.emit(S.fire, x, Y, 0.25, n(26), this.flame, UP, 1.7); g.emit(S.fire, x, Y + 0.3, 0.35, n(10), this.amber, UP, 1.1); this.soft.emit(S.black, x, Y + 0.5, -0.1, n(18), this.smoke, UP, 1.5); this.soft.emit(S.dustBig, x, 0.2, 0.15, n(14), this.dust, UP, 1.2); }
     g.emit(S.shower, x, Y, 0.35, n(34), hot, UP, 1.6); g.emit(S.metal, x, Y, 0.35, n(26), this.c.copy(hot).lerp(this.W, 0.4), UP, 1.2);
@@ -985,7 +946,7 @@ export class Fx {
     if (Math.random() < dt * (3 + 9 * k)) this.rubble(x + (Math.random() - 0.5) * 2, 0.08, 0.1, 2, this.stone, 3 + 2 * k, 0.07, UP, 0.8);
     this.steady(x - 0.4, y, 0.9, a, 0.7 + 0.6 * k, 1.8); this.steady(x + 0.4, y, 0.9, b, 0.7 + 0.6 * k, 1.8);
   }
-  clashStart(x: number, y: number) { const g = this.glow; g.emit(S.star, x, y, 0.5, 1, this.W, 0, 1.5); g.emit(S.rim, x, y, 0.5, 1, this.W, 0, 1.7); g.emit(S.lines, x, y, 0.4, 1, this.flame, 0, 1.7); g.emit(S.metal, x, y, 0.45, this.count(34), this.c.copy(this.flame).lerp(this.W, 0.5), UP, 1.2); g.emit(S.floorRing, x, 0.03, 0, 1, this.flame, 0, 1); this.dustPuff(x, 10, 1.3); this.light(x, y, 1, this.W, 4, 3, 0.25); }
+  clashStart(x: number, y: number) { const g = this.glow; g.emit(S.star, x, y, 0.5, 1, this.W, 0, 1.5); g.emit(S.rim, x, y, 0.5, 1, this.W, 0, 1.7); g.emit(S.metal, x, y, 0.45, this.count(34), this.c.copy(this.flame).lerp(this.W, 0.5), UP, 1.2); g.emit(S.floorRing, x, 0.03, 0, 1, this.flame, 0, 1); this.dustPuff(x, 10, 1.3); this.light(x, y, 1, this.W, 4, 3, 0.25); }
   /** One good shove by `who`, towards `dir`. */
   clashShove(x: number, y: number, dir: number, who: number) { const c = this.glowC[who], a = dir > 0 ? 0 : Math.PI; this.glow.emit(S.shock, x + dir * 0.25, y, 0.4, 1, c, a, 1.25); this.glow.emit(S.jabStreak, x, y, 0.4, this.count(8), c, a, 1); }
   /** Somebody gives way: everything that was held back goes over them. */
@@ -997,7 +958,7 @@ export class Fx {
   }
   /** Out of a combo with a shockwave (the dome is the stage's: forces.ts). */
   breakFree(who: number, x: number, y: number) {
-    const g = this.glow, c = this.glowC[who]; g.emit(S.flash, x, y + 1, 0.4, 1, c, 0, 2.6); g.emit(S.star, x, y + 1, 0.45, 1, this.W, 0, 1.3); g.emit(S.floorRing, x, 0.03, 0, 1, c, 0, 1.8); g.emit(S.lines, x, y + 1, 0.35, 1, c, 0, 2);
+    const g = this.glow, c = this.glowC[who]; g.emit(S.flash, x, y + 1, 0.4, 1, c, 0, 2.6); g.emit(S.star, x, y + 1, 0.45, 1, this.W, 0, 1.3); g.emit(S.floorRing, x, 0.03, 0, 1, c, 0, 1.8);
     for (const d of [0, Math.PI]) { this.soft.emit(S.skid, x, 0.12, 0.1, this.count(16), this.dust, d, 1.7); g.emit(S.streakHeavy, x, y + 0.9, 0.3, this.count(16), c, d, 1.2); this.rubble(x, 0.12, 0.1, 7, this.stone, 7, 0.09, d === 0 ? 0.6 : Math.PI - 0.6, 0.9); }
     g.emit(S.rise, x, y + 0.3, 0.1, this.count(20), c, UP, 1.3); this.crack(x, 2.4, c); this.light(x, y + 1, 1, c, 4.5, 3.4, 0.35);
   }
@@ -1025,8 +986,8 @@ export class Fx {
   /** The last blow of the match. */
   lastBlow(x: number, y: number, dir: number, who: number) {
     const g = this.glow, c = this.glowC[who], n = (v: number) => this.count(v), a = dir > 0 ? 0.15 : Math.PI - 0.15, Y = Math.max(0.8, y);
-    g.emit(S.flash, x, Y, -0.4, 1, c, 0, 2.6); g.emit(S.star, x, Y, -0.3, 1, c, 0, 1.6); g.emit(S.burst, x, Y, -0.35, 1, c, a, 4.2); g.emit(S.lines, x, Y, -0.4, 1, c, 0, 3.4); g.emit(S.shock, x, Y, 0.45, 1, c, a, 3.2);
-    g.emit(S.rim, x, Y, 0.5, 1, this.W, 0, 3); g.emit(S.bigRing, x, Y, 0.35, 1, c, 0, 2.6); g.emit(S.ring, x, Y, 0.4, 1, c, 0, 2.4); g.emit(S.cut, x, Y, 0.56, 1, this.W, a, 1.5); g.emit(S.cut, x, Y, 0.56, 1, c, a + Math.PI, 1.4);
+    g.emit(S.flash, x, Y, -0.4, 1, c, 0, 2.6); g.emit(S.star, x, Y, -0.3, 1, c, 0, 1.6); g.emit(S.burst, x, Y, -0.35, 1, c, a, 4.2); g.emit(S.shock, x, Y, 0.45, 1, c, a, 3.2);
+    g.emit(S.rim, x, Y, 0.5, 1, this.W, 0, 3); g.emit(S.bigRing, x, Y, 0.35, 1, c, 0, 2.6); g.emit(S.ring, x, Y, 0.4, 1, c, 0, 2.4);
     g.emit(S.streakHeavy, x, Y, 0.4, n(36), c, a, 1.8); g.emit(S.metal, x, Y, 0.4, n(50), this.c.copy(c).lerp(this.W, 0.5), a, 1.4); g.emit(S.shower, x, Y, 0.4, n(40), c, UP, 1.9); g.emit(S.floorRing, x, 0.03, 0, 1, c, 0, 2.4); g.emit(S.rise, x, 0.3, 0, n(40), c, UP, 1.8);
     this.crack(x, 4.6, c); this.rubble(x, 0.2, 0.1, 30, this.stone, 9, 0.16, UP, 2.4); this.soft.emit(S.dustBig, x, 0.2, 0.1, n(22), this.dust, UP, 1.5); for (const d of [0, Math.PI]) this.soft.emit(S.skid, x, 0.12, 0.1, n(14), this.dust, d, 1.9);
     this.light(x, Y, 1, c, this.core.reducedMotion ? 1.8 : 2.8, 4, 0.5); this.light(x, 5, -2, c, this.core.reducedMotion ? 1.2 : 2.5, 7, 0.7);
@@ -1065,13 +1026,12 @@ export class Fx {
       for (let i = this.rate(40 * cell.k * this.many, dt); i > 0; i--) this.glow.emit(S.splash, camX + (Math.random() - 0.5) * 9, 0.02, (Math.random() - 0.4) * 1.8, 1, sky);
     }
     this.drawZaps(dt);
-    this.u.uDim.value = (1 - 0.8 * this.backK) * (1 - 0.82 * this.panelK) * (1 - 0.5 * cell.k) * (1 - 0.8 * this.hush);
-    if (this.panelM && this.panelU) { this.panelM.visible = this.panelK > 0.02; this.panelM.position.x = camX; this.panelU.uK.value = this.panelK; }
+    this.u.uDim.value = (1 - 0.6 * this.backK) * (1 - 0.3 * this.dip) * (1 - 0.5 * cell.k) * (1 - 0.8 * this.hush);
     this.back.visible = this.backK > 0.02;
     if (this.back.visible) {
       const p = this.at(this.crownWho, 'chest', this.a), c = this.glowC[this.crownWho];
       this.back.position.x = camX; (this.backU.uC.value as THREE.Color).copy(c); this.backU.uK.value = this.backK; (this.backU.uO.value as THREE.Vector2).set(p.x, p.y);
-      this.glow.put(CELL.dot, p.x, p.y, -0.6, 4.0, 4.6, 0, c, 0.3 * this.backK, 1.1); this.glow.emit(S.rise, p.x, 0.2, 0, this.rate(45 * this.many * on, dt), c, UP, 1.1);
+      this.glow.put(CELL.dot, p.x, p.y, -0.6, 3.4, 3.8, 0, c, 0.12 * this.backK, 1.1); this.glow.emit(S.rise, p.x, 0.2, 0, this.rate(45 * this.many * on, dt), c, UP, 1.1);
       this.steady(p.x, p.y + 0.3, 1.5, c, 1.7 * this.backK, 2.2);
     }
     this.whiteK = Math.max(0, this.whiteK - dt * 6);
@@ -1102,7 +1062,7 @@ export class Fx {
     this.glow.clear(); this.soft.clear(); this.decals.clear();
     for (const z of this.zaps) z.age = z.life = 0;
     this.cell.clear(); this.cellT = 0;
-    this.beamT[0] = this.beamT[1] = 0; this.crownT = 0; this.whiteK = 0; this.panelK = 0; this.hush = 0;
+    this.beamT[0] = this.beamT[1] = 0; this.crownT = 0; this.whiteK = 0; this.dip = 0; this.hush = 0;
   }
 
   dispose() {
