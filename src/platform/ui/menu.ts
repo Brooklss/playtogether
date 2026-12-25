@@ -8,6 +8,7 @@ import type { GameModule } from '../types';
 import { normalizeRoomCode } from '../net/session';
 import { backdrop, gamePicture, logo } from './background';
 import { icon } from './icons';
+import { fullscreenButton } from './fullscreen';
 import { extras, getPart, setPart } from './looks';
 
 export interface MenuActions {
@@ -16,6 +17,8 @@ export interface MenuActions {
   join(code: string): void;
   select(gameId: string): void;
   settings(): void;
+  /** The browser would not go full screen. */
+  fullscreenRefused(): void;
   /** Open the garage for a game that offers looks. */
   garage(gameId: string): void;
 }
@@ -100,6 +103,7 @@ export function renderMenu(root: HTMLElement, profile: Profile, games: GameModul
     h('header', { class: 'topbar' },
       logo(),
       h('div', { class: 'grow' }),
+      fullscreenButton(() => a.fullscreenRefused()),
       h('button', { class: 'icon-btn', title: 'Settings', 'aria-label': 'Settings', onclick: () => a.settings() }, icon('gear')),
     ),
     h('main', { class: 'home-main' },

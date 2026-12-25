@@ -19,8 +19,9 @@ export interface SpecialInfo {
 }
 
 /**
- * How a hero is dressed. The body is a real sculpted figure; the suit is
- * painted onto it and the rest is bolted on.
+ * How a hero is dressed. The body is a real sculpted figure. The suit's cloth
+ * is painted onto it; everything else (boots, gloves, belt, collar, armour,
+ * cape, mask, weapon) is real geometry worn over it.
  */
 export interface Costume {
   /** Which body model. */
@@ -33,18 +34,24 @@ export interface Costume {
   hair: 'buzzed' | 'parted' | 'long' | 'buns' | 'none';
   beard?: boolean;
   hairColor: string;
-  /** What covers the face: a painted eye mask, a painted cowl that leaves the jaw free, a visor band, or a full helmet. */
+  /** What covers the face: an eye mask, a cowl that leaves the jaw free, a visor band, or a full helmet. */
   mask: 'domino' | 'cowl' | 'visor' | 'helmet' | 'none';
   /** What hangs from the shoulders. */
   cape: 'full' | 'half' | 'scarf' | 'none';
   /** Bare arms (suit ends at the shoulder) or covered. */
   sleeves: boolean;
-  /** Chest emblem, drawn in the accent colour. */
+  /** Chest emblem, in the accent colour. */
   emblem: 'peaks' | 'gust' | 'sun' | 'fold' | 'hex' | 'piston';
-  /** Lines painted over the suit. */
+  /** Lines over the suit. */
   pattern: 'strata' | 'streaks' | 'rays' | 'stars' | 'hexes' | 'plates';
-  /** Bolted-on armour: none, shoulder pads and gauntlets, or a full set with chest plate and greaves. */
+  /** Armour worn over the suit: none, shoulder pads and gauntlets, or a full set with chest plate and greaves. */
   armor: 'none' | 'light' | 'heavy';
+  /** Boots: ankle, mid-calf or knee high; `heavy` are armoured. */
+  boots: 'ankle' | 'calf' | 'knee' | 'heavy';
+  /** What is carried: nothing, a two-handed spear, a dagger in each hand, or oversized stone gauntlets. */
+  weapon: 'none' | 'spear' | 'knives' | 'stonefists';
+  /** What sits on the belt and back: pouches, a sheath pair, a jet pack, a cable spool, or nothing. */
+  gear: 'none' | 'pouches' | 'sheaths' | 'jetpack' | 'spool';
 }
 
 export interface FighterInfo {
@@ -61,6 +68,8 @@ export interface FighterInfo {
   walk: number;
   jump: number;
   health: number;
+  /** Can hang in the air: holding up at the top of a jump hovers for a moment. */
+  flies?: boolean;
   /** Suit colours: main cloth, second cloth (boots, gloves, trunks), trim (belt, emblem, lines), skin tint, and the glow of their powers. */
   palette: { primary: string; secondary: string; accent: string; skin: string; glow: string };
   costume: Costume;
@@ -70,66 +79,75 @@ export interface FighterInfo {
   crownArt: SpecialInfo;
 }
 
+/**
+ * Each hero is built around one clear power or weapon:
+ *   Ironroot   earth: boulders from the sky, stone spikes from the floor
+ *   Zephyra    twin daggers: slashes and thrown knives
+ *   Helia      beams of sunlight from her eyes, and she flies
+ *   Foldwalker a spear, and steps through folds in space
+ *   Tessel     a hard-light tether that yanks the rival in, and drone tiles
+ *   Ramjack    power armour: palm cannon, pistons, back-mounted rockets
+ */
 export const FIGHTERS: FighterInfo[] = [
   {
-    id: 'ironroot', name: 'Ironroot', title: 'The Mountain', build: 'heavy', prop: 'a huge man in slate grey with moss-green boots and gauntlets, amber seams like cracks in rock',
-    blurb: 'Slow, heavy and very hard to move. The ground does what he tells it.',
+    id: 'ironroot', name: 'Ironroot', title: 'The Mountain', build: 'heavy', prop: 'a huge bearded man in a sleeveless slate suit, fists and forearms sheathed in rough stone, amber seams like cracks in rock',
+    blurb: 'Slow, heavy and very hard to move. Rocks fall where he points.',
     walk: 2.6, jump: 2.1, health: 1.15,
     palette: { primary: '#4a5560', secondary: '#3f5a3a', accent: '#f0a830', skin: '#8a5a3c', glow: '#ffb84d' },
-    costume: { body: 'male', height: 1.08, bulk: 1.14, skin: 'dark', hair: 'buzzed', beard: true, hairColor: '#1c1a19', mask: 'none', cape: 'none', sleeves: false, emblem: 'peaks', pattern: 'strata', armor: 'light' },
-    special1: { name: 'Faultline', blurb: 'Stamps the floor: a shockwave runs along the ground.' },
-    special2: { name: 'Landslide', blurb: 'Shoulder charge that shrugs off one hit.' },
-    crownArt: { name: 'Aftershock', blurb: 'Three rising quakes, the last one launches.' },
+    costume: { body: 'male', height: 1.08, bulk: 1.14, skin: 'dark', hair: 'buzzed', beard: true, hairColor: '#1c1a19', mask: 'none', cape: 'none', sleeves: false, emblem: 'peaks', pattern: 'strata', armor: 'light', boots: 'heavy', weapon: 'stonefists', gear: 'none' },
+    special1: { name: 'Rockfall', blurb: 'A boulder drops from the sky onto the rival. Watch for its shadow.' },
+    special2: { name: 'Landslide', blurb: 'Shoulder charge that shrugs off one hit and bounces the rival off the wall.' },
+    crownArt: { name: 'Aftershock', blurb: 'Stone spikes burst from the floor across the stage, then a boulder finishes.' },
   },
   {
-    id: 'zephyra', name: 'Zephyra', title: 'The Gale', build: 'light', prop: 'a slight woman in white and teal with a long coral scarf that never hangs still',
-    blurb: 'Fast and light. Lives in the air and hates standing still.',
+    id: 'zephyra', name: 'Zephyra', title: 'The Gale', build: 'light', prop: 'a slight woman in white and teal with a long coral scarf, a curved dagger in each hand',
+    blurb: 'Fast and light. Cuts, throws her knives and is gone.',
     walk: 4.3, jump: 2.9, health: 0.9,
     palette: { primary: '#eef3f5', secondary: '#1f8f8a', accent: '#ff6f59', skin: '#c98a5e', glow: '#7df0d6' },
-    costume: { body: 'female', height: 0.95, bulk: 0.96, skin: 'light', hair: 'buns', hairColor: '#2b1d16', mask: 'domino', cape: 'scarf', sleeves: true, emblem: 'gust', pattern: 'streaks', armor: 'none' },
-    special1: { name: 'Updraft', blurb: 'Rising spin on a column of wind; beats jump-ins.' },
-    special2: { name: 'Gale Dive', blurb: 'Leaps and dives feet first across the screen.' },
-    crownArt: { name: 'Eye of the Storm', blurb: 'A gust carries the rival up for a flurry of kicks.' },
+    costume: { body: 'female', height: 0.95, bulk: 0.96, skin: 'light', hair: 'buns', hairColor: '#2b1d16', mask: 'domino', cape: 'scarf', sleeves: true, emblem: 'gust', pattern: 'streaks', armor: 'none', boots: 'knee', weapon: 'knives', gear: 'sheaths' },
+    special1: { name: 'Knife Throw', blurb: 'Throws a dagger straight ahead; in the air it flies down at an angle.' },
+    special2: { name: 'Gale Dive', blurb: 'Leaps and dives blades first across the screen.' },
+    crownArt: { name: 'Hundred Cuts', blurb: 'A blur of slashes that carries the rival into the air.' },
   },
   {
-    id: 'helia', name: 'Helia', title: 'The Daystar', build: 'medium', prop: 'a woman in deep plum with an orange rising-sun emblem, a long cape and hands that glow',
-    blurb: 'Keeps rivals away with slow orbs of light, then burns them up close.',
-    walk: 3.3, jump: 2.4, health: 1,
-    palette: { primary: '#4a1f4f', secondary: '#2a0f2e', accent: '#ff9d2e', skin: '#7a4d33', glow: '#ffc46b' },
-    costume: { body: 'female', height: 1, bulk: 1, skin: 'dark', hair: 'long', hairColor: '#15110f', mask: 'none', cape: 'full', sleeves: true, emblem: 'sun', pattern: 'rays', armor: 'none' },
-    special1: { name: 'Sunspot', blurb: 'A slow orb of light that drifts across the stage.' },
-    special2: { name: 'Flare', blurb: 'A burst at arm’s length; short range, big push.' },
-    crownArt: { name: 'Daybreak', blurb: 'A long beam of light that hits five times.' },
+    id: 'helia', name: 'Helia', title: 'The Daystar', build: 'medium', prop: 'a woman in deep crimson with ivory boots and gloves, a gold sun collar and a long cape; her eyes burn with sunlight and she flies',
+    blurb: 'Flies. Burns rivals down from range with beams from her eyes.',
+    walk: 3.3, jump: 2.6, health: 1, flies: true,
+    palette: { primary: '#8a1626', secondary: '#efe6d2', accent: '#f2b632', skin: '#7a4d33', glow: '#ffd27a' },
+    costume: { body: 'female', height: 1, bulk: 1, skin: 'dark', hair: 'long', hairColor: '#15110f', mask: 'none', cape: 'full', sleeves: true, emblem: 'sun', pattern: 'rays', armor: 'none', boots: 'calf', weapon: 'none', gear: 'none' },
+    special1: { name: 'Sunlance', blurb: 'A beam of sunlight from her eyes that crosses the stage. Works in the air.' },
+    special2: { name: 'Skyward', blurb: 'Rockets upward, knocking the rival into the air, and hangs there.' },
+    crownArt: { name: 'High Noon', blurb: 'Rises above the stage and sweeps the floor with a wide beam.' },
   },
   {
-    id: 'foldwalker', name: 'Foldwalker', title: 'The Shortcut', build: 'tall', prop: 'a tall thin man in deep teal crossed by bright cyan star lines, with a close hood and glowing lenses',
-    blurb: 'The longest reach in Halden, and he is never where you last saw him.',
+    id: 'foldwalker', name: 'Foldwalker', title: 'The Shortcut', build: 'tall', prop: 'a tall thin man in deep teal crossed by bright cyan star lines, with a close hood, glowing lenses and a long spear with a glowing blade',
+    blurb: 'A spear, the longest reach in Halden, and he is never where you last saw him.',
     walk: 3.1, jump: 2.3, health: 0.95,
     palette: { primary: '#123a45', secondary: '#0b2229', accent: '#7ef0ff', skin: '#f0c9a8', glow: '#9ad1ff' },
-    costume: { body: 'male', height: 1.06, bulk: 0.9, skin: 'light', hair: 'none', hairColor: '#111111', mask: 'cowl', cape: 'none', sleeves: true, emblem: 'fold', pattern: 'stars', armor: 'none' },
-    special1: { name: 'Long Step', blurb: 'A thrust that reaches through a fold in space.' },
-    special2: { name: 'Shortcut', blurb: 'Steps through a fold and appears behind the rival.' },
-    crownArt: { name: 'Blind Corner', blurb: 'Pins the rival, then strikes from everywhere at once.' },
+    costume: { body: 'male', height: 1.06, bulk: 0.9, skin: 'light', hair: 'none', hairColor: '#111111', mask: 'cowl', cape: 'half', sleeves: true, emblem: 'fold', pattern: 'stars', armor: 'light', boots: 'calf', weapon: 'spear', gear: 'pouches' },
+    special1: { name: 'Long Thrust', blurb: 'A spear thrust that reaches most of the way across the stage.' },
+    special2: { name: 'Shortcut', blurb: 'Steps through a fold and stabs from behind the rival.' },
+    crownArt: { name: 'Blind Corner', blurb: 'Pins the rival on the spear, then strikes from everywhere at once.' },
   },
   {
-    id: 'tessel', name: 'Tessel', title: 'The Mosaic', build: 'medium', prop: 'an engineer in graphite with glowing magenta hexagons and a visor; her suit sheds little flying tiles',
-    blurb: 'Fills the stage with drone tiles and waits for a mistake.',
+    id: 'tessel', name: 'Tessel', title: 'The Mosaic', build: 'medium', prop: 'an engineer in graphite with glowing magenta hexagons, a visor and a cable spool on her hip; a hard-light tether fires from her wrist',
+    blurb: 'Hooks rivals with a tether, drags them in, and buries them in drone tiles.',
     walk: 3.2, jump: 2.4, health: 1,
     palette: { primary: '#2b2d33', secondary: '#17181c', accent: '#ff3fa4', skin: '#b9825a', glow: '#ff7ac6' },
-    costume: { body: 'female', height: 0.98, bulk: 1, skin: 'light', hair: 'buzzed', hairColor: '#ff3fa4', mask: 'visor', cape: 'none', sleeves: true, emblem: 'hex', pattern: 'hexes', armor: 'light' },
-    special1: { name: 'Tile Swarm', blurb: 'A slow cloud of tiles that follows the rival for a moment.' },
-    special2: { name: 'Scatter Step', blurb: 'Hops back leaving a cloud of tiles that stings on contact.' },
-    crownArt: { name: 'Full Mosaic', blurb: 'Every tile at once: a wide wall crosses the stage.' },
+    costume: { body: 'female', height: 0.98, bulk: 1, skin: 'light', hair: 'buzzed', hairColor: '#ff3fa4', mask: 'visor', cape: 'none', sleeves: true, emblem: 'hex', pattern: 'hexes', armor: 'light', boots: 'calf', weapon: 'none', gear: 'spool' },
+    special1: { name: 'Tether', blurb: 'Fires a line of hard light. If it lands, it yanks the rival to her, wide open.' },
+    special2: { name: 'Tile Swarm', blurb: 'A slow cloud of drone tiles that follows the rival for a moment.' },
+    crownArt: { name: 'Full Mosaic', blurb: 'Tethers the rival in place while a wall of tiles crosses the stage.' },
   },
   {
-    id: 'ramjack', name: 'Ramjack', title: 'The Engine', build: 'machine', prop: 'a man in heavy orange and gunmetal power armour with a helmet, piston gauntlets and a glowing chest core',
-    blurb: 'A walking engine. Slow to start, impossible to stop.',
+    id: 'ramjack', name: 'Ramjack', title: 'The Engine', build: 'machine', prop: 'a man in heavy orange and gunmetal power armour with a helmet, piston gauntlets, glowing chest vents and a rocket pack',
+    blurb: 'A walking engine: a cannon in his palm and rockets on his back.',
     walk: 2.8, jump: 2.0, health: 1.1,
     palette: { primary: '#e8641b', secondary: '#33383f', accent: '#ffd23f', skin: '#c9b27c', glow: '#ff7b54' },
-    costume: { body: 'male', height: 1.05, bulk: 1.1, skin: 'light', hair: 'none', hairColor: '#111111', mask: 'helmet', cape: 'none', sleeves: true, emblem: 'piston', pattern: 'plates', armor: 'heavy' },
-    special1: { name: 'Lob Charge', blurb: 'Lobs a spinning charge in a high arc.' },
-    special2: { name: 'Pile Driver', blurb: 'Four rapid piston punches that push the rival to the wall.' },
-    crownArt: { name: 'Full Throttle', blurb: 'Full power: a long unstoppable run through the rival.' },
+    costume: { body: 'male', height: 1.05, bulk: 1.1, skin: 'light', hair: 'none', hairColor: '#111111', mask: 'helmet', cape: 'none', sleeves: true, emblem: 'piston', pattern: 'plates', armor: 'heavy', boots: 'heavy', weapon: 'none', gear: 'jetpack' },
+    special1: { name: 'Palm Cannon', blurb: 'A fast bolt from his open palm.' },
+    special2: { name: 'Pile Driver', blurb: 'Four rapid piston punches that drive the rival into the wall.' },
+    crownArt: { name: 'Rocket Salvo', blurb: 'Six rockets arc up from his back and rain down on the rival.' },
   },
 ];
 

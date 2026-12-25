@@ -3,6 +3,7 @@ import { copyText, h } from './dom';
 import { backdrop, gamePicture } from './background';
 import { hasShareSheet, inviteQr, shareInvite, whatsappLink } from './invite';
 import { icon } from './icons';
+import { fullscreenButton } from './fullscreen';
 import { getPart } from './looks';
 import type { ChatMessage, LobbyState, RoomSession } from '../net/session';
 import type { TransportStatus } from '../net/transport';
@@ -41,6 +42,7 @@ export class LobbyScreen {
         h('button', { class: 'ghost', onclick: () => a.leave() }, icon('back'), solo ? 'Back' : 'Leave'),
         h('div', { class: 'grow' }),
         solo ? null : this.statusEl,
+        fullscreenButton(() => a.toast('Your browser would not go full screen. Try Fn + F11.')),
         h('button', { class: 'icon-btn', title: 'Settings', 'aria-label': 'Settings', onclick: () => a.settings() }, icon('gear')),
       ),
       h('div', { class: 'lobby' },

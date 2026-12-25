@@ -11,7 +11,10 @@
  * both sides resolved together (so trades happen) → round clock and KO.
  */
 import { FIGHTERS, type FighterId, type FighterInfo } from '../config/fighters';
-import { C_AIRHEAVY, C_CROWN, C_HEAVY, C_SPECIAL, MOVE_DATA, PROJ, moveLength, type MoveData, type ProjDef } from './moves';
+import {
+  BEAM_AIR, C_AIRHEAVY, C_CROWN, C_HEAVY, C_SPECIAL, KNIFE_AIR, MOVE_DATA, ROCKET_SPREAD, SPIKE_HEIGHT, SPIKE_STEP, moveLength, projData,
+  type MoveData, type ProjDef,
+} from './moves';
 import {
   MAX_GAP, MAX_HEALTH, MAX_METER, MOVE_SLOTS, NO_INPUT, STAGE_HALF, packInput, unpackInput,
   type DuelEvent, type DuelOptions, type DuelPhase, type DuelState, type FighterInput, type FighterState,
@@ -19,10 +22,31 @@ import {
 } from './types';
 
 const DT = 1 / 60;
-/** Gravity, m/s². */
-const G = 32;
-/** How fast friction stops a sliding fighter on the floor, m/s². */
-const FRICTION = 25;
+/** Gravity for jumps, m/s²: high, so jumps are quick and land with weight. */
+const G = 46;
+/** Gravity for a body knocked into the air (times the build's `fall`). */
+const G_LAUNCHED = 34;
+/** How fast friction stops a sliding fighter on the floor, m/s²; a body skidding on its back slides further. */
+const FRICTION = 27;
+const FRICTION_DOWN = 13;
+/** Hitting the edge of the stage at this speed (m/s) bounces a fighter back off it. */
+const WALL_SPEED = 4.5;
+const WALL_BOUNCE = { vx: 3.4, vy: 9 };
+/** Speed a slam drives an airborne rival down with, and how fast they bounce back up. */
+const SLAM_VY = -20;
+const GROUND_BOUNCE_VY = 8.5;
+/** Ticks of hovering per jump, and the drift speed while hovering. */
+const HOVER_TICKS = 75;
+const HOVER_DRIFT = 2.4;
+/** Tether: speed the rival is hauled in with, stun on arrival, longest a haul or a Full Mosaic hold can last. */
+const PULL_SPEED = 15;
+const PULL_STUN = 34;
+const PULL_MAX = 60;
+const HOLD_MAX = 150;
+/** Metres a beam grows per tick. */
+const BEAM_GROW = 0.9;
+/** The sweep of High Noon: metres along the floor per tick, and while it burns the rival. */
+const SWEEP = { from: 0.6, to: 11, step: 0.24, slow: 0.03 };
 const INTRO_TICKS = 90;
 const KO_TICKS = 72;
 const ROUND_END_TICKS = 150;
@@ -44,13 +68,16 @@ const CROWN_FREEZE = 24;
 const CANCEL_GRACE = 8;
 const START_X = 2.5;
 
-/** Body size and weight per build: half width, height, crouch height, knockback factor, dash/backdash speed. */
-const BUILD: Record<FighterInfo['build'], { hw: number; h: number; ch: number; weight: number; dash: number; back: number }> = {
-  heavy: { hw: 0.45, h: 1.9, ch: 1.15, weight: 0.85, dash: 8.5, back: 7 },
-  light: { hw: 0.32, h: 1.65, ch: 1.0, weight: 1.05, dash: 12, back: 9.5 },
-  tall: { hw: 0.36, h: 2.05, ch: 1.25, weight: 1, dash: 10, back: 8.5 },
-  medium: { hw: 0.36, h: 1.75, ch: 1.05, weight: 1, dash: 10, back: 8.5 },
-  machine: { hw: 0.48, h: 2.0, ch: 1.2, weight: 0.8, dash: 8, back: 6.5 },
+/**
+ * Body size and weight per build: half width, height, crouch height, knockback
+ * factor, how high launches lift them, how fast they fall, dash/backdash speed.
+ */
+const BUILD: Record<FighterInfo['build'], { hw: number; h: number; ch: number; weight: number; lift: number; fall: number; dash: number; back: number }> = {
+  heavy: { hw: 0.45, h: 1.9, ch: 1.15, weight: 0.85, lift: 0.92, fall: 1.12, dash: 12, back: 9.5 },
+  light: { hw: 0.32, h: 1.65, ch: 1.0, weight: 1.08, lift: 1.04, fall: 0.94, dash: 17, back: 13 },
+  tall: { hw: 0.36, h: 2.05, ch: 1.25, weight: 1, lift: 1, fall: 1, dash: 14, back: 11.5 },
+  medium: { hw: 0.36, h: 1.75, ch: 1.05, weight: 1, lift: 1, fall: 1, dash: 14, back: 11.5 },
+  machine: { hw: 0.48, h: 2.0, ch: 1.2, weight: 0.82, lift: 0.9, fall: 1.15, dash: 11.5, back: 9 },
 };
 const DASH_TICKS = 14;
 const BACKDASH_TICKS = 16;
@@ -65,6 +92,7 @@ interface Fighter extends FighterState {
   /** 1 once the current move has touched the rival (hit or block): it can be cancelled. */
   contact: number;
   armor: number;
+  /** Air attacks used in this jump. */
   airUsed: number;
   /** Hits taken while launched (juggle limit) and in this combo (damage scaling). */
   juggle: number;
@@ -72,6 +100,16 @@ interface Fighter extends FighterState {
   /** 1 = falls to the floor when landing; 0 = lands on its feet. */
   kdOnLand: number;
   invuln: number;
+  /** Where the rival stood when the current move began (Rockfall falls there). */
+  aimX: number;
+  /** Ticks of hovering left in this jump, and how many of them do not need Up held. */
+  hover: number;
+  hoverFree: number;
+  /** 1 while this body will bounce off the wall / the floor when it gets there, and whether it already has in this combo. */
+  wbArm: number;
+  wbUsed: number;
+  gbArm: number;
+  gbUsed: number;
   /** Packed input of the previous tick (for edges) and the input at the last press. */
   prev: number;
   bufIn: number;
@@ -90,6 +128,14 @@ interface Proj extends Projectile {
   /** Ticks until it may hit again. */
   cd: number;
   power: number;
+  /** 1 = made by a Crown Art (see CROWN_PROJ). */
+  crown: number;
+  /** 1 = a tether that has caught the rival. */
+  latched: number;
+  /** Which of its volley it is, from 0. */
+  n: number;
+  /** High Noon: how far in front of Helia the beam meets the floor. */
+  aim: number;
 }
 
 interface SimState extends DuelState {
@@ -111,6 +157,10 @@ interface PendingHit {
   /** Direction the victim is shoved. */
   dir: number;
   launch: number;
+  blow: { vx: number; vy: number } | null;
+  slam: boolean;
+  /** Leaves the rival caught on the tether. */
+  latch: boolean;
   knockdown: boolean;
   float: number;
   stop: number;
@@ -119,24 +169,26 @@ interface PendingHit {
   projectile: boolean;
   noJuggleLimit: boolean;
   crown: boolean;
-  carry: boolean;
   x: number;
   y: number;
 }
 
-const STATES: FighterStateName[] = ['intro', 'idle', 'walk', 'crouch', 'jump', 'dash', 'backdash', 'attack', 'block', 'crouchBlock', 'hit', 'launched', 'down', 'getup', 'thrown', 'ko', 'win'];
+const STATES: FighterStateName[] = ['intro', 'idle', 'walk', 'crouch', 'jump', 'dash', 'backdash', 'attack', 'block', 'crouchBlock', 'hit', 'launched', 'down', 'getup', 'thrown', 'hover', 'pulled', 'wallBounce', 'ko', 'win'];
 const PHASES: DuelPhase[] = ['intro', 'fight', 'ko', 'roundEnd', 'matchEnd'];
-const KINDS: ProjectileKind[] = ['ring', 'orb', 'glass', 'swarm', 'smoke', 'hive', 'case'];
+const KINDS: ProjectileKind[] = ['boulder', 'spike', 'knife', 'beam', 'tether', 'swarm', 'hive', 'blast', 'rocket'];
 
 /** Fighter fields saved as 64-bit floats (positions, speeds, health and meter can be fractional). */
-const F_FLOAT = ['x', 'y', 'vx', 'vy', 'health', 'maxHealth', 'meter'] as const;
+const F_FLOAT = ['x', 'y', 'vx', 'vy', 'health', 'maxHealth', 'meter', 'aimX'] as const;
 /** Fighter fields saved as 32-bit integers. */
 const F_INT = ['fighter', 'facing', 'stateTicks', 'combo', 'wins', 'stun', 'hitMask', 'contact', 'armor', 'airUsed', 'juggle', 'taken', 'kdOnLand',
-  'invuln', 'prev', 'bufIn', 'bufL', 'bufH', 'bufS', 'tapX', 'tapAge', 'dashDir', 'dashBuf'] as const;
+  'invuln', 'prev', 'bufIn', 'bufL', 'bufH', 'bufS', 'tapX', 'tapAge', 'dashDir', 'dashBuf',
+  'hover', 'hoverFree', 'wbArm', 'wbUsed', 'gbArm', 'gbUsed'] as const;
 
 const sign = (v: number) => (v > 0 ? 1 : v < 0 ? -1 : 0);
 const clampX = (x: number) => (x < -STAGE_HALF ? -STAGE_HALF : x > STAGE_HALF ? STAGE_HALF : x);
 const approach0 = (v: number, d: number) => (v > 0 ? Math.max(0, v - d) : Math.min(0, v + d));
+/** Knocked into the air and helpless. */
+const reeling = (f: { state: FighterStateName }) => f.state === 'launched' || f.state === 'wallBounce';
 const isSpecial = (s: MoveSlot) => s === 'special1' || s === 'special2';
 
 function newFighter(index: number): Fighter {
@@ -146,6 +198,7 @@ function newFighter(index: number): Fighter {
     fighter: index, x: 0, y: 0, vx: 0, vy: 0, facing: 1, health: maxHealth, maxHealth, meter: 0, state: 'intro', move: null,
     stateTicks: 0, combo: 0, wins: 0, stun: 0, hitMask: 0, contact: 0, armor: 0, airUsed: 0, juggle: 0, taken: 0, kdOnLand: 0,
     invuln: 0, prev: 0, bufIn: 0, bufL: 0, bufH: 0, bufS: 0, tapX: 0, tapAge: 99, dashDir: 0, dashBuf: 0,
+    aimX: 0, hover: 0, hoverFree: 0, wbArm: 0, wbUsed: 0, gbArm: 0, gbUsed: 0,
   };
 }
 
@@ -199,6 +252,7 @@ export class DuelSim implements IDuelSim {
         x: i === 0 ? -START_X : START_X, y: 0, vx: 0, vy: 0, facing: i === 0 ? 1 : -1, health: f.maxHealth, state: 'intro', move: null,
         stateTicks: 0, combo: 0, stun: 0, hitMask: 0, contact: 0, armor: 0, airUsed: 0, juggle: 0, taken: 0, kdOnLand: 0, invuln: 0,
         bufIn: 0, bufL: 0, bufH: 0, bufS: 0, tapX: 0, tapAge: 99, dashDir: 0, dashBuf: 0,
+        aimX: 0, hover: 0, hoverFree: 0, wbArm: 0, wbUsed: 0, gbArm: 0, gbUsed: 0,
       });
     });
   }
@@ -319,7 +373,7 @@ export class DuelSim implements IDuelSim {
     if (f.state !== st) { f.state = st; f.stateTicks = 0; }
     if (st !== 'attack') f.move = null;
     // `stun` only means something while reeling, lying down or held; free states start clear.
-    if (st !== 'hit' && st !== 'down' && st !== 'getup' && st !== 'thrown') f.stun = 0;
+    if (st !== 'hit' && st !== 'down' && st !== 'getup' && st !== 'thrown' && st !== 'pulled') f.stun = 0;
   }
 
   private control(i: 0 | 1, inp: FighterInput, live: boolean) {
@@ -345,7 +399,13 @@ export class DuelSim implements IDuelSim {
         }
         this.neutral(i, inp, live);
         return;
-      case 'launched':
+      case 'launched': case 'wallBounce':
+        return;
+      case 'pulled':
+        // The line is gone (she was hit, or it ran out): free again.
+        if (!s.projectiles.some((p) => p.latched && p.owner !== i)) {
+          if (f.y > 0) { this.go(f, 'launched'); f.kdOnLand = 0; } else this.neutral(i, inp, live);
+        }
         return;
       case 'down':
         if (--f.stun <= 0) {
@@ -357,10 +417,14 @@ export class DuelSim implements IDuelSim {
         if (--f.stun <= 0) { this.go(f, 'idle'); f.invuln = 2; }
         return;
       case 'jump':
-        if (live && !f.airUsed) {
-          const slot = f.bufH > 0 ? 'airHeavy' : f.bufL > 0 ? 'airLight' : null;
-          if (slot) { f.airUsed = 1; this.startMove(i, slot); this.moveEffects(i, live); }
-        }
+        if (live && this.tryAttack(i)) return;
+        // Heroes that fly hang in the air near the top of the jump while Up is held.
+        if (live && inp.up && f.hover > 0 && f.vy <= 1.5 && f.y > 0.8) { this.go(f, 'hover'); this.hoverTick(f, inp); }
+        return;
+      case 'hover':
+        if (live && this.tryAttack(i)) return;
+        if (!live || f.hover <= 0 || !(inp.up || f.hoverFree > 0)) { this.go(f, 'jump'); f.hoverFree = 0; return; }
+        this.hoverTick(f, inp);
         return;
       case 'dash': case 'backdash': {
         const len = f.state === 'dash' ? DASH_TICKS : BACKDASH_TICKS;
@@ -381,11 +445,22 @@ export class DuelSim implements IDuelSim {
     }
   }
 
+  /** One tick of hanging in the air: no falling, a slow drift. */
+  private hoverTick(f: Fighter, inp: FighterInput) {
+    f.hover--;
+    if (f.hoverFree > 0) f.hoverFree--;
+    f.vy = 0;
+    const want = inp.x * HOVER_DRIFT;
+    f.vx = want + approach0(f.vx - want, 20 * DT);
+  }
+
   /** Free on the ground: attack, dash, jump, guard, crouch, walk or stand. */
   private neutral(i: 0 | 1, inp: FighterInput, live: boolean) {
     const f = this.s.fighters[i];
     const r = this.s.fighters[1 - i];
-    if (f.taken) { f.taken = 0; f.juggle = 0; r.combo = 0; }
+    if (f.taken) { f.taken = 0; f.juggle = 0; f.wbUsed = 0; f.gbUsed = 0; r.combo = 0; }
+    f.wbArm = 0;
+    f.gbArm = 0;
     f.kdOnLand = 0;
     if (f.y > 0) { this.go(f, 'jump'); return; }
     if (!live) { this.go(f, 'idle'); f.vx = approach0(f.vx, FRICTION * DT); return; }
@@ -403,8 +478,10 @@ export class DuelSim implements IDuelSim {
     if (inp.up) {
       this.go(f, 'jump');
       f.airUsed = 0;
+      f.hover = info.flies ? HOVER_TICKS : 0;
+      f.hoverFree = 0;
       f.vy = Math.sqrt(2 * G * info.jump);
-      f.vx = inp.x * (2.2 + info.walk * 0.4);
+      f.vx = inp.x * (3.2 + info.walk * 0.6);
       this.ev.push({ type: 'jump', who: i, x: f.x });
       return;
     }
@@ -424,7 +501,12 @@ export class DuelSim implements IDuelSim {
     const f = this.s.fighters[i];
     const r = this.s.fighters[1 - i];
     const d = unpackInput(f.bufIn);
-    if (f.y > 0) return f.airUsed && !cancelling ? null : f.bufH > 0 ? 'airHeavy' : f.bufL > 0 ? 'airLight' : null;
+    if (f.y > 0) {
+      // One attack per jump; heroes that fly get two.
+      if (!cancelling && f.airUsed >= (this.info(f).flies ? 2 : 1)) return null;
+      if (f.bufS > 0 && MOVE_DATA[this.id(f)].special1.air) return 'special1';
+      return f.bufH > 0 ? 'airHeavy' : f.bufL > 0 ? 'airLight' : null;
+    }
     if (f.bufS > 0) {
       if (d.down && f.meter >= MAX_METER) return 'crownArt';
       return d.x !== 0 ? 'special2' : 'special1';
@@ -441,8 +523,9 @@ export class DuelSim implements IDuelSim {
   /** A special that throws one of the single projectiles waits until the last one is gone. */
   private projectileBusy(i: 0 | 1, slot: MoveSlot) {
     const m = MOVE_DATA[this.id(this.s.fighters[i])][slot];
-    if (!m.proj || m.proj.count > 1 || m.proj.kind === 'smoke' || m.proj.kind === 'hive') return false;
-    return this.s.projectiles.some((p) => p.owner === i && p.kind === m.proj!.kind);
+    if (slot === 'crownArt' || !m.proj) return false;
+    const kind = m.proj[0].kind;
+    return this.s.projectiles.some((p) => p.owner === i && p.kind === kind);
   }
 
   private tryAttack(i: 0 | 1): boolean {
@@ -466,6 +549,8 @@ export class DuelSim implements IDuelSim {
     f.hitMask = 0;
     f.contact = 0;
     f.armor = m.armor ?? 0;
+    f.aimX = s.fighters[1 - i].x;
+    if (f.y > 0) f.airUsed++;
     f.bufL = f.bufH = f.bufS = 0;
     if (f.y <= 0) f.vx = 0;
     this.ev.push({ type: 'swing', by: i, slot });
@@ -487,7 +572,10 @@ export class DuelSim implements IDuelSim {
     const S = m.def.startup, A = m.def.active;
     if (t >= moveLength(m)) {
       f.move = null;
-      if (f.y > 0) { this.go(f, 'jump'); f.airUsed = 1; } else this.neutral(i, inp, live);
+      if (f.y <= 0) { this.neutral(i, inp, live); return; }
+      f.airUsed = Math.max(1, f.airUsed);
+      if (m.endHover && live) { this.go(f, 'hover'); f.airUsed = 1; f.hover = m.endHover; f.hoverFree = m.endHover; f.vx = 0; this.hoverTick(f, inp); }
+      else this.go(f, 'jump');
       return;
     }
     // Cancel a move that touched the rival into a stronger one.
@@ -509,14 +597,24 @@ export class DuelSim implements IDuelSim {
       f.combo = r.taken;
       this.go(r, 'launched');
       r.kdOnLand = 1;
-      r.vy = 6;
-      r.vx = f.facing * 4 * this.body(r).weight;
+      r.vy = 7.5;
+      r.vx = f.facing * 6 * this.body(r).weight;
       r.y = Math.max(r.y, 0.01);
       this.ev.push({ type: 'hit', by: i, x: (f.x + r.x) / 2, y: 1.2, damage: dmg, heavy: true, blocked: false, projectile: false });
       s.hitstop = Math.max(s.hitstop, m.stop);
       if (r.health <= 0) r.health = 0;
     }
     this.moveEffects(i, live);
+  }
+
+  /** Come out on the far side of the rival, facing them. */
+  private stepBehind(f: Fighter, r: Fighter) {
+    const b = this.body(f).hw + this.body(r).hw + 0.25;
+    const dir = sign(r.x - f.x) || f.facing;
+    let nx = r.x + dir * b;
+    if (Math.abs(nx) > STAGE_HALF) nx = r.x - dir * b; // no room behind: come out in front
+    f.x = clampX(nx);
+    f.facing = (sign(r.x - f.x) || f.facing) as 1 | -1;
   }
 
   /** What the move does to its owner on this tick: teleport, pushes, driving forward, projectiles. */
@@ -527,24 +625,41 @@ export class DuelSim implements IDuelSim {
     const m = this.data(f)!;
     const t = f.stateTicks;
     if (m.teleport !== undefined && t === m.teleport) {
-      const b = this.body(f).hw + this.body(r).hw + 0.25;
-      const dir = sign(r.x - f.x) || f.facing;
-      let nx = r.x + dir * b;
-      if (Math.abs(nx) > STAGE_HALF) nx = r.x - dir * b; // no room behind: come out in front
-      f.x = clampX(nx);
-      f.facing = (sign(r.x - f.x) || f.facing) as 1 | -1;
+      this.stepBehind(f, r);
     }
+    if (m.blinks && f.contact && r.state === 'hit' && m.blinks.includes(t)) this.stepBehind(f, r);
     if (m.impulses) for (const im of m.impulses) if (im.at === t) {
       if (im.vx !== undefined) f.vx = f.facing * im.vx;
       if (im.vy !== undefined) { f.vy = im.vy; if (im.vy > 0 && f.y <= 0) f.y = 0.001; }
     }
     if (m.drive && t >= m.drive.from && t < m.drive.to) f.vx = f.facing * m.drive.vx;
     else if (f.y <= 0 && !(m.impulses && m.impulses.some((im) => im.at === t))) f.vx = approach0(f.vx, FRICTION * DT);
-    if (m.proj && t >= m.proj.at && live) {
-      const k = t - m.proj.at;
-      const n = m.proj.every > 0 ? k / m.proj.every : k;
-      if (Number.isInteger(n) && n < m.proj.count) this.spawn(i, m.proj.kind);
+    if (m.lift && t >= m.lift.from && t < m.lift.to) { f.vy = m.lift.vy; if (f.y <= 0) f.y = 0.001; }
+    if (m.hang && t >= m.hang.from && t < m.hang.to && f.y > 0) { f.vx = 0; f.vy = 0; }
+    if (m.follow && f.contact && reeling(r)) {
+      // Rise with the rival, cutting all the way.
+      const gap = this.body(f).hw + this.body(r).hw + 0.15;
+      f.vx = Math.max(-8, Math.min(8, (r.x - f.facing * gap - f.x) * 10));
+      f.vy = Math.max(-8, Math.min(8, (Math.max(0.05, r.y - 0.15) - f.y) * 10));
+      if (f.y <= 0) f.y = 0.001;
     }
+    if (m.proj && live) for (const v of m.proj) {
+      const k = t - v.at;
+      if (k < 0) continue;
+      const n = v.every > 0 ? k / v.every : k;
+      if (Number.isInteger(n) && n < v.count) this.spawn(i, v.kind, n, f.move === 'crownArt');
+    }
+  }
+
+  /** Is this fighter held up by a hover or by its move this tick (no gravity)? */
+  private weightless(f: Fighter) {
+    if (f.state === 'hover') return true;
+    const m = this.data(f);
+    if (!m) return false;
+    const t = f.stateTicks;
+    if (m.lift && t >= m.lift.from && t < m.lift.to) return true;
+    if (m.hang && t >= m.hang.from && t < m.hang.to) return true;
+    return !!m.follow && !!f.contact && reeling(this.s.fighters[f === this.s.fighters[0] ? 1 : 0]);
   }
 
   private canCancel(m: MoveData, next: MoveSlot) {
@@ -564,20 +679,43 @@ export class DuelSim implements IDuelSim {
     if (f.state === 'thrown') return;
     const airborne = f.y > 0 || f.vy > 0;
     if (airborne) {
-      f.vy -= G * DT;
+      if (!this.weightless(f)) f.vy -= (reeling(f) ? G_LAUNCHED * this.body(f).fall : G) * DT;
       f.x += f.vx * DT;
       f.y += f.vy * DT;
       if (f.y <= 0) {
         f.y = 0;
         f.vy = 0;
-        this.land(i);
+        if (reeling(f) && f.gbArm && !f.gbUsed) {
+          // Slammed into the floor: up they go again, once per combo.
+          f.gbArm = 0;
+          f.gbUsed = 1;
+          f.y = 0.001;
+          f.vy = GROUND_BOUNCE_VY * this.body(f).lift;
+          f.kdOnLand = 1;
+          this.go(f, 'launched');
+          f.stateTicks = 0;
+          this.ev.push({ type: 'groundBounce', who: i, x: f.x, y: 0 });
+        } else this.land(i);
       }
     } else {
       f.x += f.vx * DT;
       // Sliding after a shove slows down unless the fighter is driving itself.
       if (f.state === 'hit' || f.state === 'block' || f.state === 'crouchBlock' || f.state === 'down' || f.state === 'ko' || f.state === 'win' || f.state === 'getup') {
-        f.vx = approach0(f.vx, FRICTION * DT);
+        f.vx = approach0(f.vx, (f.state === 'down' || f.state === 'ko' ? FRICTION_DOWN : FRICTION) * DT);
       }
+    }
+    if (Math.abs(f.x) >= STAGE_HALF && f.wbArm && !f.wbUsed && sign(f.vx) === sign(f.x) && Math.abs(f.vx) >= WALL_SPEED && (f.state === 'hit' || f.state === 'launched')) {
+      // Thrown into the edge of the stage: rebound into the air, once per combo.
+      const side = sign(f.x);
+      f.wbArm = 0;
+      f.wbUsed = 1;
+      f.vx = -side * WALL_BOUNCE.vx;
+      f.vy = WALL_BOUNCE.vy * this.body(f).lift;
+      f.y = Math.max(f.y, 0.01);
+      f.kdOnLand = 1;
+      f.juggle = Math.min(f.juggle, JUGGLE_MAX - 1);
+      this.go(f, 'wallBounce');
+      this.ev.push({ type: 'wallBounce', who: i, x: side * STAGE_HALF, y: f.y + this.height(f) * 0.5 });
     }
     f.x = clampX(f.x);
     // The thrower holds the rival just in front.
@@ -585,12 +723,6 @@ export class DuelSim implements IDuelSim {
       r.x = clampX(f.x + f.facing * (this.body(f).hw + this.body(r).hw + 0.1));
       r.y = 0.3 + Math.min(0.6, f.stateTicks * 0.03);
       r.vx = r.vy = 0;
-    }
-    // Carrying moves drag the rival along once they connect.
-    const m = this.data(f);
-    if (f.state === 'attack' && m?.carry && f.contact && r.state === 'hit') {
-      r.x = clampX(f.x + f.facing * (this.body(f).hw + this.body(r).hw + 0.05));
-      r.vx = f.vx;
     }
   }
 
@@ -603,12 +735,13 @@ export class DuelSim implements IDuelSim {
         f.vx = 0;
         this.ev.push({ type: 'land', who: i, x: f.x });
         break;
-      case 'launched':
-        if (f.health <= 0) { this.go(f, 'ko'); f.vx = 0; this.ev.push({ type: 'knockdown', who: i, x: f.x }); break; }
+      case 'launched': case 'wallBounce':
+        f.wbArm = f.gbArm = 0;
+        if (f.health <= 0) { this.go(f, 'ko'); f.vx *= 0.6; this.ev.push({ type: 'knockdown', who: i, x: f.x }); break; }
         if (f.kdOnLand) {
           this.go(f, 'down');
           f.stun = DOWN_TICKS;
-          f.vx *= 0.3;
+          f.vx *= 0.6;
           this.ev.push({ type: 'knockdown', who: i, x: f.x });
         } else {
           this.go(f, 'idle');
@@ -620,6 +753,7 @@ export class DuelSim implements IDuelSim {
       case 'attack':
         this.ev.push({ type: 'land', who: i, x: f.x });
         if (f.move === 'airLight' || f.move === 'airHeavy') { this.go(f, 'idle'); f.vx = 0; }
+        else if (m?.air) { f.stateTicks = Math.max(f.stateTicks, moveLength(m) - 8); f.vx = 0; }
         else if (m?.endOnLand) { f.stateTicks = Math.max(f.stateTicks, m.def.startup + m.def.active); f.vx = 0; }
         else f.vx = 0;
         break;
@@ -669,8 +803,9 @@ export class DuelSim implements IDuelSim {
   }
 
   private face(f: Fighter, r: Fighter) {
-    if (f.y > 0) return;
+    if (f.y > 0 && f.state !== 'hover') return;
     switch (f.state) {
+      case 'hover':
       case 'idle': case 'walk': case 'crouch': case 'block': case 'crouchBlock': case 'hit': case 'getup': case 'intro': {
         const d = sign(r.x - f.x);
         if (d !== 0) f.facing = d as 1 | -1;
@@ -686,7 +821,7 @@ export class DuelSim implements IDuelSim {
       case 'crouch': case 'crouchBlock': return b.ch;
       case 'attack': return f.move === 'crouchLight' || f.move === 'crouchHeavy' ? b.ch : b.h;
       case 'down': return 0.45;
-      case 'launched': return b.h * 0.7;
+      case 'launched': case 'wallBounce': return b.h * 0.7;
       default: return b.h;
     }
   }
@@ -703,7 +838,9 @@ export class DuelSim implements IDuelSim {
   }
 
   private scaled(r: Fighter, dmg: number) {
-    const k = Math.max(MIN_SCALE, Math.pow(COMBO_SCALE, r.taken));
+    let k = 1;
+    for (let n = 0; n < r.taken && k > MIN_SCALE; n++) k *= COMBO_SCALE;
+    k = Math.max(MIN_SCALE, k);
     return Math.max(1, Math.round(dmg * k));
   }
 
@@ -719,7 +856,7 @@ export class DuelSim implements IDuelSim {
     const k = Math.floor((t * n) / m.def.active);
     if (f.hitMask & (1 << k)) return null;
     if (!this.hittable(r)) return null;
-    if (r.state === 'launched' && r.juggle >= JUGGLE_MAX && !m.noJuggleLimit) return null;
+    if (reeling(r) && r.juggle >= JUGGLE_MAX && !m.noJuggleLimit) return null;
     const x0 = f.x + f.facing * m.box.back * -1, x1 = f.x + f.facing * m.box.reach;
     const hx0 = Math.min(x0, x1), hx1 = Math.max(x0, x1);
     const hy0 = f.y + m.box.lo, hy1 = f.y + m.box.hi;
@@ -730,9 +867,9 @@ export class DuelSim implements IDuelSim {
     const last = k === n - 1;
     return {
       by: i, dmg: m.hits[k], level: m.def.level, hitstun: k === 0 && m.pin ? m.pin : m.hitstun, blockstun: m.blockstun, push: m.push,
-      dir: sign(r.x - f.x) || f.facing, launch: m.launch && (last || m.launchAll) ? m.launch : 0,
-      knockdown: !!m.knockdown && last, float: !last && m.float ? m.float : 0, stop: m.stop, heavy: m.heavy, chip: m.chip,
-      projectile: false, noJuggleLimit: !!m.noJuggleLimit, crown: f.move === 'crownArt', carry: !!m.carry && !last,
+      dir: sign(r.x - f.x) || f.facing, launch: m.launch && last ? m.launch : 0, blow: last && m.blow ? m.blow : null, slam: !!m.slam, latch: false,
+      knockdown: !!m.knockdown && last, float: !last && m.float ? m.float : 0, stop: last && m.lastStop ? m.lastStop : m.stop, heavy: m.heavy || (last && !!m.blow), chip: m.chip,
+      projectile: false, noJuggleLimit: !!m.noJuggleLimit, crown: f.move === 'crownArt',
       x: (Math.max(hx0, rx0) + Math.min(hx1, rx1)) / 2, y: (Math.max(hy0, ry0) + Math.min(hy1, ry1)) / 2,
     };
   }
@@ -765,15 +902,46 @@ export class DuelSim implements IDuelSim {
     }
   }
 
-  private spawn(i: 0 | 1, kind: ProjectileKind) {
+  /** Make projectile number `n` of a volley. */
+  private spawn(i: 0 | 1, kind: ProjectileKind, n: number, crownMove: boolean) {
     const s = this.s;
     const f = s.fighters[i];
-    const d = PROJ[kind];
-    if (kind === 'smoke') s.projectiles = s.projectiles.filter((p) => !(p.owner === i && p.kind === 'smoke'));
+    const r = s.fighters[1 - i];
+    const crown = crownMove ? 1 : 0;
+    const d = projData(kind, crown);
     const p: Proj = {
-      id: s.nextId++, owner: i, kind, x: clampX(f.x + f.facing * d.dx), y: f.y + d.y, vx: f.facing * d.vx, vy: d.vy, ticks: 0,
-      hitsLeft: d.hits, cd: 0, power: d.power,
+      id: s.nextId, owner: i, kind, x: f.x + f.facing * d.dx, y: f.y + d.y, vx: f.facing * d.vx, vy: d.vy, ticks: 0, size: 0,
+      hitsLeft: d.hits, cd: 0, power: d.power, crown, latched: 0, n, aim: SWEEP.from,
     };
+    switch (kind) {
+      case 'boulder':
+        // Rockfall comes down where the rival stood when he raised his arm; Aftershock's on where they are now.
+        if (crown && f.hitMask & 1) return; // the spike that hit has already called it down
+        if (crown) f.hitMask |= 1;
+        p.x = crown ? r.x : f.aimX;
+        p.y = d.y;
+        p.vx = 0;
+        break;
+      case 'spike':
+        p.x += f.facing * n * SPIKE_STEP;
+        p.y = 0;
+        if (Math.abs(p.x) > STAGE_HALF + 0.3) return;
+        if (f.hitMask & 1) p.hitsLeft = 0; // one spike of the row hits; the rest are for show
+        break;
+      case 'knife':
+        if (f.y > 0) { p.vx = f.facing * d.vx * KNIFE_AIR.x; p.vy = d.vx * KNIFE_AIR.y; }
+        break;
+      case 'beam':
+        if (!crown && f.y > 0) { p.vx = f.facing * BEAM_AIR.x; p.vy = BEAM_AIR.y; }
+        break;
+      case 'rocket': {
+        // Time until it is back down at chest height, then the speed that covers the distance by then.
+        const T = (d.vy + Math.sqrt(d.vy * d.vy + 2 * d.gravity * (p.y - 0.9))) / d.gravity;
+        p.vx = (clampX(r.x + ROCKET_SPREAD[n % ROCKET_SPREAD.length]) - p.x) / T;
+      }
+    }
+    if (kind !== 'spike' && kind !== 'rocket') p.x = clampX(p.x);
+    s.nextId++;
     s.projectiles.push(p);
     this.ev.push({ type: 'projectile', owner: i, kind, x: p.x, y: p.y });
   }
@@ -782,10 +950,16 @@ export class DuelSim implements IDuelSim {
   private stepProjectiles(live: boolean): PendingHit[] {
     const s = this.s;
     const out: PendingHit[] = [];
-    for (const p of s.projectiles) {
-      const d = PROJ[p.kind];
-      const r = s.fighters[1 - p.owner];
-      if (d.homing > 0 && p.ticks < d.homing) {
+    const list = s.projectiles;
+    for (const p of list) {
+      const d = projData(p.kind, p.crown);
+      const f = s.fighters[p.owner], r = s.fighters[1 - p.owner];
+      p.ticks++;
+      if (p.cd > 0) p.cd--;
+      if (p.kind === 'beam') { this.aimBeam(p, d, f, r); continue; }
+      if (p.latched) { this.haul(p, f, r); continue; }
+      if (p.kind === 'spike') p.size = Math.min(SPIKE_HEIGHT, SPIKE_HEIGHT * p.ticks / 7);
+      if (d.homing > 0 && p.ticks <= d.homing) {
         // Steer toward the rival's chest at a constant speed.
         const tx = r.x - p.x, ty = r.y + 1.0 - p.y;
         const len = Math.sqrt(tx * tx + ty * ty) || 1;
@@ -794,54 +968,180 @@ export class DuelSim implements IDuelSim {
         p.vy += (ty / len * sp - p.vy) * 0.06;
       }
       p.vy -= d.gravity * DT;
-      p.x += p.vx * DT;
+      // The wall of tiles grinds through a rival slowly, so every row of it bites.
+      const grind = p.kind === 'hive' && p.hitsLeft > 0 && this.hittable(r) && this.touches(p, d, r) ? 0.35 : 1;
+      p.x += p.vx * DT * grind;
       p.y += p.vy * DT;
-      p.ticks++;
-      if (p.cd > 0) p.cd--;
     }
-    // Opposing projectiles that touch wear each other down.
-    const list = s.projectiles;
+    // Opposing projectiles that touch: the stronger flies on, equals destroy each other.
     for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) {
       const p = list[a], q = list[b];
-      if (p.owner === q.owner || p.power <= 0 || q.power <= 0) continue;
-      const dp = PROJ[p.kind], dq = PROJ[q.kind];
-      if (Math.abs(p.x - q.x) < dp.w + dq.w && Math.abs(p.y - q.y) < dp.h + dq.h) {
-        const pp = p.power;
-        p.power -= q.power;
-        q.power -= pp;
-      }
+      if (p.owner === q.owner || p.power <= 0 || q.power <= 0 || p.latched || q.latched) continue;
+      if (!this.clash(p, q)) continue;
+      const pp = p.power;
+      if (pp <= q.power) p.power = -1;
+      if (q.power <= pp) q.power = -1;
     }
     if (live) for (const p of list) {
-      if (p.power <= 0 || p.cd > 0 || p.hitsLeft <= 0) continue;
-      const d = PROJ[p.kind];
+      if (p.power < 0 || p.cd > 0 || p.hitsLeft <= 0 || p.latched) continue;
+      const d = projData(p.kind, p.crown);
       const r = s.fighters[1 - p.owner];
       if (!this.hittable(r)) continue;
-      if (r.state === 'launched' && r.juggle >= JUGGLE_MAX) continue;
-      const rb = this.body(r);
-      const ry1 = r.y + this.height(r);
-      if (p.x + d.w < r.x - rb.hw || p.x - d.w > r.x + rb.hw || p.y + d.h < r.y || p.y - d.h > ry1) continue;
+      if (reeling(r) && r.juggle >= JUGGLE_MAX && !p.crown) continue;
+      if (p.kind === 'spike' && p.ticks > 16) continue;
+      if (p.kind === 'rocket' && p.vy > 0) continue;
+      if (!this.touches(p, d, r)) continue;
       p.hitsLeft--;
       p.cd = d.every;
-      const last = p.hitsLeft <= 0;
-      out.push(this.projHit(p, d, r, last));
+      out.push(this.projHit(p, d, r, p.hitsLeft <= 0));
+      if (p.kind === 'spike') this.rowHit(p);
+      if (p.kind === 'tether' && !this.blocks(r, d.level) && !this.armored(r)) { p.latched = 1; p.vx = 0; p.x = r.x; p.y = r.y + 1.1; }
     }
-    s.projectiles = list.filter((p) => {
-      const d = PROJ[p.kind];
-      if (p.power <= 0 || p.hitsLeft <= 0 || p.ticks >= d.life) return false;
-      if (Math.abs(p.x) > STAGE_HALF + 1.5) return false;
-      if (d.dieOnFloor && p.y <= 0) return false;
-      return true;
-    });
+    s.projectiles = s.projectiles.filter((p) => this.alive(p));
     return out;
   }
 
+  /** One spike of Aftershock struck: the others are spent and the boulder comes down on the rival at once. */
+  private rowHit(p: Proj) {
+    const f = this.s.fighters[p.owner];
+    for (const q of this.s.projectiles) if (q.owner === p.owner && q.kind === 'spike') q.hitsLeft = 0;
+    if (f.state === 'attack' && f.move === 'crownArt') this.spawn(p.owner, 'boulder', 0, true);
+  }
+
+  /** Whether a projectile stays; breaks it (event 'impact') on the floor or the wall. */
+  private alive(p: Proj): boolean {
+    const d = projData(p.kind, p.crown);
+    const s = this.s;
+    const f = s.fighters[p.owner];
+    if (p.power < 0) return false;
+    if (p.latched) return true; // `haul` ends it
+    const over = p.ticks >= d.life;
+    switch (p.kind) {
+      case 'beam': return !over && f.state === 'attack' && !!this.data(f)?.proj?.some((v) => v.kind === 'beam') && p.aim < SWEEP.to;
+      case 'spike':
+        if (over) this.ev.push({ type: 'impact', kind: p.kind, x: p.x, y: 0 });
+        return !over;
+      case 'boulder':
+        // It falls on past whoever it hit and shatters on the floor.
+        if (p.y - d.h <= 0) { this.ev.push({ type: 'impact', kind: p.kind, x: p.x, y: 0 }); return false; }
+        return !over;
+      case 'rocket':
+        if (p.hitsLeft <= 0 || p.y <= 0.15) { this.ev.push({ type: 'impact', kind: p.kind, x: p.x, y: Math.max(0, p.y) }); return false; }
+        return !over;
+    }
+    if (over || p.hitsLeft <= 0) return false;
+    const edge = STAGE_HALF + (d.edge ?? 0.5);
+    if (Math.abs(p.x) > edge || p.y <= 0) {
+      if (d.breaks) this.ev.push({ type: 'impact', kind: p.kind, x: Math.max(-edge, Math.min(edge, p.x)), y: Math.max(0, p.y) });
+      return false;
+    }
+    return true;
+  }
+
+  /** Keep a beam at her eyes and work out how far it reaches this tick. */
+  private aimBeam(p: Proj, d: ProjDef, f: Fighter, r: Fighter) {
+    p.x = f.x + f.facing * d.dx;
+    p.y = f.y + d.y;
+    if (p.crown) {
+      // High Noon: the spot on the floor runs outwards, and lingers on the rival while it burns them.
+      const burning = p.hitsLeft > 0 && this.hittable(r) && this.beamEntry(p, d, this.box(r)) <= p.size;
+      p.aim += burning ? SWEEP.slow : SWEEP.step;
+      const len = Math.sqrt(p.aim * p.aim + p.y * p.y) || 1;
+      p.vx = f.facing * p.aim / len;
+      p.vy = -p.y / len;
+    }
+    let max = ((p.vx > 0 ? STAGE_HALF + 0.5 - p.x : p.x + STAGE_HALF + 0.5)) / (Math.abs(p.vx) || 1e-6);
+    if (p.vy < 0) max = Math.min(max, p.y / -p.vy);
+    // An ordinary beam stops at the rival's body; the wide one burns through.
+    if (!p.crown && this.hittable(r)) max = Math.min(max, this.beamEntry(p, d, this.box(r)) + this.body(r).hw);
+    p.size = Math.max(0, Math.min(p.size + BEAM_GROW, max));
+  }
+
+  private box(r: Fighter) {
+    const hw = this.body(r).hw;
+    return { x0: r.x - hw, x1: r.x + hw, y0: r.y, y1: r.y + this.height(r) };
+  }
+
+  /** Distance along a beam at which it enters a box (Infinity = it misses). */
+  private beamEntry(p: Proj, d: ProjDef, b: { x0: number; x1: number; y0: number; y1: number }): number {
+    // The beam's thickness is added to the box, so the beam itself can be a line.
+    const y0 = b.y0 - d.h, y1 = b.y1 + (d.drop ?? d.h);
+    let near = 0, far = Infinity;
+    for (const [o, v, lo, hi] of [[p.x, p.vx, b.x0, b.x1], [p.y, p.vy, y0, y1]]) {
+      if (v === 0) { if (o < lo || o > hi) return Infinity; continue; }
+      const t0 = (lo - o) / v, t1 = (hi - o) / v;
+      near = Math.max(near, Math.min(t0, t1));
+      far = Math.min(far, Math.max(t0, t1));
+    }
+    return near <= far ? near : Infinity;
+  }
+
+  private touches(p: Proj, d: ProjDef, r: Fighter): boolean {
+    const b = this.box(r);
+    if (p.kind === 'beam') return this.beamEntry(p, d, b) <= p.size;
+    if (p.kind === 'spike') return p.x + d.w >= b.x0 && p.x - d.w <= b.x1 && p.size >= b.y0;
+    return p.x + d.w >= b.x0 && p.x - d.w <= b.x1 && p.y + d.h >= b.y0 && p.y - d.h <= b.y1;
+  }
+
+  private clash(p: Proj, q: Proj): boolean {
+    const dp = projData(p.kind, p.crown), dq = projData(q.kind, q.crown);
+    if (p.kind === 'beam' && q.kind === 'beam') return Math.abs(p.x - q.x) <= p.size + q.size && Math.abs(p.y - q.y) < 0.5 && p.vx * q.vx < 0;
+    if (p.kind === 'beam') return this.beamEntry(p, dp, { x0: q.x - dq.w, x1: q.x + dq.w, y0: q.y - dq.h, y1: q.y + dq.h }) <= p.size;
+    if (q.kind === 'beam') return this.clash(q, p);
+    return Math.abs(p.x - q.x) < dp.w + dq.w && Math.abs(p.y - q.y) < dp.h + dq.h;
+  }
+
+  /** A tether that has caught the rival: haul them in, or (Full Mosaic) hold them where they are. */
+  private haul(p: Proj, f: Fighter, r: Fighter) {
+    if (r.state !== 'pulled' || (!p.crown && (f.state !== 'attack' || f.move !== 'special1'))) { p.power = -1; return; }
+    const dir = sign(r.x - f.x) || f.facing;
+    const goal = f.x + dir * (this.body(f).hw + this.body(r).hw + 0.2);
+    r.stun--;
+    p.vx = p.vy = 0;
+    if (p.crown) {
+      r.vx = 0;
+      if (r.stun <= 0) p.power = -1;
+    } else {
+      // She keeps hauling until the rival has arrived.
+      const m = this.data(f)!;
+      f.stateTicks = Math.min(f.stateTicks, m.def.startup + m.def.active - 2);
+      const left = (r.x - goal) * dir;
+      if ((left <= PULL_SPEED * DT && r.y <= 0) || r.stun <= 0) {
+        if (left > 0) r.x = goal;
+        r.vx = 0;
+        this.go(r, 'hit');
+        r.stateTicks = 0;
+        r.stun = PULL_STUN;
+        f.stateTicks = moveLength(m) - 3;
+        p.power = -1;
+        return;
+      }
+      r.vx = left > 0 ? -dir * PULL_SPEED : 0;
+      p.vx = r.vx;
+    }
+    p.x = r.x;
+    p.y = r.y + 1.1;
+  }
+
+  private armored(r: Fighter) {
+    const m = this.data(r);
+    return r.state === 'attack' && r.armor > 0 && !!m && r.stateTicks < m.def.startup + m.def.active;
+  }
+
   private projHit(p: Proj, d: ProjDef, r: Fighter, last: boolean): PendingHit {
-    const rb = this.body(r);
+    const b = this.box(r);
+    const f = this.s.fighters[p.owner];
+    let hx = p.x, hy = p.kind === 'spike' ? p.size * 0.6 : p.y;
+    if (p.kind === 'beam') { const e = this.beamEntry(p, d, b); hx += p.vx * e; hy += p.vy * e; }
+    const falling = p.kind === 'boulder' || p.kind === 'rocket' || p.kind === 'spike';
     return {
       by: p.owner, dmg: d.dmg, level: d.level, hitstun: d.hitstun, blockstun: d.blockstun, push: d.push,
-      dir: sign(p.vx) || sign(r.x - p.x) || 1, launch: last && d.launch ? d.launch : 0, knockdown: !!d.knockdown && last, float: 0,
-      stop: d.stop, heavy: d.heavy, chip: d.chip, projectile: true, noJuggleLimit: p.kind === 'hive' || p.kind === 'glass', crown: p.kind === 'hive' || p.kind === 'glass', carry: false,
-      x: Math.max(r.x - rb.hw, Math.min(r.x + rb.hw, p.x)), y: Math.max(r.y, Math.min(r.y + this.height(r), p.y)),
+      dir: (falling ? sign(r.x - f.x) : sign(p.vx)) || sign(r.x - p.x) || 1,
+      launch: last && d.launch ? d.launch : 0, blow: null, slam: !!d.slam, latch: p.kind === 'tether', knockdown: !!d.knockdown && last,
+      float: d.float && (!last || d.hits === 1) ? d.float : 0,
+      stop: p.kind === 'rocket' && p.n === 5 ? 26 : last && d.lastStop ? d.lastStop : d.stop, heavy: d.heavy, chip: d.chip, projectile: true,
+      noJuggleLimit: !!p.crown, crown: !!p.crown,
+      x: Math.max(b.x0, Math.min(b.x1, hx)), y: Math.max(b.y0, Math.min(b.y1, hy)),
     };
   }
 
@@ -879,29 +1179,35 @@ export class DuelSim implements IDuelSim {
     s.hitstop = Math.max(s.hitstop, h.stop);
     this.ev.push({ type: 'hit', by: h.by, x: h.x, y: h.y, damage: dmg, heavy: h.heavy, blocked: false, projectile: h.projectile });
     // Armour: the move keeps going, only the damage counts.
-    const rm = this.data(r);
-    if (r.state === 'attack' && r.armor > 0 && rm && r.stateTicks < rm.def.startup + rm.def.active && r.health > 0) {
+    if (this.armored(r) && r.health > 0) {
       r.armor--;
       return;
     }
     r.taken++;
     a.combo = r.taken;
     r.move = null;
-    const wasAir = r.y > 0 || r.state === 'launched';
-    if (h.carry && !wasAir) {
-      this.go(r, 'hit');
-      r.stun = h.hitstun;
+    const wasAir = r.y > 0 || reeling(r);
+    r.gbArm = 0;
+    r.wbArm = h.blow || (h.heavy && h.push >= 5) ? 1 : 0;
+    if (h.latch && r.health > 0) {
+      this.go(r, 'pulled');
       r.stateTicks = 0;
-    } else if (h.launch || h.float || h.knockdown || wasAir || r.health <= 0) {
-      if (r.state === 'launched') r.juggle++;
+      r.stun = h.crown ? HOLD_MAX : PULL_MAX;
+      r.vx = r.vy = 0;
+      if (!wasAir) { const d = sign(a.x - r.x); if (d) r.facing = d as 1 | -1; }
+    } else if (h.launch || h.blow || h.float || h.knockdown || wasAir || r.health <= 0) {
+      const b = this.body(r);
+      if (reeling(r)) r.juggle++;
       this.go(r, 'launched');
       r.stateTicks = 0;
       r.y = Math.max(r.y, 0.01);
-      if (h.launch) { r.vy = h.launch; r.vx = h.dir * h.push * 0.5 * w + h.dir * 1.2; r.kdOnLand = 1; }
+      if (h.slam && wasAir) { r.vy = SLAM_VY; r.vx = h.dir * 2.2 * w; r.kdOnLand = 1; r.gbArm = 1; }
+      else if (h.launch) { r.vy = h.launch * b.lift; r.vx = h.dir * h.push * 0.5 * w + h.dir * 1.2; r.kdOnLand = 1; }
+      else if (h.blow) { r.vy = h.blow.vy * b.lift; r.vx = h.dir * h.blow.vx * w; r.kdOnLand = 1; }
       else if (h.float) { r.vy = h.float; r.vx = h.dir * 0.6 * w; r.kdOnLand = 1; }
-      else if (h.knockdown) { r.vy = 3.5; r.vx = h.dir * 1.5 * w; r.kdOnLand = 1; }
-      else { r.vy = 4; r.vx = h.dir * 2.2 * w; } // knocked out of a jump: lands on their feet unless already launched
-      if (r.health <= 0) { r.vy = Math.max(r.vy, 6); r.kdOnLand = 1; }
+      else if (h.knockdown) { r.vy = 4.5; r.vx = h.dir * 2.5 * w; r.kdOnLand = 1; }
+      else { r.vy = h.heavy ? 6 : 4.5; r.vx = h.dir * (h.heavy ? Math.max(3, h.push) : 2.4) * w; if (h.heavy) r.kdOnLand = 1; } // a light tap out of a jump: lands on their feet
+      if (r.health <= 0) { r.vy = Math.max(r.vy, 7); r.vx = h.dir * Math.max(Math.abs(r.vx), 5) * w; r.wbArm = 1; r.gbArm = 0; r.kdOnLand = 1; }
     } else {
       this.go(r, 'hit');
       r.stateTicks = 0;
@@ -914,7 +1220,7 @@ export class DuelSim implements IDuelSim {
   /** A rival pinned on the wall cannot slide back, so the attacker is pushed off instead. */
   private wallPush(a: Fighter, r: Fighter, h: PendingHit) {
     if (h.projectile || a.y > 0) return;
-    if (Math.abs(r.x) >= STAGE_HALF - 0.05 && sign(r.x) === h.dir) a.vx = -h.dir * h.push * 0.7;
+    if (Math.abs(r.x) >= STAGE_HALF - 0.05 && sign(r.x) === h.dir) a.vx = -h.dir * h.push * 0.55;
   }
 
   // ------------------------------------------------------------------ rounds
@@ -967,7 +1273,7 @@ export class DuelSim implements IDuelSim {
   save(): Uint8Array {
     const s = this.s;
     const w = new Writer();
-    w.u8(1); // format version
+    w.u8(2); // format version
     w.i32(s.tick); w.u8(PHASES.indexOf(s.phase)); w.i32(s.phaseTicks); w.i32(s.round); w.i32(s.timer);
     w.i8(s.roundWinner); w.i8(s.matchWinner); w.i32(s.hitstop); w.i32(s.nextId); w.u32(s.rng);
     for (const f of s.fighters) {
@@ -981,6 +1287,7 @@ export class DuelSim implements IDuelSim {
       w.i32(p.id); w.u8(p.owner); w.u8(KINDS.indexOf(p.kind));
       w.f64(p.x); w.f64(p.y); w.f64(p.vx); w.f64(p.vy);
       w.i32(p.ticks); w.i32(p.hitsLeft); w.i32(p.cd); w.i32(p.power);
+      w.f64(p.size); w.f64(p.aim); w.u8(p.crown); w.u8(p.latched); w.u8(p.n);
     }
     return w.finish();
   }
@@ -988,7 +1295,7 @@ export class DuelSim implements IDuelSim {
   load(bytes: Uint8Array): void {
     const s = this.s;
     const r = new Reader(bytes);
-    if (r.u8() !== 1) throw new Error('DuelSim.load: unknown save format');
+    if (r.u8() !== 2) throw new Error('DuelSim.load: unknown save format');
     s.tick = r.i32(); s.phase = PHASES[r.u8()]; s.phaseTicks = r.i32(); s.round = r.i32(); s.timer = r.i32();
     s.roundWinner = r.i8() as DuelState['roundWinner']; s.matchWinner = r.i8() as DuelState['matchWinner'];
     s.hitstop = r.i32(); s.nextId = r.i32(); s.rng = r.u32();
@@ -999,13 +1306,14 @@ export class DuelSim implements IDuelSim {
       const m = r.u8();
       f.move = m ? MOVE_SLOTS[m - 1] : null;
     }
-    const n = r.u16();
+    const count = r.u16();
     const list: Proj[] = [];
-    for (let k = 0; k < n; k++) {
+    for (let k = 0; k < count; k++) {
       const id = r.i32(), owner = r.u8() as 0 | 1, kind = KINDS[r.u8()];
       const x = r.f64(), y = r.f64(), vx = r.f64(), vy = r.f64();
       const ticks = r.i32(), hitsLeft = r.i32(), cd = r.i32(), power = r.i32();
-      list.push({ id, owner, kind, x, y, vx, vy, ticks, hitsLeft, cd, power });
+      const size = r.f64(), aim = r.f64(), crown = r.u8(), latched = r.u8(), n = r.u8();
+      list.push({ id, owner, kind, x, y, vx, vy, ticks, hitsLeft, cd, power, size, aim, crown, latched, n });
     }
     s.projectiles = list;
   }

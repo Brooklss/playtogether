@@ -1,6 +1,7 @@
 /** Loading screen, toasts and the in-game pause menu. */
 import { h, clear } from './dom';
 import type { LoadingApi } from '../types';
+import { fullscreenButton } from './fullscreen';
 
 const TIPS = [
   'Hold drift while turning, then let go for a mini-turbo. Longer drifts = bigger boost.',
@@ -78,6 +79,8 @@ export interface PauseActions {
   invite?: () => void;
   /** Host only. */
   endGame?: () => void;
+  /** The browser would not go full screen. */
+  fullscreenRefused?: () => void;
 }
 
 export function pauseMenu(root: HTMLElement, a: PauseActions, isHost: boolean, roomCode: string): HTMLElement {
@@ -89,6 +92,7 @@ export function pauseMenu(root: HTMLElement, a: PauseActions, isHost: boolean, r
     h('button', { class: 'primary', onclick: () => { close(); a.resume(); } }, 'Resume'),
     roomCode && a.invite ? h('button', { class: 'blue', onclick: () => a.invite!() }, 'Invite a friend') : null,
     h('button', { onclick: () => a.settings() }, 'Settings'),
+    fullscreenButton(() => a.fullscreenRefused?.(), true),
     isHost && a.endGame ? h('button', { onclick: () => { close(); a.endGame!(); } }, 'End game → lobby') : null,
     h('button', { class: 'ghost', onclick: () => { close(); a.leave(); } }, 'Leave room'),
   );

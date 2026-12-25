@@ -49,6 +49,8 @@ export class Cape {
   private fresh = true;
   private flip: { value: number };
   private pinW = new Float32Array(0);
+  /** Where the middle pin was last frame. */
+  private lx = 0; private ly = 0; private lz = 0;
 
   constructor(bin: Bin, private spec: CapeSpec, private body: CapeBody, material: (flip: { value: number }) => THREE.Material) {
     this.cols = spec.pins.length;
@@ -90,6 +92,7 @@ export class Cape {
       spec.pins[c].getWorldPosition(_v);
       pw[c * 3] = _v.x; pw[c * 3 + 1] = _v.y; pw[c * 3 + 2] = _v.z;
     }
+    const mid = (cols >> 1) * 3;
     // Collision planes: chest and hips, pointing forward.
     body.chest.getWorldPosition(_c);
     _m3.setFromMatrix4(body.chest.matrixWorld);
@@ -110,18 +113,26 @@ export class Cape {
       }
       for (let c = 0; c < cols - 1; c++) this.rest[c] = Math.hypot(pw[(c + 1) * 3] - pw[c * 3], pw[(c + 1) * 3 + 1] - pw[c * 3 + 1], pw[(c + 1) * 3 + 2] - pw[c * 3 + 2]);
       this.fresh = false;
+      this.lx = pw[mid]; this.ly = pw[mid + 1]; this.lz = pw[mid + 2];
     }
+    // The cloth rides along with most of the body's own motion and only feels the
+    // rest as wind, so a dash fills the cape instead of pulling it out like a board.
+    const ride = spec.kind === 'scarf' ? 0.55 : 0.72;
+    const mx = (pw[mid] - this.lx) * ride, my = (pw[mid + 1] - this.ly) * ride, mz = (pw[mid + 2] - this.lz) * ride;
+    this.lx = pw[mid]; this.ly = pw[mid + 1]; this.lz = pw[mid + 2];
+    for (let o = 0; o < p.length; o += 3) { p[o] += mx; q[o] += mx; p[o + 1] += my; q[o + 1] += my; p[o + 2] += mz; q[o + 2] += mz; }
     if (dt > 0) {
       const steps = dt > 1 / 45 ? 2 : 1;
       const h = Math.min(dt / steps, 1 / 60), h2 = h * h;
       for (let s = 0; s < steps; s++) {
         for (let r = 1; r < rows; r++) for (let c = 0; c < cols; c++) {
           const o = (r * cols + c) * 3;
-          const damp = spec.kind === 'scarf' ? 0.965 : 0.955;
+          const damp = spec.kind === 'scarf' ? 0.955 : 0.94;
           const vx = (p[o] - q[o]) * damp, vy = (p[o + 1] - q[o + 1]) * damp, vz = (p[o + 2] - q[o + 2]) * damp;
           q[o] = p[o]; q[o + 1] = p[o + 1]; q[o + 2] = p[o + 2];
           // A breeze from in front: the cloth streams out behind the hero.
-          let ax = 0, ay = -9.8, az = 0;
+          // The hem is weighted, so the cape hangs and swings rather than floats.
+          let ax = 0, ay = -9.8 * (1 + 0.6 * (r / rows)), az = 0;
           if (spec.kind === 'scarf') {
             const k = r / rows, w = (7 + 3 * Math.sin(time * 2.3 + r * 0.4)) * k;
             ax = -_hn.x * w; az = -_hn.z * w + Math.sin(time * 3.1 + r * 0.5) * 2 * k;
@@ -130,9 +141,14 @@ export class Cape {
             const w = 0.8 + 0.6 * Math.sin(time * 1.3 + r * 0.3);
             ax = -_hn.x * w; az = -_hn.z * w + Math.sin(time * 1.9 + r * 0.6 + c) * 0.4;
           }
-          p[o] += vx + ax * h2;
-          p[o + 1] += vy + ay * h2;
-          p[o + 2] += vz + az * h2;
+          // Air drag: cloth cannot be thrown about faster than it can catch the air.
+          const sp = Math.sqrt(vx * vx + vy * vy + vz * vz), lim = 7.5 * h * sc, kk = sp > lim ? (lim + (sp - lim) * 0.25) / sp : 1;
+          // Fast cloth ripples: waves run down it, stronger towards the hem.
+          const rip = Math.min(1, sp / (6 * h * sc)) * (r / rows) * 24;
+          ay += rip * Math.sin(time * 17 - r * 0.95 + c * 0.35); az += rip * 0.7 * Math.sin(time * 13 - r * 0.7 + c * 0.9);
+          p[o] += vx * kk + ax * h2;
+          p[o + 1] += vy * kk + ay * h2;
+          p[o + 2] += vz * kk + az * h2;
         }
         for (let c = 0; c < cols; c++) { p[c * 3] = pw[c * 3]; p[c * 3 + 1] = pw[c * 3 + 1]; p[c * 3 + 2] = pw[c * 3 + 2]; }
         for (let it = 0; it < 4; it++) {
@@ -141,7 +157,13 @@ export class Cape {
             for (let c = 0; c < cols; c++) {
               const b = (r * cols + c) * 3, a = b - cols * 3;
               this.link(a, b, seg, r === 1 ? 0 : 0.5);
-              if (c > 0) this.link(b - 3, b, this.rest[c - 1] * wk, 0.5);
+              if (c > 0) {
+                const wd = this.rest[c - 1] * wk;
+                this.link(b - 3, b, wd, 0.5);
+                // Shear and bend stiffness: the cloth folds in broad sweeps instead of crumpling.
+                if (it === 0) this.keep(a - 3, b, Math.sqrt(seg * seg + wd * wd) * 0.86, r === 1 ? 0 : 0.5);
+              }
+              if (r > 1 && it === 0) this.keep(b - cols * 6, b, seg * 1.62, r === 2 ? 0 : 0.5);
             }
           }
           this.collide(sc);
@@ -161,6 +183,12 @@ export class Cape {
     const wb = 1 - wa;
     p[a] += dx * k * wa; p[a + 1] += dy * k * wa; p[a + 2] += dz * k * wa;
     p[b] -= dx * k * wb; p[b + 1] -= dy * k * wb; p[b + 2] -= dz * k * wb;
+  }
+
+  /** Keep a and b at least `len` apart. */
+  private keep(a: number, b: number, len: number, wa: number) {
+    const p = this.p, dx = p[b] - p[a], dy = p[b + 1] - p[a + 1], dz = p[b + 2] - p[a + 2];
+    if (dx * dx + dy * dy + dz * dz < len * len) this.link(a, b, len, wa);
   }
 
   private collide(sc: number) {
@@ -211,8 +239,13 @@ export function capeMaterial(base: THREE.Material, spec: CapeSpec, flip: { value
       { bool out_ = gl_FrontFacing == (uFlip > 0.0);
         vec3 col = out_ ? uOuter : uLining;
         float f = fwidth(vCapeUv.y);
-        float hemL = smoothstep(0.9 - f, 0.9 + f, vCapeUv.y) * (1.0 - smoothstep(0.95 - f, 0.95 + f, vCapeUv.y));
-        col = mix(col, uHem, hemL * 0.9);
+        float hemL = smoothstep(0.945 - f, 0.945 + f, vCapeUv.y);
+        float gx = fwidth(vCapeUv.x), side = min(vCapeUv.x, 1.0 - vCapeUv.x);
+        hemL = max(hemL, 1.0 - smoothstep(0.035 - gx, 0.035 + gx, side));
+        float groove = smoothstep(0.925 - f, 0.925, vCapeUv.y) * (1.0 - smoothstep(0.935, 0.935 + f, vCapeUv.y));
+        col = mix(col, uHem, hemL * 0.92) * (1.0 - 0.45 * groove);
+        // soft pleats falling from the shoulders
+        col *= 0.9 + 0.12 * cos(vCapeUv.x * 44.0) * (1.0 - 0.6 * vCapeUv.y);
         diffuseColor.rgb *= col; }`);
   };
   const key = m.customProgramCacheKey.bind(m);

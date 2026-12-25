@@ -11,18 +11,18 @@ import { MAX_METER, MOVE_SLOTS, TICK_RATE, type DuelState, type MoveDef, type Mo
 const CSS = `
 .dl-hud { position:absolute; inset:0; pointer-events:none; font-family:var(--font); color:#fff; text-shadow:0 1px 3px rgba(0,0,0,.6); --edge:max(18px, env(safe-area-inset-left)); --edger:max(18px, env(safe-area-inset-right)); --p1:#ff2d46; --p2:#4cc4ff; }
 .dl-hud .plate { position:relative; isolation:isolate; }
-.dl-hud .plate::before { content:''; position:absolute; inset:0; z-index:-1; transform:skewX(var(--lean)); border-radius:5px; background:linear-gradient(100deg, rgba(7,9,13,.84), rgba(7,9,13,.52)); border-left:4px solid var(--sc, var(--accent)); box-shadow:0 8px 24px -12px rgba(0,0,0,.8); }
+.dl-hud .plate::before { content:''; position:absolute; inset:0; z-index:-1; transform:skewX(var(--lean)); border-radius:5px; background:linear-gradient(100deg, rgba(7,9,13,.92), rgba(7,9,13,.74)); border-left:4px solid var(--sc, var(--accent)); box-shadow:0 8px 24px -12px rgba(0,0,0,.8); }
 .dl-top { position:absolute; left:var(--edge); right:var(--edger); top:14px; display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:12px; align-items:start; }
 .dl-side { display:flex; flex-direction:column; gap:5px; min-width:0; }
 .dl-side.p1 { --sc:var(--p1); align-items:flex-end; }
 .dl-side.p2 { --sc:var(--p2); align-items:flex-start; }
 .dl-name { display:flex; align-items:baseline; gap:10px; max-width:100%; padding:2px 16px 4px 14px; white-space:nowrap; }
 .dl-side.p2 .dl-name { flex-direction:row-reverse; }
-.dl-side.p2 .dl-name::before { transform:skewX(calc(var(--lean) * -1)); border-left:none; border-right:4px solid var(--sc); background:linear-gradient(260deg, rgba(7,9,13,.84), rgba(7,9,13,.52)); }
+.dl-side.p2 .dl-name::before { transform:skewX(calc(var(--lean) * -1)); border-left:none; border-right:4px solid var(--sc); background:linear-gradient(260deg, rgba(7,9,13,.92), rgba(7,9,13,.74)); }
 .dl-name b { font-family:var(--display); font-style:italic; font-weight:800; font-size:26px; line-height:1.05; text-transform:uppercase; letter-spacing:.01em; overflow:hidden; text-overflow:ellipsis; }
 .dl-name small { font-size:12px; font-weight:700; letter-spacing:.14em; text-transform:uppercase; opacity:.72; overflow:hidden; text-overflow:ellipsis; }
 .dl-name .tag { font-family:var(--display); font-style:italic; font-weight:800; font-size:13px; letter-spacing:.12em; text-transform:uppercase; padding:1px 7px; border-radius:3px; background:var(--sc); color:#fff; text-shadow:none; }
-.dl-bar { position:relative; width:100%; height:24px; transform:skewX(var(--lean)); background:rgba(7,9,13,.78); border:2px solid rgba(255,255,255,.22); border-radius:3px; overflow:hidden; box-shadow:0 8px 22px -10px rgba(0,0,0,.9); }
+.dl-bar { position:relative; width:100%; height:24px; transform:skewX(var(--lean)); background:rgba(7,9,13,.88); border:2px solid rgba(255,255,255,.38); border-radius:3px; overflow:hidden; box-shadow:0 8px 22px -10px rgba(0,0,0,.9); }
 .dl-side.p2 .dl-bar { transform:skewX(calc(var(--lean) * -1)); }
 .dl-bar div { position:absolute; inset:0; transform:scaleX(1); will-change:transform; }
 .dl-side.p1 .dl-bar div { transform-origin:right center; }
@@ -39,11 +39,11 @@ const CSS = `
 .dl-pips i.on { background:var(--warn); border-color:#fff; box-shadow:0 0 12px var(--warn); }
 .dl-meter { flex:1; display:flex; align-items:center; gap:8px; min-width:0; }
 .dl-side.p1 .dl-meter { flex-direction:row-reverse; }
-.dl-meter .mb { position:relative; flex:1; height:9px; max-width:260px; transform:skewX(-24deg); background:rgba(7,9,13,.72); border:1px solid rgba(255,255,255,.2); border-radius:2px; overflow:hidden; }
+.dl-meter .mb { position:relative; flex:1; height:11px; max-width:280px; transform:skewX(-24deg); background:rgba(7,9,13,.86); border:1px solid rgba(255,255,255,.42); border-radius:2px; overflow:hidden; }
 .dl-meter .mb div { position:absolute; inset:0; transform:scaleX(0); background:linear-gradient(90deg, var(--accent2), #b7ecff); }
 .dl-side.p1 .dl-meter .mb div { transform-origin:right center; }
 .dl-side.p2 .dl-meter .mb div { transform-origin:left center; }
-.dl-meter span { font-family:var(--display); font-style:italic; font-weight:800; font-size:13px; letter-spacing:.12em; text-transform:uppercase; opacity:.6; white-space:nowrap; }
+.dl-meter span { font-family:var(--display); font-style:italic; font-weight:800; font-size:14px; letter-spacing:.12em; text-transform:uppercase; opacity:.92; text-shadow:0 0 6px #000, 0 1px 3px #000; white-space:nowrap; }
 .dl-meter.ready .mb { border-color:#fff; box-shadow:0 0 14px var(--warn); }
 .dl-meter.ready .mb div { background:linear-gradient(90deg, #ff8a1f, var(--warn), #fff6c8, var(--warn)); background-size:200% 100%; animation:dlshine 1s linear infinite; }
 .dl-meter.ready span { opacity:1; color:var(--warn); text-shadow:0 0 10px rgba(255,190,40,.9), 0 1px 3px rgba(0,0,0,.7); }
@@ -54,6 +54,9 @@ const CSS = `
 .dl-clock.warn { color:var(--warn); }
 .dl-clock.out { color:var(--bad); }
 .touch-ui .dl-clock { margin-top:46px; }
+/* The platform's frame counter sits where our clock is: tuck it under the clock while a match is on. */
+.fps-chip, .touch-ui .fps-chip { top:98px; left:50%; transform:translateX(-50%); }
+.touch-ui .fps-chip { top:132px; }
 .dl-combo { position:absolute; left:0; top:0; pointer-events:none; font-family:var(--display); font-style:italic; font-weight:800; text-transform:uppercase; line-height:.9; white-space:nowrap; opacity:0; transition:opacity .25s; text-align:center; }
 .dl-combo.show { opacity:1; }
 .dl-combo b { display:block; font-size:54px; color:var(--sc); text-shadow:0 0 18px var(--sc), 0 2px 4px rgba(0,0,0,.8); }
