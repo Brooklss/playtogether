@@ -24,6 +24,7 @@ import { LoadingScreen, Toasts, pauseMenu } from './ui/overlays';
 import { openSettings } from './ui/settings';
 import { shareInvite } from './ui/invite';
 import { h } from './ui/dom';
+import { toggleFullscreen } from './ui/fullscreen';
 import { NeedsReload, askSite, isLoadError, loadPatiently, noteReload, reloadFresh, takeResume, tidyAddress, type Resume } from './update';
 
 const JOIN_TEXT: Record<JoinStep, [number, string]> = {
@@ -117,6 +118,13 @@ export class App {
     };
     this.input.onGlobalKey('F3', toggleStats);
     this.input.onGlobalKey('Backquote', toggleStats);
+    // Alt+Enter: full screen, from anywhere.
+    addEventListener('keydown', (e) => {
+      if (e.altKey && e.key === 'Enter' && !e.repeat) {
+        e.preventDefault();
+        void toggleFullscreen().then((ok) => { if (!ok) this.toast('Your browser would not go full screen. Try Fn + F11.', 'warn'); });
+      }
+    });
     this.core.onPresetChange((p) =>
       this.toast(`Graphics quality set to ${p.name}${this.game ? ' (fully applies from the next race)' : ''}`, 'info'));
     addEventListener('beforeunload', () => void this.session?.leave());
@@ -180,6 +188,7 @@ export class App {
       join: (code) => void this.enterRoom('join', code, this.lastGameId),
       select: (id) => { this.lastGameId = id; },
       settings: () => this.openSettings(),
+      fullscreenRefused: () => this.toast('Your browser would not go full screen. Try Fn + F11.', 'warn'),
       garage: (id) => this.showGarage(id),
     }));
   }
@@ -557,6 +566,7 @@ export class App {
     this.pauseEl = pauseMenu(this.ui, {
       resume: () => { this.pauseEl = null; this.input.enabled = true; },
       settings: () => this.openSettings(),
+      fullscreenRefused: () => this.toast('Your browser would not go full screen. Try Fn + F11.', 'warn'),
       invite: s ? () => void shareInvite(s.code, (m) => this.toast(m)) : undefined,
       leave: () => { this.pauseEl = null; void this.leaveRoom(); },
       endGame: () => { this.pauseEl = null; s?.endGame(); },

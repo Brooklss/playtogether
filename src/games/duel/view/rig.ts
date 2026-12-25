@@ -57,11 +57,17 @@ export const P = {
   aRx: 22, aRz: 23, aRy: 24, eR: 25, wR: 26,
   tLx: 27, tLz: 28, kL: 29, fL: 30,
   tRx: 31, tRz: 32, kR: 33, fR: 34,
-  /** Spare channels (unused by the current heroes; kept so stored poses keep their layout). */
-  propA: 35, propB: 36,
+  /** Spear: pitch of the shaft (0 = level, + = point up) and yaw (+ = point to the hero's left). */
+  spP: 35, spW: 36,
+  /** Wrist: turn about the forearm (+ = palm down), and bend towards the back of the hand. */
+  aLt: 37, aRt: 38, aLb: 39, aRb: 40,
+  /** How firmly the left hand holds the shaft (0…1), how far ahead of the right it holds (m), and how far the shaft has slid through the right hand (m). */
+  grL: 41, grD: 42, slide: 43,
+  /** Daggers: 0 = reverse grip, 1 = point forward. */
+  flL: 44, flR: 45,
 } as const;
 export type PoseKey = keyof typeof P;
-export const POSE_N = 37;
+export const POSE_N = 46;
 /** First and last index of the leg fields (inclusive), plus py, for lower-body overrides. */
 export const LEG_FIRST = P.tLx, LEG_LAST = P.fR;
 
@@ -154,6 +160,7 @@ export class Rig {
     for (const [sh, el, wr, s] of [[this.shL, this.elL, this.wrL, 1], [this.shR, this.elR, this.wrR, -1]] as const) {
       sh.position.set(s * d.sw, d.chest - 0.06, 0);
       sh.rotation.order = 'YXZ';
+      wr.rotation.order = 'YXZ';
       sh.add(el);
       el.position.y = -d.UA;
       el.add(wr);
@@ -180,10 +187,10 @@ export class Rig {
     this.head.rotation.set(p[P.hdX], p[P.hdY], p[P.hdZ]);
     this.shL.rotation.set(-p[P.aLx], p[P.aLy], p[P.aLz]);
     this.elL.rotation.x = -p[P.eL];
-    this.wrL.rotation.x = -p[P.wL];
+    this.wrL.rotation.set(-p[P.wL], -p[P.aLt], p[P.aLb]);
     this.shR.rotation.set(-p[P.aRx], -p[P.aRy], -p[P.aRz]);
     this.elR.rotation.x = -p[P.eR];
-    this.wrR.rotation.x = -p[P.wR];
+    this.wrR.rotation.set(-p[P.wR], p[P.aRt], -p[P.aRb]);
     this.thL.rotation.set(-p[P.tLx], 0, p[P.tLz]);
     this.knL.rotation.x = p[P.kL];
     this.anL.rotation.x = p[P.fL];

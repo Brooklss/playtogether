@@ -11,7 +11,16 @@ import type { FighterState, MoveDef, MoveSlot } from '../sim/types';
 import { FighterModel, makeRim } from './fighters';
 import { preloadHeroes } from './heroes';
 
-const SHOWCASE: MoveSlot[] = ['heavy', 'special1', 'light', 'special2', 'crouchHeavy'];
+/** Signature moves first. */
+const SHOWCASE: MoveSlot[] = ['special1', 'heavy', 'special2', 'crouchHeavy', 'crownArt'];
+
+/** Height of the showcase version of a flying move at `tick`. */
+function airborne(def: MoveDef, tick: number): number {
+  const len = def.startup + def.active + def.recovery, u = Math.min(1, Math.max(0, tick / len));
+  if (def.anim === 'rise' || (def.anim === 'eyebeam' && def.active > 60)) return 0.55 * Math.min(1, Math.max(0, (tick - def.startup * 0.6) / 14)) * Math.min(1, (1 - u) * 5);
+  if (def.anim === 'dive') return 0.6 * Math.sin(Math.min(1, u * 1.25) * Math.PI);
+  return 0;
+}
 
 export const createPreview: LookPreviewFactory = async ({ render: core, assets, stage }) => {
   await preloadHeroes(assets);
@@ -77,8 +86,8 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
   stage.addEventListener('pointercancel', up);
 
   // Dev-only inspection hook: window.__duelPreview.view(dist, lookY, angle) frames a close-up.
-  const dbg = { dist: 0, lookY: 0.98, angle: NaN as number, pause: false, state: '', slot: '', tick: 0 };
-  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__duelPreview = { dbg, get model() { return model; }, view: (d: number, y: number, a: number) => { dbg.dist = d; dbg.lookY = y; dbg.angle = a; } };
+  const dbg = { dist: 0, lookY: 0.98, angle: NaN as number, pause: false, state: '', slot: '', tick: 0, anim: '', facing: 1 as 1 | -1, y0: 0, vx: 0, vy: 0, hold: false };
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__duelPreview = { dbg, core, fs, get model() { return model; }, view: (d: number, y: number, a: number) => { dbg.dist = d; dbg.lookY = y; dbg.angle = a; } };
 
   core.finish = { saturation: 1.08, contrast: 1.06, warmth: 0.02, vignette: 0.45, grain: 0.012, motionBlur: 0, bloom: 0.6 };
   core.renderer.toneMappingExposure = 1;
@@ -128,9 +137,14 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
         angle += idle > 1.2 ? 0.25 * dt : spin;
       }
       turntable.rotation.y = Number.isNaN(dbg.angle) ? angle : dbg.angle;
-      if (!model) return;
+      if (!model || dbg.hold) return;
+      fs.facing = dbg.facing; fs.y = dbg.y0; fs.vx = dbg.vx; fs.vy = dbg.vy;
 
       // Every few seconds, show a move from start to finish.
+      if (dbg.anim) {
+        def = { name: '', anim: dbg.anim as MoveDef['anim'], startup: 12, active: 8, recovery: 20, damage: 0, reach: 1, level: 'mid' };
+        fs.state = 'attack'; fs.move = 'heavy'; fs.stateTicks = dbg.tick;
+      } else
       if (dbg.slot) {
         const id = FIGHTERS[fs.fighter].id;
         def = (MOVES as Record<string, Record<string, MoveDef> | undefined> | undefined)?.[id]?.[dbg.slot];
@@ -145,7 +159,7 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
           const id = FIGHTERS[fs.fighter].id;
           def = (MOVES as Record<string, Record<string, MoveDef> | undefined> | undefined)?.[id]?.[slot];
           if (def) { fs.state = 'attack'; fs.move = slot; ticks = 0; if (slot === 'special1' || slot === 'special2') model.flare(1); }
-          showT = 3.5;
+          showT = 2.2;
         }
       } else {
         ticks += dt * 60;
@@ -153,7 +167,11 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
         const len = def ? def.startup + def.active + def.recovery : 0;
         if (!def || ticks > len + 6) { fs.state = 'idle'; fs.move = null; fs.stateTicks = 0; def = undefined; }
       }
-      model.update(fs, def, 0, 0, 0, dt, clock, false);
+      // Moves that leave the floor in a fight leave the plinth here too.
+      const up = fs.state === 'attack' && def ? airborne(def, fs.stateTicks) : 0;
+      if (up > 0) fs.y = up;
+      const lift = fs.y;
+      model.update(fs, def, 0, lift, 0, dt, clock, false);
     },
     dispose() {
       stage.removeEventListener('pointerdown', down);

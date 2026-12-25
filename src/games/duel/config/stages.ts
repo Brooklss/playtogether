@@ -9,8 +9,8 @@ export interface StageInfo {
 }
 
 export const STAGE_LIST: StageInfo[] = [
-  { name: 'Foundry Yard', blurb: 'Bells cooling in sand pits under a smoky evening sky.' },
-  { name: 'Festival Rooftops', blurb: 'Tiled roofs strung with lanterns and ribbon kites.' },
-  { name: 'Glassworks', blurb: 'Glowing furnaces and racks of coloured glass.' },
-  { name: 'Crown Hall', blurb: 'The old throne room, cracked crown on its plinth.' },
+  { name: 'Halden Rooftops', blurb: 'A wet roof between the towers. Trains pass, an airship watches, and the storm is on its way.' },
+  { name: 'Broken Avenue', blurb: 'Downtown at dusk, still burning. Something very large is walking behind the skyline.' },
+  { name: 'Reactor Core', blurb: 'A live containment column, three spinning rings, and an alarm nobody has turned off in time yet.' },
+  { name: 'Crown Hall', blurb: 'The arena of the Crown Circuit, full to the last seat, and every one of them is watching you.' },
 ];

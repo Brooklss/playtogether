@@ -29,7 +29,7 @@
 import type { GameContext, GameInstance, PlayerInfo } from '../../platform/types';
 import { BinReader, BinWriter, toBytes } from '../../platform/net/codec';
 import { FIGHTERS, unpackPick } from './config/fighters';
-import { NO_INPUT, packInput, unpackInput, type CpuMemory, type DuelEvent, type DuelState, type FighterInput } from './sim/types';
+import { NO_INPUT, packInput, unpackInput, type CpuMemory, type DuelEvent, type DuelState, type FighterInput, type ProjectileKind } from './sim/types';
 import { DuelSim } from './sim/duel';
 import { cpuInput, newCpuMemory } from './sim/ai';
 import { MOVES } from './sim/moves';
@@ -230,10 +230,10 @@ export class DuelGame implements GameInstance {
     this.updateCtrl();
 
     const colors = this.sideColors();
-    const key = `${plan.fighters}|${plan.outfits}|${plan.stage}|${colors}`;
+    const key = `${plan.fighters}|${plan.outfits}|${plan.stage}|${colors}|${plan.roundsToWin}`;
     if (!this.view || key !== this.viewKey) {
       this.view?.dispose();
-      this.view = new DuelView(this.ctx.render, { fighters: plan.fighters, outfits: plan.outfits, colors, stage: plan.stage });
+      this.view = new DuelView(this.ctx.render, { fighters: plan.fighters, outfits: plan.outfits, colors, stage: plan.stage, roundsToWin: plan.roundsToWin });
       this.viewKey = key;
     }
     this.hud.hidePanel();
@@ -478,13 +478,23 @@ export class DuelGame implements GameInstance {
     switch (e.type) {
       case 'hit':
         if (e.blocked) a.sfx('duelBlock', 0.7);
-        else a.sfx(e.heavy ? 'duelHeavy' : 'duelLight', Math.min(1, 0.55 + e.damage / 250), e.projectile ? 1.15 : 1);
+        else {
+          const id = FIGHTERS[this.plan.fighters[e.by]]?.id, blade = id === 'zephyra' || id === 'foldwalker';
+          if (e.projectile && id === 'helia') a.sfx('duelBeamHit', 0.75);
+          else a.sfx(blade ? 'duelBlade' : e.heavy ? 'duelHeavy' : 'duelLight', Math.min(1, 0.55 + e.damage / 250), e.projectile ? 1.15 : 1);
+          if (blade && e.heavy) a.sfx('duelHeavy', 0.5);
+          // The tether's bite: the reel starts pulling.
+          if (e.projectile && id === 'tessel' && this.sim.state.fighters[1 - e.by].state === 'pulled') a.sfx('duelReel', 0.8);
+        }
         break;
       case 'swing': a.sfx('duelWhoosh', 0.6, /heavy/i.test(e.slot) ? 0.75 : 1.1); break;
       case 'special': a.sfx('duelSpecial', 0.7); break;
       case 'crownArt': a.sfx('duelCrown', 0.9); break;
       case 'throw': a.sfx('duelThrow', 0.8); break;
-      case 'projectile': a.sfx('duelShot', 0.6); break;
+      case 'projectile': { const s = SHOT_SFX[e.kind]; a.sfx(s[0], s[1], 0.95 + ((e.x * 7919) % 1 + 1) % 1 * 0.1); break; }
+      case 'impact': { const s = IMPACT_SFX[e.kind]; if (s) a.sfx(s[0], s[1]); break; }
+      case 'wallBounce': a.sfx('duelWall', 0.9); break;
+      case 'groundBounce': a.sfx('duelGround', 0.85); break;
       case 'jump': a.sfx('jump', 0.25); break;
       case 'land': a.sfx('land', 0.3); break;
       case 'dash': a.sfx('dash', 0.35); break;
@@ -739,6 +749,15 @@ export class DuelGame implements GameInstance {
   }
 }
 
+/** What each projectile sounds like when it is made, and when it breaks: recipe name and loudness. */
+const SHOT_SFX: Record<ProjectileKind, [string, number]> = {
+  boulder: ['duelBoulderFall', 0.8], spike: ['duelSpike', 0.6], knife: ['duelKnife', 0.75], beam: ['duelBeam', 0.8], tether: ['duelTether', 0.8],
+  swarm: ['duelTiles', 0.7], hive: ['duelTiles', 1], blast: ['duelCannon', 0.75], rocket: ['duelRocket', 0.55],
+};
+const IMPACT_SFX: Partial<Record<ProjectileKind, [string, number]>> = {
+  boulder: ['duelBoulder', 0.9], spike: ['duelCrumble', 0.35], knife: ['duelTing', 0.6], blast: ['duelBlast', 0.4], rocket: ['duelBlast', 0.65],
+};
+
 /** Stable key of an event, for de-duplication after re-simulation. */
 function eventKey(e: DuelEvent): string {
   switch (e.type) {
@@ -748,7 +767,8 @@ function eventKey(e: DuelEvent): string {
     case 'crownArt': return `ca${e.by}`;
     case 'throw': return `th${e.by}`;
     case 'projectile': return `pr${e.owner}${e.kind}`;
-    case 'jump': case 'land': case 'dash': case 'knockdown': return `${e.type}${e.who}`;
+    case 'jump': case 'land': case 'dash': case 'knockdown': case 'wallBounce': case 'groundBounce': return `${e.type}${e.who}`;
+    case 'impact': return `im${e.kind}`;
     case 'round': return `round${e.n}`;
     case 'ko': return `ko${e.loser}`;
     case 'roundEnd': case 'matchEnd': return `${e.type}${e.winner}`;

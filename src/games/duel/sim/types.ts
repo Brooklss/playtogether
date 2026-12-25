@@ -56,8 +56,15 @@ export function unpackInput(b: number): FighterInput {
  *  throw      grab and hurl                   airkick    kick while jumping
  *  dive       steep feet-first dive           flurry     many fast hits
  *  vanish     duck away and reappear          crown      wind-up of a Crown Art
+ *  slash      fast cut with a blade           stab       two-handed spear thrust
+ *  toss       overarm throw (a knife)         eyebeam    braced, head forward, firing from the eyes
+ *  tether     arm out firing a line, then hauling it in
+ *  summon     arm raised, calling something down from the sky
+ *  blast      open palm thrust forward        rise       shooting straight up, fist first
+ *  salvo      hunched, firing from the back
  */
-export type AnimId = 'jab' | 'strike' | 'kick' | 'sweep' | 'uppercut' | 'overhead' | 'lunge' | 'spin' | 'slam' | 'cast' | 'throw' | 'airkick' | 'dive' | 'flurry' | 'vanish' | 'crown';
+export type AnimId = 'jab' | 'strike' | 'kick' | 'sweep' | 'uppercut' | 'overhead' | 'lunge' | 'spin' | 'slam' | 'cast' | 'throw' | 'airkick' | 'dive' | 'flurry' | 'vanish' | 'crown'
+  | 'slash' | 'stab' | 'toss' | 'eyebeam' | 'tether' | 'summon' | 'blast' | 'rise' | 'salvo';
 
 /** Which move a fighter is doing. Every fighter has all of them. */
 export type MoveSlot = 'light' | 'heavy' | 'crouchLight' | 'crouchHeavy' | 'airLight' | 'airHeavy' | 'throw' | 'special1' | 'special2' | 'crownArt';
@@ -99,6 +106,9 @@ export type FighterStateName =
   | 'down'       // lying on the floor
   | 'getup'
   | 'thrown'     // held by the rival's throw
+  | 'hover'      // hanging in the air (heroes that fly)
+  | 'pulled'     // being hauled in by a tether
+  | 'wallBounce' // thrown back off the edge of the stage, open to one more hit
   | 'ko' | 'win';
 
 export interface FighterState {
@@ -127,13 +137,15 @@ export interface FighterState {
 }
 
 export type ProjectileKind =
-  | 'ring'    // Ironroot: a shockwave running along the ground
-  | 'orb'     // Helia: a slow orb of light
-  | 'glass'   // Helia: one segment of the Daybreak beam
+  | 'boulder' // Ironroot: a rock falling from the sky (its shadow shows where)
+  | 'spike'   // Ironroot: a stone spike bursting from the floor
+  | 'knife'   // Zephyra: a thrown dagger
+  | 'beam'    // Helia: a beam from her eyes; `x, y` is where it starts, `size` how far it reaches
+  | 'tether'  // Tessel: the tip of her line; it runs back to her wrist
   | 'swarm'   // Tessel: drone tiles that follow
-  | 'smoke'   // Tessel: a cloud of tiles that lingers
   | 'hive'    // Tessel: the wide wall of tiles of Full Mosaic
-  | 'case';   // Ramjack: a spinning charge thrown in an arc
+  | 'blast'   // Ramjack: a bolt from his palm
+  | 'rocket'; // Ramjack: a rocket from his back, arcing down
 
 export interface Projectile {
   /** Unique within a round, so the view can keep its mesh. */
@@ -147,6 +159,12 @@ export interface Projectile {
   vy: number;
   /** Ticks it has existed. */
   ticks: number;
+  /**
+   * Kind-specific length in metres: how far a beam reaches from `x` (along
+   * `vx`'s sign, or downward at an angle when `vy` is not 0), how tall a
+   * spike has grown. 0 for everything else.
+   */
+  size: number;
 }
 
 export type DuelPhase =
@@ -186,6 +204,10 @@ export type DuelEvent =
   | { type: 'throw'; by: 0 | 1 }
   | { type: 'projectile'; owner: 0 | 1; kind: ProjectileKind; x: number; y: number }
   | { type: 'jump' | 'land' | 'dash' | 'knockdown'; who: 0 | 1; x: number }
+  /** A fighter slammed into the edge of the stage, or was driven into the floor and bounced. */
+  | { type: 'wallBounce' | 'groundBounce'; who: 0 | 1; x: number; y: number }
+  /** A projectile hit the floor or the wall and broke (boulder, spike, rocket, knife). */
+  | { type: 'impact'; kind: ProjectileKind; x: number; y: number }
   | { type: 'round'; n: number }
   | { type: 'fight' }
   | { type: 'ko'; loser: 0 | 1 }
@@ -234,6 +256,8 @@ export interface DuelViewOptions {
   colors: [string, string];
   /** Which stage to build (index into STAGES exported by `view/stage.ts`). */
   stage: number;
+  /** Rounds needed to win the match, so the stage knows the deciding round (default 2). */
+  roundsToWin?: number;
 }
 
 /**
