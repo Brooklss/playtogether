@@ -23,6 +23,8 @@ A client downloads roughly **12–20 KB/s**. A full 8-player room costs the host
 
 * **Client prediction:** your own car reacts immediately on screen. When the host's snapshot arrives, your browser replays unacknowledged inputs and smoothly blends away any small difference. Press **F3** to see average prediction error and connection path (`direct` or `relay`).
 * **Adaptive interpolation:** rival cars are drawn slightly in the past (100–320 ms, adapting automatically to packet jitter) between snapshots so they glide smoothly even over uneven mobile connections.
+* **Kindred Skies:** everyone moves their own hero; what you do to the world (freeze, levers, plates, cracked floors, shards) counts at once on your screen and the host confirms it (`src/games/skies/net/sync.ts`). Snapshots carry their time, so late packets don't shake platforms or the boss.
+* **Fastest relay:** while two players are on the relays, the fastest relay for that pair is measured and used.
 * **Background tabs:** browsers throttle timers and pause `requestAnimationFrame` in hidden tabs. A tiny Web Worker ticker (`src/platform/net/steadyTimer.ts` and `src/platform/app.ts`) keeps both simulation and networking alive if the host switches tabs.
 
 ## Cheating

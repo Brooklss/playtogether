@@ -24,6 +24,8 @@ export type Name = SoundName | Reaction;
 /** Takes by name; a place's own under `place/name`. Kept for the session, except that only two places are. */
 const bank = new Map<string, AudioBuffer[]>();
 const asked = new Set<string>(), done = new Set<string>();
+/** How long to wait after a worker failed before making another. */
+const RETRY_MS = 20000;
 const places: Place[] = [];
 
 const toBuffer = (channels: Float32Array[], rate: number) => {
@@ -40,8 +42,9 @@ function ask(key: string, a: FoleyAsk, into: (name: string) => string) {
     if (asked.has(key)) bank.set(into(data.name), data.takes.map((t) => toBuffer(t, data.rate ?? RATE)));
     if (data.last) { done.add(key); w.terminate(); }
   };
-  // Without them the fight is silent, not broken; the next match tries again.
-  w.onerror = (e) => { console.warn('[audio] fight sounds', e.message); asked.delete(key); w.terminate(); };
+  // Without them the fight is silent, not broken. Callers ask again every frame, so wait before
+  // another try: a missing file (the site was republished) or a dropped connection must not start a worker per frame.
+  w.onerror = (e) => { console.warn('[audio] fight sounds', e.message); w.terminate(); setTimeout(() => asked.delete(key), RETRY_MS); };
   w.postMessage(a);
 }
 

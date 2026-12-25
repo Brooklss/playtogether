@@ -601,6 +601,29 @@ export class App {
     this.tick(now, true);
   };
 
+  /**
+   * Stepping for a game that draws the newest step as it is (`GameModule.steadySteps`).
+   * A 60 Hz screen never calls us exactly FIXED_DT apart, so whole steps of saved-up time give
+   * one frame no step and the next two, every few seconds: a stutter such a game cannot hide.
+   * When a frame is close to a whole number of steps long (60 Hz, 30 Hz), take exactly that many
+   * and let the leftover drift by up to half a step early or a whole step late before correcting.
+   * At any other rate (75, 90, 120, 144 Hz) the plain rule is already as even as it can be.
+   */
+  private steadySteps(game: GameInstance, dt: number) {
+    const ratio = dt / FIXED_DT, whole = Math.round(ratio);
+    let steps: number;
+    if (whole >= 1 && Math.abs(ratio - whole) < 0.12) {
+      steps = whole;
+      const left = this.acc - steps * FIXED_DT;
+      if (left >= FIXED_DT) steps += Math.floor(left / FIXED_DT);
+      else if (left < -0.5 * FIXED_DT) steps--;
+    } else steps = Math.max(0, Math.floor(this.acc / FIXED_DT));
+    const slow = steps > 8;
+    if (slow) steps = 8;
+    for (let i = 0; i < steps; i++) game.update(FIXED_DT);
+    this.acc = slow ? 0 : this.acc - steps * FIXED_DT; // too slow: drop time instead of spiralling
+  }
+
   /** One loop iteration. `draw` is false for background ticks (tab hidden). */
   private tick(now: number, draw: boolean) {
     const began = performance.now();
@@ -613,18 +636,16 @@ export class App {
       // Read Esc directly: input.consume() returns false while the menu disables input.
       if (this.input.enabled ? this.input.consume('pause') : this.consumePauseWhileDisabled()) this.togglePause();
       this.acc += dt;
-      // A 60 Hz screen never calls us exactly FIXED_DT apart. Stepping only on whole steps of
-      // saved-up time then gives one frame no step and the next two, every few seconds: a stutter.
-      // So take the steps this frame's length rounds to, and let the leftover drift by up to
-      // half a step early or a whole step late before correcting it. Real time is still followed.
-      let steps = Math.round(dt / FIXED_DT);
-      const left = this.acc - steps * FIXED_DT;
-      if (left >= FIXED_DT) steps += Math.floor(left / FIXED_DT);
-      else if (left < -0.5 * FIXED_DT) steps--;
-      const slow = steps > 8;
-      if (slow) steps = 8;
-      for (let i = 0; i < steps; i++) game.update(FIXED_DT);
-      this.acc = slow ? 0 : this.acc - steps * FIXED_DT; // too slow: drop time instead of spiralling
+      if (this.gameModule?.steadySteps) this.steadySteps(game, dt);
+      else {
+        let steps = 0;
+        while (this.acc >= FIXED_DT && steps < 8) {
+          game.update(FIXED_DT);
+          this.acc -= FIXED_DT;
+          steps++;
+        }
+        if (steps === 8) this.acc = 0; // too slow: drop time instead of spiralling
+      }
       // Host: broadcast snapshots at the game's state rate.
       const s = this.session;
       const rate = this.gameModule?.stateRate ?? 0;

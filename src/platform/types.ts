@@ -90,6 +90,12 @@ export interface GameModule {
    * match alone with these options on top of the defaults, without stopping in the lobby.
    */
   training?: { label?: string; options: GameOptions };
+  /**
+   * Set by a game that draws its newest simulation step as it is and ignores the `alpha` given
+   * to `render`: the platform then steps it evenly on 60 Hz screens (see `App.steadySteps`).
+   * Games that blend between steps with `alpha` leave it unset.
+   */
+  steadySteps?: boolean;
   /** How often (Hz) the host broadcasts `serializeState()`; 0 = game handles sync itself. */
   stateRate: number;
   load(): Promise<GameFactory>;

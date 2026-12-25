@@ -8,11 +8,12 @@
  *  - solo:    one player swaps between both heroes.
  */
 import * as THREE from 'three';
-import type { GameContext, GameInstance, PlayerInfo } from '../../platform/types';
+import { FIXED_DT, type GameContext, type GameInstance, type PlayerInfo } from '../../platform/types';
 import { BinReader, BinWriter, toBytes } from '../../platform/net/codec';
 import { CHAPTER1 } from './sim/chapter1';
 import { Hero, NO_INPUT, type HeroEvent, type HeroInput } from './sim/hero';
-import { World, inBox, onPad, type BossPhase, type HeroPose } from './sim/world';
+import { BossRT, World, inBox, onPad, type BossPhase, type HeroPose } from './sim/world';
+import { Guesses, LateMeter, PartnerTrack, toLocal } from './net/sync';
 import type { HeroId } from './sim/types';
 import { HeroView, HERO_COLORS, type HeroLook } from './view/heroes';
 import { LevelView } from './view/level';
@@ -27,13 +28,14 @@ const MODES: Mode[] = ['choose', 'solo', 'couch', 'online'];
 const PHASES: BossPhase[] = ['idle', 'sweep', 'slam', 'hurt', 'down'];
 const SEND_RATE = 1 / 30;
 
-interface Remote { buf: { t: number; s: HeroLook }[]; last: HeroLook | null; pulse: number; pound: number }
+interface Remote { track: PartnerTrack; pulse: number; pound: number }
 
 export class SkiesGame implements GameInstance {
   private scene = new THREE.Scene();
   private world = new World(CHAPTER1);
   private heroes: [Hero, Hero] = [new Hero(0), new Hero(1)];
-  private prev: { x: number; y: number; z: number }[] = [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }];
+  /** Heroes one step ahead, for pictures between two steps. */
+  private ahead: [Hero, Hero] = [new Hero(0), new Hero(1)];
   private heroViews!: [HeroView, HeroView];
   private level!: LevelView;
   private bossView: BossView | null = null;
@@ -52,6 +54,11 @@ export class SkiesGame implements GameInstance {
   private remote = new Map<HeroId, Remote>();
   private sendAcc = 0;
   private seq = { pulse: 0, pound: 0 };
+  /** Joined player: what I did that the host has not confirmed yet. */
+  private guesses = new Guesses(this.world);
+  private stateMeter = new LateMeter();
+  /** Host: last deed of the other player that is in the world now, and the last one received. */
+  private deeds = { told: 0, got: 0 };
   private zonesDone = new Set<number>();
   private falls = 0;
   private endShown = false;
@@ -104,13 +111,13 @@ export class SkiesGame implements GameInstance {
     this.spawnAll();
 
     net.on('hs', (data: unknown, from: string) => this.onHeroState(data, from));
-    net.on('act', (d: { t: string; x: number; y: number; z: number; g?: number; id?: string }, from: string) => {
-      if (!net.isHost() || !d) return;
-      const hero = this.owners[0] === from ? this.heroes[0] : this.heroes[1];
-      if (d.t === 'freeze') this.world.freezeAt(+d.x, +d.y, +d.z);
+    net.on('act', (d: { t: string; x: number; y: number; z: number; g?: number; id?: string; n?: number; b?: unknown; a?: unknown; i?: number }, from: string) => {
+      if (!net.isHost() || !d || !this.owners.includes(from)) return;
+      if (d.t === 'freeze') { if (d.b) this.world.freezeSeen(d.b, d.a); else this.world.freezeAt(+d.x, +d.y, +d.z); }
       else if (d.t === 'pound') this.doPound(+d.x, +d.y, +d.z, Number(d.g ?? -1));
       else if (d.t === 'lever' && typeof d.id === 'string') this.world.toggleLever(d.id);
-      void hero;
+      else if (d.t === 'shard') this.giveShard(Number(d.i), from);
+      this.deeds.got = Number(d.n) || this.deeds.got;
     });
     net.on('launch', (d: { h: number; p: number }) => {
       const h = this.heroes[d?.h === 1 ? 1 : 0];
@@ -132,7 +139,6 @@ export class SkiesGame implements GameInstance {
     const cp = this.world.level.checkpoints[this.world.checkpoint];
     for (const h of this.heroes) {
       h.place(cp.spawn[h.id], cp.yaw);
-      this.prev[h.id] = { x: h.x, y: h.y, z: h.z };
     }
     for (const c of this.cams) c.snap(cp.yaw);
   }
@@ -206,6 +212,8 @@ export class SkiesGame implements GameInstance {
   update(dt: number) {
     if (this.disposed) return;
     const net = this.ctx.net;
+    // Now, not when drawing: what you press counts in this very picture.
+    this.readControls(0);
     this.world.advance(dt);
     if (this.mode === 'choose') return;
 
@@ -220,17 +228,13 @@ export class SkiesGame implements GameInstance {
     const poses: HeroPose[] = [];
     for (const h of this.heroes) {
       if (!this.isLocal(h.id)) {
-        const r = this.remote.get(h.id)?.last;
+        const r = this.remote.get(h.id)?.track.last;
         if (r) poses.push({ id: h.id, x: r.x, y: r.y, z: r.z, alive: !r.dead });
         continue;
       }
       const inp = this.heroInput(h.id);
-      this.prev[h.id] = { x: h.x, y: h.y, z: h.z };
       h.plane = this.sideZone(h.x, h.y, h.z)?.z ?? null;
-      h.step(dt, inp, this.world, () => {
-        const cp = this.world.level.checkpoints[this.world.checkpoint];
-        return { p: cp.spawn[h.id], yaw: cp.yaw };
-      });
+      h.step(dt, inp, this.world, () => this.spawnOf(h.id));
       this.handleHeroEvents(h);
       poses.push({ id: h.id, x: h.x, y: h.y, z: h.z, alive: h.alive });
     }
@@ -247,10 +251,16 @@ export class SkiesGame implements GameInstance {
 
     if (net.isHost()) {
       this.world.rules(dt, poses);
-      this.handleWorldEvents();
+      this.deeds.told = this.deeds.got;
     } else {
-      this.world.events.length = 0;
+      const now = performance.now(), me = poses.find((p) => p.id === this.myHero());
+      this.world.bossRules(dt, []);
+      if (me) {
+        this.guesses.stand(me, now, net.ping());
+        for (const s of this.guesses.touch(me, now)) net.sendToHost('act', { t: 'shard', ...s });
+      }
     }
+    this.handleWorldEvents();
     this.watchChanges();
 
     // Online: share my hero.
@@ -276,6 +286,29 @@ export class SkiesGame implements GameInstance {
       dashPressed: this.takePressed(slot, 'd'),
       abilityPressed: this.takePressed(slot, 'a'),
     };
+  }
+
+  private spawnOf(id: HeroId) {
+    const cp = this.world.level.checkpoints[this.world.checkpoint];
+    return { p: cp.spawn[id], yaw: cp.yaw };
+  }
+
+  /** Read keys, pads and touch; presses are remembered until a step uses them. */
+  private readControls(dt: number) {
+    const slots = this.mode === 'couch' ? (['p1', 'p2'] as const) : (['solo'] as const);
+    slots.forEach((slot, i) => {
+      const c = this.input.read(slot, dt, i === 0);
+      this.controls[i] = c;
+      const p = this.pending[i];
+      p.j ||= c.jumpPressed; p.d ||= c.dashPressed; p.a ||= c.abilityPressed; p.s ||= c.swapPressed;
+      this.cams[i].turn(-c.camX, c.camY);
+    });
+  }
+
+  /** Host: the other player touched a shard on their screen. */
+  private giveShard(i: number, from: string) {
+    const s = this.world.level.shards[i], p = this.remote.get(this.owners[0] === from ? 0 : 1)?.track.last;
+    if (s && p && Math.hypot(p.x - s[0], p.y - s[1], p.z - s[2]) < 12) this.world.shards[i] = true;
   }
 
   private takePressed(slot: number, k: 'j' | 'd' | 'a' | 's') {
@@ -313,19 +346,19 @@ export class SkiesGame implements GameInstance {
           this.fx.burst(e.x, e.y + 0.2, e.z, '#f3e2c0', 14, 6, 0.4, 1.5);
           this.seq.pound = (this.seq.pound + 1) & 255;
           if (host) this.doPound(e.x, e.y, e.z, e.ground);
-          else net.sendToHost('act', { t: 'pound', x: e.x, y: e.y, z: e.z, g: e.ground });
+          else net.sendToHost('act', { t: 'pound', x: e.x, y: e.y, z: e.z, g: e.ground, n: this.guesses.pound(e.ground, performance.now()) });
           break;
         case 'freeze':
           audio.sfx('freeze', 0.7);
           this.fx.ring(e.x, e.y, e.z, '#9ff3ff', 11, 0.6, 0.25);
           this.seq.pulse = (this.seq.pulse + 1) & 255;
-          this.world.freezeAt(e.x, e.y, e.z);
-          if (!host) net.sendToHost('act', { t: 'freeze', x: e.x, y: e.y, z: e.z });
+          if (host) this.world.freezeAt(e.x, e.y, e.z);
+          else net.sendToHost('act', { t: 'freeze', x: e.x, y: e.y, z: e.z, ...this.guesses.freeze(e.x, e.y, e.z, performance.now()) });
           break;
         case 'lever':
           audio.sfx('lever', 0.6);
           if (host) this.world.toggleLever(e.id);
-          else net.sendToHost('act', { t: 'lever', id: e.id });
+          else net.sendToHost('act', { t: 'lever', id: e.id, n: this.guesses.lever(e.id, performance.now()) });
           break;
       }
     }
@@ -337,7 +370,7 @@ export class SkiesGame implements GameInstance {
     const launches = this.world.pound(x, y, z, ground);
     for (const l of launches) {
       for (const h of this.heroes) {
-        const pose = this.isLocal(h.id) ? h : this.remote.get(h.id)?.last;
+        const pose = this.isLocal(h.id) ? h : this.remote.get(h.id)?.track.last;
         if (!pose || !onPad(pose, l.target, 1.5)) continue;
         if (this.isLocal(h.id)) h.launch(l.power);
         else this.ctx.net.send('launch', { h: h.id, p: l.power }, this.owners[h.id]);
@@ -418,6 +451,7 @@ export class SkiesGame implements GameInstance {
 
   private restart() {
     this.world.reset();
+    this.guesses.clear();
     this.bossView?.dispose();
     this.bossView = this.world.boss ? new BossView(this.ctx.render, this.scene, this.world.boss) : null;
     this.zonesDone.clear();
@@ -440,6 +474,10 @@ export class SkiesGame implements GameInstance {
     w.u8(h.id).f32(h.x).f32(h.y).f32(h.z).f32(h.vx).f32(h.vy).f32(h.vz).f32(h.yaw);
     w.u8((h.grounded ? 1 : 0) | (h.gliding ? 2 : 0) | (h.pounding > 0 ? 4 : 0) | (h.dashT > 0 ? 8 : 0) | (!h.alive ? 16 : 0));
     w.u8(Math.round(h.landT * 100)).u8(this.seq.pulse).u8(this.seq.pound);
+    // When this was, and where on the moving platform.
+    const on = h.ground?.moving ? h.ground : null, l = on ? toLocal(on, h) : null;
+    w.u32(performance.now()).u16(on ? on.index + 1 : 0);
+    if (l) w.f32(l.x).f32(l.y).f32(l.z);
     return w.finish();
   }
 
@@ -454,9 +492,12 @@ export class SkiesGame implements GameInstance {
     look.grounded = !!(f & 1); look.gliding = !!(f & 2); look.pounding = !!(f & 4); look.dashing = !!(f & 8); look.dead = !!(f & 16);
     look.landT = r.u8() / 100;
     const pulse = r.u8(), pound = r.u8();
+    const now = performance.now(), timed = r.remaining >= 6;
+    const t = timed ? r.u32() : now, on = (timed && this.world.bodies[r.u16() - 1]) || null;
+    const local = on && r.remaining >= 12 ? { x: r.f32(), y: r.f32(), z: r.f32() } : null;
     let rem = this.remote.get(id);
     if (!rem) {
-      rem = { buf: [], last: null, pulse, pound };
+      rem = { track: new PartnerTrack(), pulse, pound };
       this.remote.set(id, rem);
     }
     if (pulse !== rem.pulse) {
@@ -469,9 +510,7 @@ export class SkiesGame implements GameInstance {
     }
     rem.pulse = pulse;
     rem.pound = pound;
-    rem.last = look;
-    rem.buf.push({ t: performance.now(), s: look });
-    if (rem.buf.length > 20) rem.buf.shift();
+    rem.track.push({ t, look, on, local }, now);
     // Keep the hero object roughly in sync (for checks that use it).
     const h = this.heroes[id];
     h.x = look.x; h.y = look.y; h.z = look.z;
@@ -487,11 +526,13 @@ export class SkiesGame implements GameInstance {
     out.u32(bits(w.cracks.map((b) => b.broken)));
     out.u32(bits(w.shards));
     out.u8(w.motion.length);
-    for (const b of w.motion) out.f32(b.t).f32(b.frozen);
+    for (const b of w.motion) out.f32(b.t + b.slew).f32(b.frozen);
     const boss = w.boss;
     out.u8(boss ? 1 : 0);
-    if (boss) out.u8(boss.hp).u8(PHASES.indexOf(boss.phase)).f32(boss.phaseT).f32(boss.angle).f32(boss.frozen).f32(boss.wave).u8(boss.started ? 1 : 0);
+    if (boss) out.u8(boss.hp).u8(PHASES.indexOf(boss.phase)).f32(boss.phaseT).f32(boss.angle + boss.slew).f32(boss.frozen).f32(boss.wave).u8(boss.started ? 1 : 0);
     out.u8(w.finished ? 1 : 0);
+    // When this was, and which of the other player's deeds are in it.
+    out.u32(performance.now()).u32(this.deeds.told);
     return out.finish();
   }
 
@@ -499,7 +540,11 @@ export class SkiesGame implements GameInstance {
     const bytes = toBytes(data);
     if (!bytes) return;
     const r = new BinReader(bytes);
-    const w = this.world;
+    const w = this.world, g = this.guesses, now = performance.now();
+    // The last 8 bytes come first: they say how old the rest is.
+    const tail = new BinReader(bytes.subarray(Math.max(0, bytes.length - 8)));
+    const late = Math.min(400, this.stateMeter.late(tail.u32(), now)) / 1000;
+    g.confirmed(tail.u32(), now);
     const mode = MODES[r.u8()] ?? 'online';
     const owners: [string, string] = [r.str(), r.str()];
     const ownersChanged = owners[0] !== this.owners[0] || owners[1] !== this.owners[1];
@@ -513,34 +558,37 @@ export class SkiesGame implements GameInstance {
     if (Math.abs(time - w.time) > 0.5) w.time = time;
     w.checkpoint = r.u8();
     const sig = r.u32();
-    w.signalNames.forEach((n, i) => w.signals.set(n, !!(sig & (1 << i))));
+    w.signalNames.forEach((n, i) => g.hostSignal(n, !!(sig & (1 << i))));
+    g.signalsDone(now);
     const latched = r.u32();
     w.bodies.filter((b) => b.def.door).forEach((b, i) => {
       if (latched & (1 << i)) w.latched.add(b.index);
+      else w.latched.delete(b.index);
     });
     const broken = r.u32();
-    w.cracks.forEach((b, i) => { b.broken = !!(broken & (1 << i)); });
+    w.cracks.forEach((b, i) => g.broken(b, !!(broken & (1 << i))));
     const shards = r.u32();
-    w.shards.forEach((_, i) => { w.shards[i] = !!(shards & (1 << i)); });
+    w.shards.forEach((_, i) => g.shard(i, !!(shards & (1 << i))));
     const n = r.u8();
     for (let i = 0; i < n; i++) {
       const t = r.f32(), frozen = r.f32();
       const b = w.motion[i];
-      if (!b) continue;
-      if (Math.abs(b.t - t) > 0.25) b.t = t;
-      else b.t += (t - b.t) * 0.2;
-      b.frozen = frozen;
+      if (b) g.body(b, t, frozen, late);
     }
     if (r.u8() && w.boss) {
-      const b = w.boss;
+      const b = new BossRT(w.boss.x, w.boss.y, w.boss.z, w.boss.arena);
       b.hp = r.u8();
       b.phase = PHASES[r.u8()] ?? 'sweep';
       b.phaseT = r.f32();
-      const angle = r.f32();
-      b.angle = Math.abs(angle - b.angle) > 0.5 ? angle : b.angle + (angle - b.angle) * 0.3;
+      b.angle = r.f32();
       b.frozen = r.f32();
       b.wave = r.f32();
       b.started = !!r.u8();
+      // Play it forward by as much as this packet was late, then compare.
+      const events = w.events.length;
+      for (let left = late; left > 0; left -= FIXED_DT) w.bossRules(Math.min(left, FIXED_DT), [], b);
+      w.events.length = events;
+      g.bossNews(w.boss, b);
     }
     w.finished = !!r.u8();
   }
@@ -548,6 +596,8 @@ export class SkiesGame implements GameInstance {
   onPlayerJoin(p: PlayerInfo) {
     const net = this.ctx.net;
     if (!net.isHost() || p.id === net.selfId) return;
+    this.deeds.told = this.deeds.got = 0;
+    this.remote.clear();
     if (this.mode !== 'online') {
       this.ctx.toast(`${p.name} joined! They play ${this.active === 0 ? 'Wren' : 'Rook'}.`);
       const self = net.selfId;
@@ -566,7 +616,11 @@ export class SkiesGame implements GameInstance {
   }
 
   onHostChanged() {
-    if (this.ctx.net.isHost()) this.toSolo('Your partner left. You can swap between both heroes now (Tab / Q).');
+    if (!this.ctx.net.isHost()) return;
+    // I run the rules now: levers stay the way they were.
+    for (const l of this.world.level.levers) this.world.levers.set(l.id, !!this.world.signals.get(l.signal));
+    this.guesses.clear();
+    this.toSolo('Your partner left. You can swap between both heroes now (Tab / Q).');
   }
 
   private toSolo(msg: string) {
@@ -583,16 +637,8 @@ export class SkiesGame implements GameInstance {
   render(frameDt: number, alpha: number) {
     if (this.disposed) return;
     const dt = Math.min(0.1, frameDt);
-    // Read controls once per frame; remember presses for the next sim step.
-    const slots = this.mode === 'couch' ? (['p1', 'p2'] as const) : (['solo'] as const);
-    slots.forEach((slot, i) => {
-      const c = this.input.read(slot, dt, i === 0);
-      this.controls[i] = c;
-      const p = this.pending[i];
-      p.j ||= c.jumpPressed; p.d ||= c.dashPressed; p.a ||= c.abilityPressed; p.s ||= c.swapPressed;
-      const cam = this.cams[i];
-      cam.turn(-c.camX, c.camY);
-    });
+    // Turning the camera; presses are kept for the next step.
+    this.readControls(dt);
     if (this.mode === 'solo' && this.views[0] !== this.active) this.views = [this.active];
 
     // Heroes.
@@ -600,15 +646,14 @@ export class SkiesGame implements GameInstance {
     for (const h of this.heroes) {
       let look: HeroLook;
       if (this.isLocal(h.id)) {
-        const pr = this.prev[h.id];
+        const n = this.nextStep(h, alpha), k = n === h ? 0 : alpha;
         look = {
-          x: pr.x + (h.x - pr.x) * alpha, y: pr.y + (h.y - pr.y) * alpha, z: pr.z + (h.z - pr.z) * alpha,
+          x: h.x + (n.x - h.x) * k, y: h.y + (n.y - h.y) * k, z: h.z + (n.z - h.z) * k,
           yaw: h.yaw, vx: h.vx, vy: h.vy, vz: h.vz, grounded: h.grounded, gliding: h.gliding,
           pounding: h.pounding > 0, dashing: h.dashT > 0, dead: !h.alive, landT: h.landT,
         };
-        if (Math.hypot(h.x - pr.x, h.z - pr.z) > 3) { look.x = h.x; look.y = h.y; look.z = h.z; }
       } else {
-        look = this.interpRemote(h.id, now) ?? this.lookOf(h);
+        look = this.remote.get(h.id)?.track.sample(now) ?? this.lookOf(h);
       }
       const g = groundBelow(this.world, look.x, look.y, look.z, h.spec.radius);
       this.heroViews[h.id].update(dt, look, g);
@@ -645,25 +690,19 @@ export class SkiesGame implements GameInstance {
     return { x: h.x, y: h.y, z: h.z, yaw: h.yaw, vx: 0, vy: 0, vz: 0, grounded: true, gliding: false, pounding: false, dashing: false, dead: false, landT: 0 };
   }
 
-  private interpRemote(id: HeroId, now: number): HeroLook | null {
-    const rem = this.remote.get(id);
-    if (!rem || !rem.buf.length) return null;
-    const t = now - 100;
-    const buf = rem.buf;
-    let a = buf[0], b = buf[buf.length - 1];
-    for (let i = 0; i < buf.length - 1; i++) {
-      if (buf[i].t <= t && buf[i + 1].t >= t) { a = buf[i]; b = buf[i + 1]; break; }
-    }
-    if (t >= b.t) {
-      // Extrapolate a little past the newest sample.
-      const e = Math.min(0.1, (t - b.t) / 1000);
-      return { ...b.s, x: b.s.x + b.s.vx * e, y: b.s.y + (b.s.grounded ? 0 : b.s.vy * e), z: b.s.z + b.s.vz * e };
-    }
-    const k = b.t > a.t ? (t - a.t) / (b.t - a.t) : 1;
-    let dy = b.s.yaw - a.s.yaw;
-    while (dy > Math.PI) dy -= Math.PI * 2;
-    while (dy < -Math.PI) dy += Math.PI * 2;
-    return { ...b.s, x: a.s.x + (b.s.x - a.s.x) * k, y: a.s.y + (b.s.y - a.s.y) * k, z: a.s.z + (b.s.z - a.s.z) * k, yaw: a.s.yaw + dy * k };
+  /**
+   * My hero one step from now, if the same keys stay down. Pictures between two steps lie between
+   * now and then, so nothing you do is shown late.
+   */
+  private nextStep(h: Hero, alpha: number): Hero {
+    if (alpha < 0.02 || !h.alive || this.mode === 'choose') return h;
+    const slot = this.mode === 'couch' ? h.id : 0, c = this.mode === 'solo' && h.id !== this.active ? null : this.controls[slot];
+    const [mx, mz] = c ? this.cams[slot].toWorld(c.mx, c.my) : [0, 0];
+    const a = Object.assign(this.ahead[h.id], h);
+    a.events = [];
+    a.ground = null; // platforms are drawn where they are now, so don't ride along
+    a.step(FIXED_DT, { ...NO_INPUT, mx, mz, jump: !!c?.jump }, this.world, () => this.spawnOf(h.id));
+    return a.alive && Math.hypot(a.x - h.x, a.y - h.y, a.z - h.z) < 1 ? a : h;
   }
 
   private updatePrompts() {

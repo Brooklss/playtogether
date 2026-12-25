@@ -23,6 +23,7 @@ const duel: GameModule = {
   maxPlayers: 2,
   // The host sends 30 snapshots a second; the guest predicts in between (see game.ts).
   stateRate: 30,
+  steadySteps: true,
   options: [
     { key: 'rounds', label: 'Rounds to win', type: 'number', min: 1, max: 3, default: 2 },
     { key: 'time', label: 'Round time', type: 'select', default: '99', choices: [{ value: '60', label: '60 seconds' }, { value: '99', label: '99 seconds' }] },

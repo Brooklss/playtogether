@@ -15,6 +15,8 @@ export class BodyRT {
   /** Motion clock (stops while frozen). */
   t = 0;
   frozen = 0;
+  /** Online: seconds the motion clock still has to catch up (or give back), done smoothly. */
+  slew = 0;
   /** Door progress 0..1. */
   k = 0;
   broken = false;
@@ -51,6 +53,8 @@ export class BossRT {
   phaseT = 0;
   angle = 0;
   frozen = 0;
+  /** Online: angle still to catch up, done smoothly. */
+  slew = 0;
   /** Shockwave ring radius (0 = none). */
   wave = 0;
   started = false;
@@ -112,7 +116,7 @@ export class World {
   /** Back to the start (keeps the same objects so views stay valid). */
   reset() {
     for (const b of this.bodies) {
-      b.t = 0; b.frozen = 0; b.k = 0; b.broken = false;
+      b.t = 0; b.frozen = 0; b.slew = 0; b.k = 0; b.broken = false;
     }
     for (const n of this.signalNames) this.signals.set(n, false);
     this.latched.clear();
@@ -144,6 +148,13 @@ export class World {
       const d = b.def;
       if (b.frozen > 0) b.frozen = Math.max(0, b.frozen - dt);
       else b.t += dt;
+      if (b.slew) {
+        // A frozen thing eases to where it was frozen; a running one runs up to a quarter faster or slower.
+        const most = b.frozen > 0 ? dt : dt * 0.25;
+        const d = Math.max(-most, Math.min(most, Math.abs(b.slew) < 1e-4 ? b.slew : b.slew * Math.min(1, dt * 8)));
+        b.t += d;
+        b.slew -= d;
+      }
       let [x, y, z] = d.pos;
       let yaw = d.yaw ?? 0;
       if (d.move) {
@@ -202,6 +213,27 @@ export class World {
     return n;
   }
 
+  /** Host: Wren's player froze these things on their own screen, where they saw them. */
+  freezeSeen(list: unknown, angle: unknown) {
+    for (const e of Array.isArray(list) ? list : []) {
+      const b = this.bodies[Number(e?.[0])], t = Number(e?.[1]);
+      if (!b?.def.freezable || !Number.isFinite(t)) continue;
+      b.frozen = FREEZE_TIME;
+      b.slew = Math.abs(t - b.t) < 1 ? t - b.t : 0;
+    }
+    const boss = this.boss;
+    if (boss && typeof angle === 'number' && Number.isFinite(angle) && boss.phase !== 'down' && boss.phase !== 'hurt') {
+      boss.frozen = 5;
+      if (Math.abs(angle - boss.angle) < 1.5) boss.slew = angle - boss.angle;
+    }
+  }
+
+  /** Shards not taken yet that this hero touches. */
+  shardsAt(h: HeroPose): number[] {
+    if (!h.alive) return [];
+    return this.level.shards.flatMap((s, i) => (!this.shards[i] && (h.x - s[0]) ** 2 + (h.y + 0.8 - s[1]) ** 2 + (h.z - s[2]) ** 2 < 1.6 ? [i] : []));
+  }
+
   /** Host: Rook's ground pound landed here (on body `ground`, -1 = none). */
   pound(x: number, y: number, z: number, ground: number) {
     const g = this.bodies[ground];
@@ -253,16 +285,12 @@ export class World {
       this.signals.set(k, v);
     }
     // Shards.
-    level.shards.forEach((s, i) => {
-      if (this.shards[i]) return;
-      for (const h of heroes) {
-        if (h.alive && (h.x - s[0]) ** 2 + (h.y + 0.8 - s[1]) ** 2 + (h.z - s[2]) ** 2 < 1.6) {
-          this.shards[i] = true;
-          this.events.push({ type: 'shard', index: i, hero: h.id });
-          break;
-        }
+    for (const h of heroes) {
+      for (const i of this.shardsAt(h)) {
+        this.shards[i] = true;
+        this.events.push({ type: 'shard', index: i, hero: h.id });
       }
-    });
+    }
     // Checkpoints (only forward).
     level.checkpoints.forEach((c, i) => {
       if (i <= this.checkpoint) return;
@@ -271,11 +299,17 @@ export class World {
         this.events.push({ type: 'checkpoint', index: i });
       }
     });
-    if (this.boss) this.bossRules(dt, heroes);
+    this.bossRules(dt, heroes);
   }
 
-  private bossRules(dt: number, heroes: HeroPose[]) {
-    const b = this.boss!;
+  /** The host decides; the player who joined runs the same clockwork in between (without heroes nothing new starts). */
+  bossRules(dt: number, heroes: HeroPose[], b = this.boss) {
+    if (!b) return;
+    if (b.slew) {
+      const d = b.slew * Math.min(1, dt * 6);
+      b.angle += d;
+      b.slew -= d;
+    }
     if (!b.started) {
       if (heroes.some((h) => h.alive && Math.hypot(h.x - b.x, h.z - b.z) < b.arena - 2 && h.y > b.y - 1)) {
         b.started = true;

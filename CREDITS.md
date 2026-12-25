@@ -53,6 +53,10 @@ Vite (MIT), TypeScript (Apache-2.0), Vitest (MIT), `@gltf-transform/*` (MIT), `d
 * **Universal Animation Library** and **Universal Animation Library 2** (Standard versions) by Quaternius, CC0 1.0 (public domain), from <https://quaternius.itch.io/universal-animation-library> and <https://quaternius.itch.io/universal-animation-library-2>. Fight animation for the Crownbreakers heroes: walking, strikes, hit reactions, falls and get-ups. Sources in `assets-src/duel/pack`, packed into `public/duel/clips` by `scripts/build-duel-clips.mjs`.
 * **Poly Haven** surfaces and lighting maps, CC0 1.0 (public domain), from <https://polyhaven.com>. Lighting: `rooftop_night`, `hansaplatz`, `autoshop_01`, `studio_small_08`. Surfaces: `concrete_floor_worn_001`, `painted_concrete`, `worn_asphalt`, `metal_plate`, `rusty_metal_02`, `factory_wall`, `red_brick_03`, `dirty_carpet`. The real-life look of the Crownbreakers stages and suits. Sources in `assets-src/duel/pack/polyhaven`, shrunk into `public/duel/tex` and `public/duel/env` by `scripts/build-duel-surfaces.mjs`.
 
+## Menu backdrops
+
+* The arena and tunnel backdrops and the brushed-metal and leather surfaces of the menus (`src/platform/ui/assets/*.webp`) were made for this project: rendered and generated in code, with no third-party source.
+
 ## Fonts
 
 * **Barlow** and **Barlow Condensed** by Jeremy Tribby — SIL Open Font License 1.1. Bundled through the `@fontsource/barlow` and `@fontsource/barlow-condensed` packages (latin subset), served from this site.

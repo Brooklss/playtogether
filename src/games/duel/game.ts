@@ -1177,6 +1177,9 @@ export class DuelGame implements GameInstance {
     this.input.dispose();
     this.view?.dispose();
     this.view = null;
+    // The select screen and the stages set a film look and an exposure: the next game must not inherit them.
+    this.ctx.render.finish = null;
+    this.ctx.render.renderer.toneMappingExposure = 1;
     this.hud?.dispose();
     this.ctx.input.setTouchLayout(null);
     this.pendingEvents = [];
