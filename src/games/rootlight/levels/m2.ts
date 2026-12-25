@@ -65,7 +65,7 @@ export const M2: MissionDef = {
 [...4.t...............2..5.%%===================
 ################################################
 ################################################`,
-          solve: 'F@4 FcR B5 Kw B5 BxRU B2 BxRU B3 F3 G',
+          solve: 'F@4 FcR B5 Kw B2 B5 BxRU B2 BxRU B3 F3 G',
         },
         {
           hint: 'The lever on the bottom moves the water. Mind the thorns when the water is high.',

@@ -81,12 +81,14 @@ Solo: same as Player 1, plus **Tab** to swap heroes. Gamepads and phone touch co
 |---|---|---|
 | Move, climb, aim | WASD | Arrows |
 | Jump | Space | Enter |
-| Bow (hold, aim, let go) / sword | F | . |
+| Bow (hold, aim, let go) / sword | F or mouse | . |
 | Vine / dash | Left Shift or G | Right Shift |
 | Wake a plant / leave the spark | E | / |
 | Call the other | C | , |
 
 Alone or online: WASD or arrows, J or the left mouse button for the weapon, and **Q** to swap heroes when alone. Hold **R** to start the room again. Gamepads and phone touch controls work too.
+
+Aiming: with the mouse, hold the button and point; the dots show where the arrow will fly. With keys, hold the weapon key and steer. On a gamepad, use the right stick. On a phone, hold **Bow** and pull. Burr can keep walking while aiming with the mouse, the right stick or a finger. The sword also cuts where the mouse points.
 
 **Graphics:** ⚙ Settings → Quality. *Auto* picks a preset for your GPU and smoothly lowers resolution or preset if the frame rate drops.
 

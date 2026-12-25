@@ -4,8 +4,9 @@
  * Filo: three cuts in a row, a cut upwards, a stab downwards that bounces off
  * whatever it hits, and (hold the key, spark needed) a wave of light. His sword
  * throws ink balls back and cuts brambles and ropes.
- * Burr: hold to pull the bow, aim with the direction keys, let go. A full pull
- * ties the feet of what it hits. Arrows that fly through a flame burn: they
+ * Burr: hold to pull the bow, aim (freely with mouse, stick or finger while
+ * walking, in eight directions with the keys), let go. Shots that nearly point
+ * at something bend towards it. A full pull ties the feet of what it hits. Arrows that fly through a flame burn: they
  * light torches and set brambles on fire. In soft bark they stay stuck and can
  * be stood on.
  * Together: hits fill the bond. Side by side, a call sets it free.
@@ -13,13 +14,13 @@
  * Same rule as everywhere in sim/: only + - * / and sqrt, so it is exactly the
  * same on every computer.
  */
-import { BURR, DT, FILO, JUMP, T, type EntDef } from './defs';
+import { AIM, AIM_AT, BURR, DIRS, DT, FILO, JUMP, T, TEMPO as Q, type EntDef } from './defs';
 import type { Hero } from './hero';
 import type { StateIO } from './state';
 import type { World } from './world';
 
 type FoeDef = Extract<EntDef, { t: 'foe' }>;
-export interface Foe { def: FoeDef; sig: number; /** Risen already? */ here: boolean; when: number[][] | null; x0: number; y0: number; x: number; y: number; vx: number; vy: number; dir: number; hp: number; state: number; t: number; stun: number; root: number; hit: number; turn: number }
+export interface Foe { def: FoeDef; sig: number; /** Risen already? */ here: boolean; when: number[][] | null; x0: number; y0: number; x: number; y: number; vx: number; vy: number; dir: number; hp: number; state: number; t: number; stun: number; root: number; hit: number; turn: number; /** Frames it stands frozen by a blow, before it flies back. */ stop: number }
 /** kind 0 arrow, 1 wave of light, 2 ink. `foe` = who spat it, -1 once it belongs to the heroes. */
 export interface Shot { kind: number; x: number; y: number; vx: number; vy: number; fire: boolean; full: boolean; life: number; foe: number; struck: number }
 export interface Thicket { box: { x: number; y: number; w: number; h: number }; hp: number; hard: boolean; burn: number }
@@ -36,8 +37,8 @@ export const FOE = {
   spit: { hw: 0.48, h: 1.0, hp: 4 },
 } as const;
 /** Frames: whole move, first and last frame that cuts, when the next one may start. */
-export const CUTS: [number, number, number, number][] = [[0, 0, 0, 0], [17, 3, 9, 10], [17, 3, 9, 10], [24, 4, 11, 19], [19, 3, 10, 12], [34, 2, 34, 34], [22, 3, 9, 16]];
-export const DRAW = 24, CHARGE = 34, PERCH = 1.15, PERCH_TIME = 1200, INVUL = 78;
+export const CUTS: [number, number, number, number][] = [[0, 0, 0, 0], [15, 2, 8, 8], [15, 2, 8, 8], [22, 3, 10, 16], [17, 2, 9, 10], [34, 2, 34, 34], [20, 2, 8, 14]];
+export const DRAW = 20, CHARGE = 30, PERCH = 1.15, PERCH_TIME = 1200, INVUL = 78;
 const DIAG = 0.70710678, MAX_SHOTS = 14;
 export const BOND = 100, BURST_R = 8.5;
 
@@ -52,6 +53,8 @@ export const foeY = (f: Foe) => f.y + FOE[f.def.kind].h / 2;
 export function sword(w: World, h: Hero, inp: number, hit: boolean, held: boolean, dx: number, dy: number) {
   if (h.chainT > 0) h.chainT--;
   if (hit) h.atk = 8; else if (h.atk > 0) h.atk--;
+  // With the mouse a cut goes to where it points.
+  if (inp & AIM) { const i = ((inp >> AIM_AT) & 255) * 2; h.ax = DIRS[i]; h.ay = DIRS[i + 1]; h.free = true; } else if (hit) h.free = false;
   const lit = h.spark === 0;
   if (held && lit) { if (++h.charge === CHARGE) w.emit('drawn', h.x, h.y + 0.9, h.id); } else {
     if (h.charge >= CHARGE && lit && h.zip < 0) { start(w, h, 6, dx); shoot(w, 1, h.x + h.face * 0.9, h.y + 0.75, h.face * 16.5, 0, 38, true, true); w.emit('wave', h.x + h.face, h.y + 0.75, h.id, h.face); }
@@ -67,49 +70,77 @@ export function sword(w: World, h: Hero, inp: number, hit: boolean, held: boolea
     }
   }
   if (h.atk > 0 && h.zip < 0 && h.dash === 0 && h.freeze === 0 && (!h.act || h.actT > CUTS[h.act][3])) {
+    if (h.free) { dy = h.ay > 0.8 ? 1 : h.ay < -0.8 ? -1 : 0; dx = dy ? 0 : h.ax > 0 ? 1 : -1; }
     const next = dy > 0 ? 4 : dy < 0 && !h.ground && !h.climb ? 5 : ((h.act && h.act <= 3 ? h.act : h.chainT > 0 ? h.chain : 0) % 3) + 1;
     h.atk = 0;
     start(w, h, next, dx);
   }
-  void inp;
 }
 function start(w: World, h: Hero, act: number, dx: number) {
   h.act = act; h.actT = 0; h.struck = 0; h.climb = false;
   if (dx) h.face = dx;
-  // A small step into every cut.
-  if (h.ground && act <= 3) h.vx += h.face * (act === 3 ? 6 : 3.4);
-  if (act === 5) h.vy = Math.min(h.vy, -9);
+  // A step into every cut; whoever runs already keeps running.
+  if (h.ground && act <= 3) h.vx = h.face * Math.max(h.vx * h.face, act === 3 ? 8.5 : 5.5);
+  if (act === 5) h.vy = Math.min(h.vy, -11);
   if (act === 3 && !h.ground) h.vy = Math.max(h.vy, 1.5);
   w.emit('slash', h.x + h.face * 0.8, h.y + 0.8, h.id, act);
 }
 
-/** Burr's side: returns true while the bow is drawn (feet and climbing keys rest, they aim). */
-export function bow(w: World, h: Hero, hit: boolean, held: boolean, dx: number, dy: number): boolean {
+/** Burr's side. Returns 0 = not aiming, 1 = aiming with the direction keys, 2 = aiming freely. */
+export function bow(w: World, h: Hero, inp: number, hit: boolean, held: boolean, dx: number, dy: number): 0 | 1 | 2 {
   if (h.cool > 0) h.cool--;
   if (hit) h.atk = 9; else if (h.atk > 0) h.atk--;
   const can = !h.climb && !h.swim && h.hook < 0;
   if (held && can && (h.draw > 0 || (h.atk > 0 && h.cool === 0))) {
-    if (h.draw === 0) { h.ax = dy ? dx : dx || h.face; h.ay = dy; h.aimT = 0; h.atk = 0; }
-    else if (dx || dy) {
+    const free = (h.free = (inp & AIM) !== 0), first = h.draw === 0;
+    if (first) { h.aimT = 0; h.atk = 0; }
+    if (free) { const i = ((inp >> AIM_AT) & 255) * 2; h.ax = DIRS[i]; h.ay = DIRS[i + 1]; }
+    else if (first || dx || dy) {
       // Letting go of two keys never happens in the same moment: the diagonal waits a little.
-      const less = Math.abs(dx) + Math.abs(dy) < Math.abs(h.ax) + Math.abs(h.ay);
-      if (!less || ++h.aimT > 6) { h.ax = dx; h.ay = dy; h.aimT = 0; }
+      const less = !first && Math.abs(dx) + Math.abs(dy) < (h.ax ? 1 : 0) + (h.ay ? 1 : 0);
+      if (!less || ++h.aimT > 6) { const d = dx && dy ? DIAG : 1; h.ax = (dy ? dx : dx || h.face) * d; h.ay = dy * d; h.aimT = 0; }
     } else h.aimT = 0;
-    if (h.ax) h.face = h.ax;
+    if (Math.abs(h.ax) > 0.12) h.face = h.ax > 0 ? 1 : -1;
     if (h.draw < DRAW && ++h.draw === DRAW) w.emit('drawn', h.x + h.ax * 0.4, h.y + 0.75, h.id);
-    return true;
+    return free ? 2 : 1;
   }
   if (h.draw > 0 || (hit && can && h.cool === 0 && !held)) {
     if (can) {
-      const k = h.draw / DRAW, d = h.ax && h.ay ? DIAG : 1, v = 15 + 13 * k;
-      if (!h.ax && !h.ay) h.ax = h.face;
-      shoot(w, 0, h.x + h.ax * d * 0.45, h.y + 0.76 + h.ay * d * 0.45, h.ax * d * v, h.ay * d * v + (k < 1 && !h.ay ? 1.2 : 0), 110, false, k >= 1);
-      w.emit('shoot', h.x + h.ax * 0.5, h.y + 0.76 + h.ay * 0.5, h.id, k);
-      if (!h.ground) { h.vx -= h.ax * d * 1.6; if (h.ay < 0) h.vy = Math.max(h.vy, 4); }
+      if (!h.draw) { h.ax = h.face; h.ay = 0; h.free = false; }
+      const k = h.draw / DRAW, a = aimed(w, h);
+      shoot(w, 0, h.x + h.ax * 0.45, h.y + BOW_Y + h.ay * 0.45, a.vx, a.vy, 110, false, k >= 1);
+      w.emit('shoot', h.x + h.ax * 0.5, h.y + BOW_Y + h.ay * 0.5, h.id, k);
+      if (!h.ground) { h.vx -= h.ax * 1.6; if (h.ay < -0.3) h.vy = Math.max(h.vy, 4); }
     }
-    h.draw = 0; h.cool = 9;
+    h.draw = 0; h.cool = 7;
   }
-  return false;
+  return 0;
+}
+
+export const BOW_Y = 0.76;
+/** How fast an arrow falls. */
+export const arrowG = (full: boolean) => (full ? 5 : 15);
+/**
+ * Where an arrow let go right now would start flying to: the direction of the bow, or straight at
+ * something it nearly points at. With eight directions that help reaches further than with the mouse.
+ */
+export function aimed(w: World, h: Hero): { vx: number; vy: number; at: { x: number; y: number } | null } {
+  const k = h.draw / DRAW, v = 15 + 13 * k, g = arrowG(k >= 1), r = w.room, ox = h.x + h.ax * 0.45, oy = h.y + BOW_Y + h.ay * 0.45;
+  let best = h.free ? 0.9945 : 0.978, at: { x: number; y: number } | null = null, far = 0;
+  const look = (x: number, y: number) => {
+    const dx = x - ox, dy = y - oy, d = Math.sqrt(dx * dx + dy * dy);
+    if (d < 1.2 || d > 17) return;
+    const c = (dx * h.ax + dy * h.ay) / d;
+    if (c > best && w.clear(ox, oy, x, y)) { best = c; at = { x, y }; far = d; }
+  };
+  for (const f of r.foes) if (alive(f)) look(f.x, foeY(f));
+  for (const t of r.targets) if (!t.on) look(t.x, t.y);
+  for (const t of r.torches) if (!t.on) look(t.x, t.y);
+  const p = at as { x: number; y: number } | null;
+  if (!p) return { vx: h.ax * v, vy: h.ay * v + (k < 1 && !h.free && !h.ay ? 1.2 : 0), at: null };
+  // A little higher, for the way it falls.
+  const dx = p.x - ox, dy = p.y - oy + 0.5 * g * (far / v) * (far / v), l = Math.sqrt(dx * dx + dy * dy);
+  return { vx: (dx / l) * v, vy: (dy / l) * v, at: p };
 }
 
 export function shoot(w: World, kind: number, x: number, y: number, vx: number, vy: number, life: number, fire: boolean, full: boolean, foe = -1) {
@@ -165,7 +196,7 @@ export function unite(w: World): boolean {
 export function wound(w: World, f: Foe, dmg: number, fromX: number, sure = false): boolean {
   const i = w.room.foes.indexOf(f);
   if (f.def.kind === 'shell' && !sure && f.state !== 3 && (fromX - f.x) * f.dir > 0) { w.emit('block', f.x + f.dir * 0.6, f.y + 0.8, i); f.vx = -f.dir * 2.5; return false; }
-  f.hp = Math.max(0, f.hp - dmg); f.hit = 10; f.stun = f.def.kind === 'shell' ? 6 : 15;
+  f.hp = Math.max(0, f.hp - dmg); f.hit = 10; f.stop = dmg > 2 || !f.hp ? 5 : 3; f.stun = f.def.kind === 'shell' ? 6 : 15;
   if (f.def.kind !== 'spit') { f.vx = (f.x < fromX ? -1 : 1) * (f.def.kind === 'shell' ? 2 : 5.5); if (f.def.kind === 'blot') f.vy = 4; }
   if (f.state === 1 || f.state === 2) { f.state = 0; f.t = 0; }
   charge(w, 7);
@@ -203,10 +234,10 @@ function strike(w: World, h: Hero) {
     h.struck |= bit; if (!k.flip) { k.flip = 330; w.emit('flip', k.x, k.y + 0.4, i); } felt = true;
   });
   if (felt) {
-    h.freeze = 3;
-    if (a === 5) { h.vy = h.inp & JUMP ? 19 : 15.5; h.rising = false; h.dashReady = true; h.act = 0; h.chainT = 0; h.freeze = 2; }
+    h.freeze = a === 3 ? 5 : 3;
+    if (a === 5) { h.vy = (h.inp & JUMP ? 19 : 15.5) * Q; h.rising = false; h.dashReady = true; h.act = 0; h.chainT = 0; h.freeze = 2; }
   }
-  if (!(h.struck & (1 << 28))) for (const t of r.thickets) if (t.hp > 0 && over(t.box.x, t.box.x + t.box.w, t.box.y, t.box.y + t.box.h)) { h.struck |= 1 << 28; slay(w, t, false); if (a === 5) h.vy = 13; }
+  if (!(h.struck & (1 << 28))) for (const t of r.thickets) if (t.hp > 0 && over(t.box.x, t.box.x + t.box.w, t.box.y, t.box.y + t.box.h)) { h.struck |= 1 << 28; slay(w, t, false); h.freeze = Math.max(h.freeze, 2); if (a === 5) h.vy = 13 * Q; }
   for (const o of r.ropes) if (!o.cut && over(o.box.x + 0.4, o.box.x + 0.6, o.box.y, o.box.y + o.box.h)) sever(w, o);
   if (lit) for (const t of r.torches) if (over(t.x - 0.4, t.x + 0.4, t.y - 0.5, t.y + 0.5)) { if (!t.on) ignite(w, t); else t.left = Math.round(t.hold * 60); }
   for (const q of r.shots) if (q.kind === 2 && q.foe >= 0 && over(q.x - 0.35, q.x + 0.35, q.y - 0.35, q.y + 0.35)) {
@@ -230,7 +261,7 @@ export function stepShots(w: World) {
   for (let i = l.length - 1; i >= 0; i--) {
     const s = l[i];
     if (--s.life <= 0) { l.splice(i, 1); continue; }
-    if (s.kind === 0) s.vy -= (s.full ? 5 : 15) * DT;
+    if (s.kind === 0) s.vy -= arrowG(s.full) * DT;
     const n = s.kind === 2 ? 2 : 4;
     for (let k = 0; k < n; k++) {
       const px = s.x; s.x += (s.vx * DT) / n; s.y += (s.vy * DT) / n;
@@ -294,6 +325,7 @@ export function stepFoes(w: World) {
     if (f.hit > 0) f.hit--;
     if (!f.here) { if (r.test(f.when!)) { f.here = true; f.t = 0; f.stun = 26; w.emit('rise', f.x, f.y, i); } continue; }
     if (f.hp <= 0) continue;
+    if (f.stop > 0) { f.stop--; continue; }
     f.t++;
     let prey: Hero | null = null, d2 = 1e9;
     for (const h of w.heroes) { if (h.dead || rests(w, h)) continue; const d = sq(h.x - f.x, h.y + 0.6 - foeY(f)); if (d < d2 && w.clear(f.x, foeY(f), h.x, h.y + 0.7)) { d2 = d; prey = h; } }
@@ -317,7 +349,7 @@ export function stepFoes(w: World) {
     for (const h of w.heroes) {
       if (h.dead || rests(w, h) || Math.abs(h.x - f.x) > h.hw + size.hw - 0.08 || h.y > f.y + size.h - 0.06 || h.y + h.h < f.y + 0.08) continue;
       if (h.act === 5) continue; // the stab gets there first
-      if (kind === 'blot' && h.vy < -3 && h.y > f.y + size.h * 0.45) { h.vy = h.inp & JUMP ? 18 : 12; h.rising = false; h.dashReady = true; wound(w, f, 1, h.x, true); f.vx = 0; f.vy = 0; continue; }
+      if (kind === 'blot' && h.vy < -3 && h.y > f.y + size.h * 0.45) { h.vy = (h.inp & JUMP ? 18 : 12) * Q; h.rising = false; h.dashReady = true; wound(w, f, 1, h.x, true); f.vx = 0; f.vy = 0; continue; }
       if (f.root > 0 || (kind === 'shell' && f.state !== 2)) continue;
       if (kind === 'spit') continue;
       if (h.inv === 0 && h.dash === 0) { hurt(w, h, f.x); if (kind === 'wisp') { f.vx = (f.x < h.x ? -1 : 1) * 5; f.vy = 3; f.stun = 20; } }
@@ -385,7 +417,7 @@ function spit(w: World, f: Foe, prey: Hero | null, d2: number, i: number) {
 // ================================================================ saving
 
 export function syncCombat(io: StateIO, r: World['room']) {
-  for (const f of r.foes) { f.here = io.b(f.here); f.x = io.n(f.x); f.y = io.n(f.y); f.vx = io.n(f.vx); f.vy = io.n(f.vy); f.dir = io.n(f.dir); f.hp = io.n(f.hp); f.state = io.n(f.state); f.t = io.n(f.t); f.stun = io.n(f.stun); f.root = io.n(f.root); f.hit = io.n(f.hit); f.turn = io.n(f.turn); }
+  for (const f of r.foes) { f.here = io.b(f.here); f.x = io.n(f.x); f.y = io.n(f.y); f.vx = io.n(f.vx); f.vy = io.n(f.vy); f.dir = io.n(f.dir); f.hp = io.n(f.hp); f.state = io.n(f.state); f.t = io.n(f.t); f.stun = io.n(f.stun); f.root = io.n(f.root); f.hit = io.n(f.hit); f.turn = io.n(f.turn); f.stop = io.n(f.stop); }
   for (const t of r.thickets) { t.hp = io.n(t.hp); t.burn = io.n(t.burn); }
   for (const t of r.targets) { t.on = io.b(t.on); t.left = io.n(t.left); }
   for (const t of r.torches) { t.on = io.b(t.on); t.left = io.n(t.left); }
