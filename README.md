@@ -5,11 +5,12 @@ Create a room, share the link or QR code with friends, and play together.
 
 The first game is **Turbo Trails**, an arcade racer with realistic cars and crashes:
 
-* five cars (**Vento**, **Kaido**, **Vento GT**, **Kaido RS**, **Ricochet**), each with its own top speed, acceleration, handling, off-road grip and strength (`config/cars.ts`), and metallic clear-coat paint, live bodywork reflections, working lights, and real dents/scratches on impact
+* eight cars (**Vento**, **Kaido**, **Vento GT**, **Kaido RS**, **Ricochet**, **Lancet**, **Boulder**, **Ironside**), each with its own top speed, acceleration, handling, off-road grip and strength (`config/cars.ts`), and metallic clear-coat paint, live bodywork reflections, working lights, and real dents/scratches on impact
 * drifting with 3-stage mini-turbos, boost pads, jumps, knockable cones & snowmen, and 7 power-ups
 * AI racers that fill empty seats
 * volumetric skies, PBR ground & foliage, filmic grading + motion blur, and synthesized engine/tyre/crash audio
-* four big maps: **Neon Bay** (rain-slicked city at night with live road reflections), **Sunset Coast**, **Red Rock Canyon**, and **Frostpeak Pass**, plus **Practice Ring**
+* every car has its own engine, computed cylinder by cylinder while you drive, with a gearbox, turbo, exhaust pops and limiter (`sound/`, `config/engines.ts`)
+* seven big maps: **Neon Bay** (rain-slicked city at night with live road reflections), **Sunset Coast**, **Red Rock Canyon**, **Frostpeak Pass**, **Cherry Pass** (blossom and old gates), **Ember Isle** (lava and a volcano) and **Silverbrook Ring** (grand prix in the rain), plus **Practice Ring**
 
 The second game is **Kindred Skies**, a co-op adventure for two:
 
@@ -80,12 +81,14 @@ Solo: same as Player 1, plus **Tab** to swap heroes. Gamepads and phone touch co
 |---|---|---|
 | Move, climb, aim | WASD | Arrows |
 | Jump | Space | Enter |
-| Bow (hold, aim, let go) / sword | F | . |
+| Bow (hold, aim, let go) / sword | F or mouse | . |
 | Vine / dash | Left Shift or G | Right Shift |
 | Wake a plant / leave the spark | E | / |
 | Call the other | C | , |
 
 Alone or online: WASD or arrows, J or the left mouse button for the weapon, and **Q** to swap heroes when alone. Hold **R** to start the room again. Gamepads and phone touch controls work too.
+
+Aiming: with the mouse, hold the button and point; the dots show where the arrow will fly. With keys, hold the weapon key and steer. On a gamepad, use the right stick. On a phone, hold **Bow** and pull. Burr can keep walking while aiming with the mouse, the right stick or a finger. The sword also cuts where the mouse points.
 
 **Graphics:** ⚙ Settings → Quality. *Auto* picks a preset for your GPU and smoothly lowers resolution or preset if the frame rate drops.
 
@@ -109,15 +112,14 @@ Open the address it prints (usually http://localhost:5173).
 
 ## Put updates online
 
-The site rebuilds and publishes automatically whenever you push to `main` on GitHub:
+`main` is the live site, so nobody pushes to it directly. Work on your own branch or fork and open a pull request:
 
 ```powershell
-git add -A
-git commit -m "Describe your change"
-git push
+git checkout -b my-change
+git push -u origin my-change
 ```
 
-After about 1–2 minutes the new version is live. Watch progress in the repository's **Actions** tab. If tests or the build fail, the live site stays on the previous working version.
+GitHub tests every pull request. Once it is green and merged, the new version is live after about 2 minutes (watch the **Actions** tab). Step by step, with the few rules that keep everyone's games safe: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Add a new game or a new map
 
@@ -131,7 +133,7 @@ How multiplayer works, including automatic relay fallback and optional TURN: [do
 
 ## One-time setup (already done)
 
-The GitHub repository (https://github.com/Brooklss/playtogether) exists and GitHub Pages is set to **GitHub Actions**. Every push to `main` publishes a new version automatically.
+The GitHub repository (https://github.com/Brooklss/playtogether) exists and GitHub Pages is set to **GitHub Actions**. Everything merged into `main` is published automatically.
 
 ### Optional: a TURN relay for faster relayed play
 Joining already works on strict networks (school/office Wi-Fi, mobile data) thanks to built-in encrypted WebSocket relay fallback. If you want even lower latency on strict networks, you can add a free TURN relay (see [docs/NETWORKING.md](docs/NETWORKING.md)).

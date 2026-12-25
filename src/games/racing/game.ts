@@ -29,6 +29,7 @@ import { CAR_STYLES, SPEEDO, botBuild, buildFor } from './config/cars';
 import { Atmosphere, airFor } from './view/atmosphere';
 import { LiveReflections, Look, REFLECT_LAYER } from './view/shading';
 import { Effects, SkidMarks } from './view/effects';
+import { Drivetrain } from './sound/drivetrain';
 import { CarAudio, type Rival } from './view/carAudio';
 import { rocket } from './view/rocks';
 import { CAMERA_VIEWS, ChaseCamera, isMounted, type CameraView } from './view/camera';
@@ -71,7 +72,7 @@ interface InterpEntry {
 
 /** Trees that shake when hit, and the colour of what falls out of them. */
 const LEAFY = new Map([
-  ['broadleaf', new THREE.Color(0.1, 0.17, 0.03)], ['palm', new THREE.Color(0.16, 0.2, 0.05)], ['pine', new THREE.Color(0.05, 0.1, 0.03)],
+  ['broadleaf', new THREE.Color(0.1, 0.17, 0.03)], ['cherry', new THREE.Color(0.85, 0.5, 0.58)], ['palm', new THREE.Color(0.16, 0.2, 0.05)], ['pine', new THREE.Color(0.05, 0.1, 0.03)],
   ['snowPine', new THREE.Color(0.75, 0.8, 0.88)], ['deadTree', new THREE.Color(0.12, 0.08, 0.05)],
 ]);
 
@@ -146,6 +147,8 @@ export class RacingGame implements GameInstance {
   private trapMat = new THREE.MeshPhysicalMaterial({ color: 0x050506, roughness: 0.06, metalness: 0, iridescence: 1, iridescenceIOR: 1.6, iridescenceThicknessRange: [180, 520], transparent: true, opacity: 0.94, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   private missileMat: THREE.Material | null = null;
   private engine: CarAudio | null = null;
+  /** Engine speed and gear of the car on screen, for its sound and its dials. */
+  private drive = new Drivetrain(0);
   private lastCountdown = -1;
   private lastInput: CarInput = { ...NO_INPUT };
   private lookBack = false;
@@ -375,6 +378,8 @@ export class RacingGame implements GameInstance {
     if (this.setup?.raceId !== setup.raceId) this.loadedPeers.clear();
     this.setup = setup;
     const loading = this.ctx.loading;
+    // Only the cars on this grid; after a rematch usually nothing is missing.
+    const loadBodies = async (progress?: (f: number) => void) => { this.cars = await loadCars(this.ctx.assets, setup.slots.map((s) => buildFor(s.style, s.index)), progress, this.cars); };
     try {
       if (!sameMap) {
         loading.show(mapById(setup.mapId)?.name ?? 'Loading track');
@@ -384,7 +389,7 @@ export class RacingGame implements GameInstance {
         this.disposeRace();
         this.ctx.render.hold = true;
         loading.progress(0.08, 'Loading cars');
-        this.cars ??= await loadCars(this.ctx.assets, (f) => loading.progress(0.08 + f * 0.1, 'Loading cars'));
+        await loadBodies((f) => loading.progress(0.08 + f * 0.1, 'Loading cars'));
         if (token !== this.loadToken) return;
         loading.progress(0.2, 'Shaping the landscape');
         await tick();
@@ -399,6 +404,8 @@ export class RacingGame implements GameInstance {
         if (token !== this.loadToken) return;
         this.hud.buildMinimap(track);
       } else {
+        await loadBodies();
+        if (token !== this.loadToken) return;
         for (const v of this.carViews) v.dispose();
         this.carViews = [];
       }
@@ -508,7 +515,7 @@ export class RacingGame implements GameInstance {
     this.world = await World.create(core, this.ctx.assets, track, this.scene, this.look, atmo, (f) => onProgress(f, 'Laying the road'));
     if (token !== this.loadToken) return false;
 
-    const dust = def.sky.weather === 'snow' ? new THREE.Color(0.8, 0.86, 0.94) : def.theme === 'canyon' ? new THREE.Color(0.52, 0.29, 0.17) : new THREE.Color(0.3, 0.25, 0.17);
+    const dust = def.sky.weather === 'snow' ? new THREE.Color(0.8, 0.86, 0.94) : def.theme === 'canyon' ? new THREE.Color(0.52, 0.29, 0.17) : def.theme === 'volcano' ? new THREE.Color(0.1, 0.085, 0.085) : new THREE.Color(0.3, 0.25, 0.17);
     const ambient = air.night ? new THREE.Color(0.05, 0.045, 0.06) : air.horizon.clone().lerp(air.zenith, 0.4).multiplyScalar(0.7);
     this.effects = new Effects(this.scene, core.preset.particleBudget, {
       sunDir: air.sun.clone().negate(), sunColor: air.sunColor.clone().multiplyScalar(air.night ? 0.12 : air.sunIntensity * 0.2), ambient, dust,
@@ -1164,6 +1171,7 @@ export class RacingGame implements GameInstance {
         itemUses: mySlot.itemUses,
         itemRoll: mySlot.itemRoll,
         speed,
+        gear: this.drive.gear,
         driftLevel: me.driftLevel,
         drifting: me.driftDir !== 0,
         driftCharge: me.driftTime / 2.6,
@@ -1184,7 +1192,7 @@ export class RacingGame implements GameInstance {
       );
     }
 
-    this.updateSound(frameDt, visuals, myIdx, speed);
+    this.updateSound(frameDt, visuals, myIdx, speed, inside ? 1 : mounted ? 0.35 : 0);
     core.stats.set('race', `${sim.phase} · tick ${sim.tick} · chunks ${this.world.chunkCount} (+${this.world.pending})`);
   }
 
@@ -1205,7 +1213,7 @@ export class RacingGame implements GameInstance {
   private updateCockpit(view: CarView, me: CarState, dt: number) {
     const speed = forwardSpeed(me);
     view.model.cockpit.update({
-      steer: view.steering, kmh: Math.abs(speed) * SPEEDO, rpm: this.engine?.own.rpm ?? 1000, gear: this.engine?.own.gear ?? 1, reverse: speed < -0.5,
+      steer: view.steering, kmh: Math.abs(speed) * SPEEDO, rpm: this.drive.rpm, redline: this.drive.spec.redline, gear: this.drive.gear, reverse: speed < -0.5,
       boost: me.boostTime > 0, drift: me.driftDir ? me.driftTime / 2.6 : 0, driftLevel: me.driftLevel,
     }, dt);
   }
@@ -1244,20 +1252,21 @@ export class RacingGame implements GameInstance {
     for (const v of others) v.model.forReflection(false);
   }
 
-  private updateSound(dt: number, visuals: CarState[], myIdx: number, speed: number) {
-    if (!this.engine) this.engine = CarAudio.create(this.ctx.audio);
+  private updateSound(dt: number, visuals: CarState[], myIdx: number, speed: number, inside: number) {
+    const me = visuals[myIdx], view = this.carViews[myIdx], mine = myIdx === this.mySlot;
+    this.drive.swap(me.model);
+    this.drive.step({ speed, load: mine ? this.lastInput.throttle : 0.8, grounded: me.grounded, slip: view?.slip ?? 0 }, dt);
+    if (!this.engine) this.engine = CarAudio.create(this.ctx.audio, me.model, this.ctx.render.preset.name === 'low' ? 1 : 2, this.mapDef?.sky.weather === 'rain');
     if (!this.engine) return;
-    const me = visuals[myIdx], view = this.carViews[myIdx];
     const rivals: Rival[] = visuals
       .map((c, i) => ({ c, i, d: Math.hypot(c.x - me.x, c.z - me.z) }))
-      .filter((r) => r.i !== myIdx && r.d < 90).sort((a, b) => a.d - b.d).slice(0, 2).sort((a, b) => a.i - b.i)
-      .map(({ c }) => ({ x: c.x, z: c.z, vx: c.vx, vz: c.vz, speed: forwardSpeed(c), load: 0.8 }));
+      .filter((r) => r.i !== myIdx && r.d < 100 && r.c.respawnTime <= 0).sort((a, b) => a.d - b.d)
+      .map(({ c, i }) => ({ id: i, car: c.model, x: c.x, z: c.z, yaw: c.yaw, speed: forwardSpeed(c), grounded: c.grounded }));
     const p = this.track!.main;
-    const mine = myIdx === this.mySlot;
     this.engine.update(dt, {
-      speed, load: mine ? this.lastInput.throttle : 0.7, slip: view?.slip ?? 0, kerb: me.grounded ? view?.kerbing ?? 0 : 0, grounded: me.grounded, offroad: me.offroad,
+      car: me.model, drive: this.drive, inside, speed, slip: view?.slip ?? 0, kerb: me.grounded ? view?.kerbing ?? 0 : 0, grounded: me.grounded, offroad: me.offroad,
       scrape: me.path === 0 && !!p.barrier[me.hint] && p.width / 2 - Math.abs(me.lateral) < 1.12 && Math.abs(speed) > 6,
-      volume: this.phase === 'results' ? 0.35 : 1, x: me.x, z: me.z, vx: me.vx, vz: me.vz, right: [-Math.cos(me.yaw), Math.sin(me.yaw)], rivals,
+      volume: this.phase === 'results' ? 0.35 : 1, x: me.x, z: me.z, right: [-Math.cos(me.yaw), Math.sin(me.yaw)], rivals,
     });
   }
 

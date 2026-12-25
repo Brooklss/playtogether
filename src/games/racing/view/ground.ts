@@ -21,17 +21,22 @@ export interface Surfaces {
   /** Ground cover blown onto the road edges 0..1. */
   drift: number;
   wet: number;
+  /** Drops falling into the puddles 0..1. */
+  rain: number;
+  /** Fallen blossom on ground and road 0..1. */
+  petals: number;
 }
 
 const rgb = (r: number, g: number, b: number) => new THREE.Color(r, g, b);
 
 export async function loadSurfaces(assets: AssetLoader, def: MapDef, onProgress?: (f: number) => void): Promise<Surfaces> {
-  const theme = def.sky.night ? 'city' : def.sky.weather === 'snow' ? 'snow' : def.theme === 'canyon' ? 'canyon' : 'green';
+  const theme = def.theme === 'volcano' ? 'volcano' : def.sky.night ? 'city' : def.sky.weather === 'snow' ? 'snow' : def.theme === 'canyon' ? 'canyon' : 'green';
   const pick = {
     green: { a: 'grass', b: 'meadow', soil: 'sand', rock: 'rock' },
     canyon: { a: 'redsand', b: 'sand', soil: 'redsand', rock: 'rock' },
     snow: { a: 'snow', b: 'snow', soil: 'snow', rock: 'rock' },
     city: { a: 'grass', b: 'asphalt', soil: 'asphalt', rock: 'rock' },
+    volcano: { a: 'sand', b: 'rock', soil: 'rock', rock: 'rock' },
   }[theme];
   const names = [...new Set(['asphalt', ...Object.values(pick)])];
   let done = 0;
@@ -48,21 +53,36 @@ export async function loadSurfaces(assets: AssetLoader, def: MapDef, onProgress?
       canyon: { a: rgb(1.75, 1.25, 0.95), b: rgb(1.5, 0.95, 0.62), soil: rgb(1.6, 1.15, 0.85), rock: rgb(1.6, 0.86, 0.55) },
       snow: { a: rgb(0.95, 0.98, 1.02), b: rgb(0.88, 0.92, 0.98), soil: rgb(0.8, 0.83, 0.88), rock: rgb(0.62, 0.66, 0.74) },
       city: { a: rgb(0.7, 0.75, 0.6), b: rgb(1.5, 1.5, 1.55), soil: rgb(1.2, 1.2, 1.25), rock: rgb(0.5, 0.5, 0.55) },
+      volcano: { a: rgb(0.17, 0.155, 0.16), b: rgb(0.27, 0.25, 0.26), soil: rgb(0.2, 0.15, 0.14), rock: rgb(0.27, 0.24, 0.25) },
     }[theme],
     strata: theme === 'canyon' ? 1 : 0,
-    drift: { green: 0.12, canyon: 0.55, snow: 0.8, city: 0 }[theme],
-    wet: def.sky.night ? 1 : 0,
+    drift: { green: 0.12, canyon: 0.55, snow: 0.8, city: 0, volcano: 0.4 }[theme],
+    wet: def.sky.night || def.sky.wet ? 1 : 0,
+    rain: def.sky.weather === 'rain' ? 1 : 0,
+    petals: def.theme === 'blossom' ? 1 : 0,
   };
 }
 
 /** GLSL: ground cover colour and normal at a world position (used by terrain and verge). */
 const COVER = /* glsl */ `
-  uniform sampler2D tAc, tAn; uniform vec3 uTa;
+  uniform sampler2D tAc, tAn; uniform vec3 uTa; uniform float uPetals;
   vec3 unpackN(vec2 p) { vec2 q = p * 2.0 - 1.0; return vec3(q, sqrt(max(0.0, 1.0 - dot(q, q)))); }
   // Slow variation in brightness and hue hides that textures repeat.
   vec3 macro(vec2 p) {
     float m = vnoise(p * 0.021) * 0.55 + vnoise(p * 0.093 + 7.0) * 0.45, h = vnoise(p * 0.009 + 31.0);
     return mix(vec3(0.72), vec3(1.26), m) * mix(vec3(1.08, 1.0, 0.86), vec3(0.93, 1.02, 1.04), h);
+  }
+  /** Fallen petals: small ovals, thicker in drifts. */
+  void petals(vec2 p, float dist, float amount, inout vec3 col) {
+    if (uPetals < 0.5) return;
+    float drift = smoothstep(0.42, 0.72, vnoise(p * 0.17) * 0.6 + vnoise(p * 0.8 + 3.0) * 0.4) * amount;
+    vec2 q = p * 9.0, id = floor(q), f = fract(q) - 0.5;
+    float a = h21(id) * 6.283; vec2 o = (vec2(h21(id + 7.0), h21(id + 19.0)) - 0.5) * 0.5;
+    f = mat2(cos(a), sin(a), -sin(a), cos(a)) * (f - o);
+    float one = (1.0 - smoothstep(0.7, 1.0, length(f * vec2(3.2, 5.2)))) * step(1.0 - 0.2 - drift * 0.75, h21(id + 31.0));
+    float near = 1.0 - smoothstep(14.0, 38.0, dist);
+    vec3 pink = mix(vec3(0.72, 0.36, 0.44), vec3(0.8, 0.6, 0.64), h21(id + 3.0));
+    col = mix(col, pink, mix(0.03 + drift * 0.34, one, near) * (0.35 + 0.65 * amount));
   }
   void cover(vec2 p, float dist, out vec3 col, out vec3 nrm, out float rough) {
     vec3 c1 = texture2D(tAc, p / 2.7).rgb;
@@ -78,14 +98,18 @@ const COVER = /* glsl */ `
 export interface Sink { cam: { value: THREE.Vector3 }; radius: { value: number } }
 const SINK = 'uniform vec3 uSinkCam; uniform float uSinkR; float sink(vec2 p) { return (1.0 - smoothstep(uSinkR * 0.86, uSinkR, distance(p, uSinkCam.xz))) * 400.0; }';
 
-export function terrainMaterial(core: RenderCore, sf: Surfaces, atmo: Atmosphere, water: number, far?: Sink): THREE.Material {
+/** GLSL: colour of melted rock, 0 = just glowing … 1 = white hot. */
+const MOLTEN = 'vec3 molten(float t) { t = clamp(t, 0.0, 1.0); return vec3(3.4, 0.62, 0.06) * t + vec3(3.0, 2.0, 0.55) * t * t * t; }';
+
+export function terrainMaterial(core: RenderCore, sf: Surfaces, atmo: Atmosphere, water: number, far?: Sink, lava?: { volcano?: [number, number, number, number]; time: { value: number } }): THREE.Material {
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, envMapIntensity: 1 });
   const u = {
     tAc: { value: sf.a.c }, tAn: { value: sf.a.n }, tBc: { value: sf.b.c }, tSc: { value: sf.soil.c }, tSn: { value: sf.soil.n }, tRc: { value: sf.rock.c }, tRn: { value: sf.rock.n },
     uTa: { value: sf.tint.a }, uTb: { value: sf.tint.b }, uTs: { value: sf.tint.soil }, uTr: { value: sf.tint.rock },
-    uStrata: { value: sf.strata }, uWater: { value: water },
+    uStrata: { value: sf.strata }, uWater: { value: water }, uPetals: { value: sf.petals },
+    uVolcano: { value: new THREE.Vector4(...(lava?.volcano ?? [0, 0, 0, 0])) }, uTime: lava?.time ?? { value: 0 },
   };
-  return extend(core, m, far ? 'terrain-far' : 'terrain', (s) => {
+  return extend(core, m, `terrain${far ? '-far' : ''}${lava ? '-lava' : ''}`, (s) => {
     Object.assign(s.uniforms, u, far ? { uSinkCam: far.cam, uSinkR: far.radius } : {});
     s.vertexShader = swap(s.vertexShader, '#include <common>', `#include <common>\n attribute vec3 lay; varying vec3 vLay; varying vec3 vW; varying vec3 vWN; ${far ? SINK : ''}`);
     s.vertexShader = swap(s.vertexShader, '#include <begin_vertex>', `#include <begin_vertex>\n vLay = lay; vW = position; vWN = normal; ${far ? 'transformed.y -= sink(position.xz);' : ''}`);
@@ -93,6 +117,7 @@ export function terrainMaterial(core: RenderCore, sf: Surfaces, atmo: Atmosphere
       #include <common>
       varying vec3 vLay; varying vec3 vW; varying vec3 vWN; ${NOISE} ${COVER}
       uniform sampler2D tBc, tSc, tSn, tRc, tRn; uniform vec3 uTb, uTs, uTr; uniform float uStrata, uWater;
+      ${lava ? `uniform vec4 uVolcano; uniform float uTime; vec3 gGlow; ${MOLTEN}` : ''}
       vec3 gN; float gR, gAo;`);
     s.fragmentShader = swap(s.fragmentShader, '#include <color_fragment>', /* glsl */ `
       {
@@ -134,8 +159,28 @@ export function terrainMaterial(core: RenderCore, sf: Surfaces, atmo: Atmosphere
           col = mix(col, r * uTr * mix(vec3(0.82), vec3(1.15), vnoise(vW.xz * 0.05)), wR);
           wn = normalize(mix(wn, N + bump * 1.1, wR)); rough = mix(rough, rn.z, wR);
         }
+        petals(vW.xz, dist, 0.75, col);
         diffuseColor.rgb = col; gN = wn; gR = rough; gAo = mix(1.0, 0.6 + lumA * 1.6, 0.5);
+        ${lava ? `
+        // The shore glows, and lava runs down the flanks of the volcano.
+        gGlow = molten(0.75) * pow(1.0 - smoothstep(uWater, uWater + 1.7, vW.y + (brk - 0.5) * 1.2), 2.0) * 0.5;
+        vec2 dv = vW.xz - uVolcano.xy; float rv = length(dv) / max(uVolcano.z, 1.0);
+        if (rv < 0.95) {
+          float an = atan(dv.y, dv.x), bend = (vnoise(vec2(rv * 7.0, an * 1.5)) - 0.5) * 0.7 + (vnoise(vec2(rv * 26.0, an * 4.0)) - 0.5) * 0.16;
+          float st = 0.0;
+          for (float i = 0.0; i < 7.0; i++) {
+            float a0 = i * 0.898 + sin(i * 5.1) * 0.35, reach = 0.35 + 0.5 * fract(i * 0.618 + 0.2);
+            float da = abs(mod(an - a0 + bend + 3.14159, 6.28318) - 3.14159) * rv * uVolcano.z;
+            st = max(st, (1.0 - smoothstep(2.0, 5.0 + rv * 16.0, da)) * (1.0 - smoothstep(reach * 0.7, reach, rv)));
+          }
+          float crater = 1.0 - smoothstep(0.085, 0.1, rv);
+          float run = 0.55 + 0.45 * vnoise(vec2(an * 40.0, rv * 60.0 - uTime * 0.35));
+          float hot = max(st * run * mix(1.0, 0.45, rv), crater);
+          gGlow += molten(hot) * hot * 1.5;
+          diffuseColor.rgb *= 1.0 - hot;
+        }` : ''}
       }`);
+    if (lava) s.fragmentShader = swap(s.fragmentShader, '#include <emissivemap_fragment>', 'totalEmissiveRadiance += gGlow;');
     s.fragmentShader = swap(s.fragmentShader, '#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(gR, 0.05, 1.0);');
     s.fragmentShader = swap(s.fragmentShader, '#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gN, 0.0)).xyz);');
     s.fragmentShader = swap(s.fragmentShader, '#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= min(gAo, 1.0); reflectedLight.indirectSpecular *= min(gAo, 1.0) * 0.6;');
@@ -147,9 +192,9 @@ export function roadMaterial(core: RenderCore, look: Look, sf: Surfaces, atmo: A
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, envMapIntensity: 1 });
   const line = new THREE.Color(def.colors.line).lerp(new THREE.Color('#ffffff'), 0.4).multiplyScalar(0.8);
   const u = {
-    tAc: { value: sf.a.c }, tAn: { value: sf.a.n }, uTa: { value: sf.tint.a }, tRd: { value: sf.asphalt.c }, tRdN: { value: sf.asphalt.n },
-    uLine: { value: line }, uDrift: { value: sf.drift }, uWet: { value: sf.wet }, uTime: look.time,
-    uRoad: { value: def.theme === 'canyon' ? rgb(1.35, 1.2, 1.08) : def.sky.night ? rgb(0.85, 0.88, 0.95) : rgb(1.12, 1.12, 1.14) },
+    tAc: { value: sf.a.c }, tAn: { value: sf.a.n }, uTa: { value: sf.tint.a }, tRd: { value: sf.asphalt.c }, tRdN: { value: sf.asphalt.n }, uPetals: { value: sf.petals },
+    uLine: { value: line }, uDrift: { value: sf.drift }, uWet: { value: sf.wet }, uRain: { value: sf.rain }, uTime: look.time,
+    uRoad: { value: def.theme === 'canyon' ? rgb(1.35, 1.2, 1.08) : def.theme === 'volcano' ? rgb(0.72, 0.68, 0.68) : def.sky.night ? rgb(0.85, 0.88, 0.95) : rgb(1.12, 1.12, 1.14) },
     ...(planar ? { uPlanar: planar.texture, uPlanarM: planar.matrix } : {}),
     ...(lamp ? { uLamp: { value: new THREE.Vector4(lamp.color.r, lamp.color.g, lamp.color.b, lamp.every) }, uLampOff: { value: lamp.offset } } : {}),
   };
@@ -160,7 +205,17 @@ export function roadMaterial(core: RenderCore, look: Look, sf: Surfaces, atmo: A
     s.fragmentShader = swap(s.fragmentShader, '#include <common>', /* glsl */ `
       #include <common>
       varying vec4 vRoad; varying vec3 vW; ${NOISE} ${COVER}
-      uniform sampler2D tRd, tRdN; uniform vec3 uLine, uRoad; uniform float uDrift, uWet, uTime;
+      uniform sampler2D tRd, tRdN; uniform vec3 uLine, uRoad; uniform float uDrift, uWet, uRain, uTime;
+      /** Slope of the rings that raindrops leave in standing water. */
+      vec2 rings(vec2 q, float t) {
+        vec2 id = floor(q), sum = vec2(0.0);
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          vec2 c = id + vec2(float(i), float(j)); float beat = t + h21(c) * 7.0, k = fract(beat), seed = floor(beat);
+          vec2 d = q - c - vec2(h21(c + seed), h21(c + seed + 23.0)); float len = length(d);
+          sum += d / max(len, 1e-3) * sin((len - k * 0.95) * 26.0) * exp(-pow((len - k * 0.95) * 9.0, 2.0)) * (1.0 - k);
+        }
+        return sum;
+      }
       ${planar ? 'uniform sampler2D uPlanar; uniform mat4 uPlanarM;' : ''}
       ${lamp ? 'uniform vec4 uLamp; uniform float uLampOff;' : ''}
       vec3 gN; float gR; float gPud;`);
@@ -218,6 +273,8 @@ export function roadMaterial(core: RenderCore, look: Look, sf: Surfaces, atmo: A
         if (uDrift > 0.7) blown = max(blown, uDrift * 0.55 * smoothstep(0.5, 0.72, vnoise(vec2(lat * 0.55, along * 0.03)) + wob * 0.25) * (1.0 - lane));
         float g = saturate(max(grow, blown));
         col = mix(col, gc, g); n = mix(n, gn, g); rough = mix(rough, gr, g);
+        // Cars blow the petals off the driving line.
+        petals(p, dist, saturate(0.12 + 0.9 * smoothstep(hw * 0.35, hw, a) - rub * 0.3), col);
         // Standing water after rain.
         gPud = 0.0;
         if (uWet > 0.5) {
@@ -228,6 +285,7 @@ export function roadMaterial(core: RenderCore, look: Look, sf: Surfaces, atmo: A
           n = normalize(vec3(n.xy * mix(0.5, 0.02, gPud), n.z));
           float d = 1.0 - smoothstep(10.0, 45.0, dist);
           n.xy += (vec2(vnoise(p * 5.0 + uTime * 0.9), vnoise(p * 5.0 - uTime * 0.8 + 9.0)) - 0.5) * 0.03 * gPud * d;
+          if (uRain > 0.5 && dist < 30.0) n.xy += (rings(p * 2.6, uTime * 1.5) + rings(p * 4.7 + 13.0, uTime * 1.9) * 0.7) * mix(0.03, 0.16, gPud) * (1.0 - g) * (1.0 - smoothstep(12.0, 30.0, dist));
         }
         float flat1 = smoothstep(25.0, 140.0, dist);
         gN = normalize(vec3(n.x * mix(0.9, 0.25, flat1), 1.0, n.y * mix(0.9, 0.25, flat1)));
@@ -329,6 +387,18 @@ export function metalMaterial(core: RenderCore, atmo: Atmosphere, kind: 'steel' 
   });
 }
 
+/** Painted, slightly dirty things with a colour per vertex: stands, tyre walls, gates. */
+export function propMaterial(core: RenderCore, atmo: Atmosphere): THREE.Material {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0, side: THREE.DoubleSide });
+  return extend(core, m, 'prop', (s) => {
+    s.vertexShader = swap(s.vertexShader, '#include <common>', '#include <common>\n varying vec3 vL;');
+    s.vertexShader = swap(s.vertexShader, '#include <begin_vertex>', '#include <begin_vertex>\n vL = position;');
+    s.fragmentShader = swap(s.fragmentShader, '#include <common>', `#include <common>\n varying vec3 vL; ${NOISE}`);
+    s.fragmentShader = swap(s.fragmentShader, '#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= 0.72 + 0.36 * vnoise3(vL * 1.7) + 0.12 * vnoise3(vL * 11.0);');
+    atmo.haze(s);
+  });
+}
+
 /** Tiling wave normals: a sum of many small wave trains. */
 export function waveTexture(): THREE.DataTexture {
   const N = 256, d = new Uint8Array(N * N * 4);
@@ -353,6 +423,53 @@ export function waveTexture(): THREE.DataTexture {
   t.anisotropy = 8;
   t.needsUpdate = true;
   return t;
+}
+
+/** A sea of molten rock: dark plates of crust drifting apart over the glow. */
+export function lavaMaterial(look: Look, atmo: Atmosphere, far?: Sink): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...atmo.uniforms, uTime: look.time, uAmb: { value: atmo.air.horizon.clone().lerp(atmo.air.zenith, 0.5) }, ...(far ? { uSinkCam: far.cam, uSinkR: far.radius } : {}) },
+    vertexShader: /* glsl */ `
+      attribute float depth; varying float vDepth; varying vec3 vW; ${far ? SINK : ''}
+      void main() { vDepth = depth; vW = position; vec3 p = position; ${far ? 'p.y -= sink(position.xz);' : ''} gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
+    fragmentShader: /* glsl */ `
+      varying float vDepth; varying vec3 vW; uniform float uTime, aHaze; uniform vec3 uAmb, aZenith, aHorizon, aSun, aGlow; ${NOISE} ${MOLTEN}
+      vec3 airC(vec3 d) { float h = max(d.y, 0.0), s = max(dot(d, aSun), 0.0); return mix(aZenith, aHorizon, exp(-h * 4.2) * 0.86 + 0.14) + aGlow * (pow(s, 4.0) * 0.3 + pow(s, 24.0) * 0.4); }
+      /** Distance to the nearest crack between plates (Voronoi cells), and which plate. */
+      vec3 plates(vec2 p) {
+        vec2 n = floor(p), f = fract(p); float a = 9.0, b = 9.0, id = 0.0;
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          vec2 g = vec2(float(i), float(j)), o = vec2(h21(n + g), h21(n + g + 51.0));
+          o = 0.5 + 0.38 * sin(uTime * 0.11 + 6.283 * o);
+          float d = length(g + o - f);
+          if (d < a) { b = a; a = d; id = h21(n + g + 17.0); } else b = min(b, d);
+        }
+        return vec3(b - a, id, a);
+      }
+      void main() {
+        vec3 V = vW - cameraPosition; float dist = length(V); V /= dist;
+        vec2 p = vW.xz + uTime * vec2(0.22, 0.13);
+        vec2 warp = vec2(vnoise(p * 0.06), vnoise(p * 0.06 + 40.0)) * 9.0;
+        vec3 big = plates((p + warp) * 0.085), small = plates((p + warp * 0.4) * 0.34 + 9.0);
+        float heat = vnoise(p * 0.018 + uTime * 0.012) * 0.65 + vnoise(p * 0.07 - uTime * 0.02) * 0.35;
+        float crack = 1.0 - smoothstep(0.0, 0.1 + heat * 0.2, big.x);
+        crack = max(crack, (1.0 - smoothstep(0.0, 0.12, small.x)) * smoothstep(0.42, 0.7, heat) * 0.8);
+        float open = smoothstep(0.62, 0.78, heat + (big.y - 0.5) * 0.12);
+        float skin = vnoise(p * 1.6) * 0.6 + vnoise(p * 6.3) * 0.4;
+        float t = max(crack * (0.55 + 0.45 * heat), open * (0.55 + 0.45 * skin));
+        // Hotter where it washes against the shore.
+        t = max(t, (1.0 - smoothstep(0.0, 1.4, vDepth)) * (0.45 + 0.4 * skin));
+        vec3 crust = vec3(0.022, 0.018, 0.018) * (0.5 + skin) * (0.7 + big.y * 0.6);
+        vec3 N = normalize(vec3((skin - 0.5) * 0.8, 1.0, (vnoise(p * 1.6 + 8.0) - 0.5) * 0.8));
+        vec3 col = crust * (uAmb * 3.0) + uAmb * 0.12 * pow(1.0 - max(dot(-V, N), 0.0), 4.0) * (1.0 - t);
+        col += molten(t * (0.86 + 0.14 * sin(uTime * 0.7 + big.y * 20.0))) * smoothstep(0.02, 0.3, t);
+        float f = 1.0 - exp(-pow(dist * aHaze, 1.25));
+        col = mix(col, airC(normalize(vec3(V.x, 0.012, V.z))) + vec3(0.12, 0.025, 0.0), f);
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
 }
 
 /** Sea: swell, ripples, sky reflection, sun glitter, clear shallows and foam. */

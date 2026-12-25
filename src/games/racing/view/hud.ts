@@ -82,9 +82,8 @@ const CSS = `
 .touch-ui .rc-car { bottom:auto; top:108px; right:calc(var(--edger) + 118px); width:32px; height:64px; }
 @media (max-width: 700px) { .rc-car { bottom:auto; top:96px; right:126px; width:30px; height:60px; } .rc-fix { font-size:16px; } .rc-fix.bad { font-size:18px; } }
 @media (max-height: 520px) and (min-width: 560px) { .rc-car, .touch-ui .rc-car { bottom:auto; top:84px; right:calc(var(--edger) + 112px); width:30px; height:60px; } }
-.rc-maps { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:12px; }
-.rc-mapcard { grid-column:span 2; position:relative; aspect-ratio:16/10; border-radius:8px; overflow:hidden; cursor:pointer; border:2px solid rgba(255,255,255,.14); background:#11151d center/cover; text-align:left; padding:0; display:block; min-height:0; }
-.rc-mapcard:nth-child(n+4) { grid-column:span 3; aspect-ratio:16/6.4; }
+.rc-maps { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.rc-mapcard { position:relative; aspect-ratio:16/12.5; border-radius:8px; overflow:hidden; cursor:pointer; border:2px solid rgba(255,255,255,.14); background:#11151d center/cover; text-align:left; padding:0; display:block; min-height:0; }
 .rc-mapcard .th { position:absolute; inset:0; background-size:cover; background-position:center; transition:transform .3s; }
 .rc-mapcard:hover .th { transform:scale(1.05); }
 .rc-mapcard.mine { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent), 0 10px 30px -12px var(--accent); }
@@ -113,7 +112,7 @@ const CSS = `
   .rc-map { width:112px; height:112px; top:158px; left:14px; bottom:auto; }
   .rc-speed { bottom:auto; top:88px; right:6px; transform:scale(.5); transform-origin:top right; } .rc-drift { display:none; }
   .rc-count { font-size:96px; } .rc-lights span { width:28px; height:28px; } .rc-banner { font-size:30px; padding:6px 22px 8px; } .rc-wrong { font-size:30px; }
-  .rc-mapcard, .rc-mapcard:nth-child(n+4) { grid-column:span 3; aspect-ratio:16/11; } .rc-mapcard:first-child { grid-column:span 6; aspect-ratio:16/7; }
+  .rc-maps { grid-template-columns:repeat(2,minmax(0,1fr)); } .rc-mapcard { aspect-ratio:16/10.5; }
   .rc-mapcard .tx { font-size:0; padding:26px 12px 9px; } .rc-mapcard .tx b { font-size:19px; }
   .rc-row { grid-template-columns:44px 5px minmax(0,1fr) auto; gap:10px; padding:6px 12px 6px 6px; } .rc-row .gap { display:none; } .rc-row .p { font-size:26px; } .rc-row .tm { font-size:20px; } .rc-row .nm { font-size:15px; }
 }
@@ -125,8 +124,7 @@ const CSS = `
   .rc-speed { bottom:auto; top:82px; right:calc(var(--edger) - 8px); transform:scale(.5); transform-origin:top right; } .rc-drift { display:none; }
   .rc-center { top:8%; gap:6px; } .rc-count { font-size:92px; } .rc-lights span { width:26px; height:26px; }
   .rc-panel { gap:10px; } .rc-panel .note { display:none; }
-  .rc-mapcard, .rc-mapcard:nth-child(n+4) { grid-column:span 2; aspect-ratio:auto; height:calc((92dvh - 110px) / 2); }
-  .rc-mapcard:nth-child(n+4) { grid-column:span 3; }
+  .rc-maps { grid-template-columns:repeat(4,minmax(0,1fr)); } .rc-mapcard { aspect-ratio:auto; height:calc((92dvh - 110px) / 2); }
   .rc-mapcard .tx { font-size:0; } .rc-mapcard .tx b { font-size:19px; }
   .rc-row { padding:4px 14px 4px 6px; } .rc-row .p { font-size:26px; } .rc-row .bar { height:24px; } .rc-row .tm small { display:none; }
 }
@@ -159,6 +157,7 @@ export interface HudFrame {
   itemRoll: number;
   /** Forward speed, m/s. */
   speed: number;
+  gear: number;
   driftLevel: number;
   drifting: boolean;
   driftCharge: number;
@@ -194,8 +193,6 @@ export function formatTime(t: number) {
   return `${m}:${s.toFixed(2).padStart(5, '0')}`;
 }
 
-/** Speed (m/s) at which each gear runs out; the same steps as the engine sound. */
-const GEARS = [13, 21, 29, 37, 45, 62];
 /** The dial reads 0…DIAL_MAX km/h over a 240° sweep; red from DIAL_RED. */
 const DIAL_MAX = 420, DIAL_RED = 330, DIAL_R = 96, DIAL_C = [118, 112];
 const DRIFT_COLORS = ['#ffffff', '#4fc3ff', '#ff9f1c', '#c86bff'];
@@ -273,7 +270,6 @@ export class RaceHud {
   private lastItemKey = '';
   private rollTick = 0;
   private mapXf = { ox: 0, oz: 0, s: 1 };
-  private gearNow = 1;
   /** What is on screen now, so nothing is written to the page twice. */
   private shown: Record<string, string | number | boolean> = {};
 
@@ -361,11 +357,7 @@ export class RaceHud {
     const kmh = Math.round(Math.abs(f.speed) * SPEEDO);
     this.put('kmh', kmh, (v) => (this.speedNum.textContent = String(v)));
     this.put('arc', Math.round(Math.min(100, (kmh / DIAL_MAX) * 100) * 2) / 2, (v) => this.speedArc.setAttribute('stroke-dasharray', `${v} 100`));
-    // Change up a little late and down a little early, like the engine note.
-    const v = Math.abs(f.speed);
-    if (this.gearNow < 6 && v > GEARS[this.gearNow - 1] * 1.02) this.gearNow++;
-    else if (this.gearNow > 1 && v < GEARS[this.gearNow - 2] * 0.82) this.gearNow--;
-    this.put('gear', f.speed < -0.3 ? 'R' : kmh < 1 ? 'N' : String(this.gearNow), (g) => (this.gear.textContent = g));
+    this.put('gear', f.speed < -0.3 ? 'R' : kmh < 1 ? 'N' : String(f.gear), (g) => (this.gear.textContent = g));
     this.put('hot', f.boosting, (b) => { this.speed.classList.toggle('hot', b); this.boost.classList.toggle('on', b); });
 
     this.put('drifting', f.drifting, (d) => this.driftBox.classList.toggle('on', d));

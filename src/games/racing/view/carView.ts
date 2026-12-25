@@ -73,6 +73,7 @@ export class CarView {
   private flat = [0, 1, 2, 3].map(() => new THREE.Matrix4());
   private blurOut: THREE.Matrix4;
   private snowy: boolean;
+  private rainy: boolean;
   /** How hard the wheels rattle over a kerb right now, 0..1. */
   kerbing = 0;
   private kerbs: Uint8Array;
@@ -86,11 +87,15 @@ export class CarView {
     this.key = index * 8;
     this.kerbs = kerbSamples(track);
     this.snowy = def.sky.weather === 'snow';
+    this.rainy = def.sky.weather === 'rain';
+    // Rain and ash: everyone drives with their lights on.
+    const dusky = this.rainy || def.sky.weather === 'ash';
     this.model = new CarModel(core, look, assets, style, color, {
-      env, night: !!def.sky.night, dust: this.snowy ? '#cfd8e2' : new THREE.Color(def.colors.ground[0]).lerp(new THREE.Color('#8a7a62'), 0.5), envStrength: 1,
+      env, night: !!def.sky.night || dusky, neon: def.sky.night ? 0.9 : dusky ? 0.55 : 2.4, dust: this.snowy ? '#cfd8e2' : new THREE.Color(def.colors.ground[0]).lerp(new THREE.Color('#8a7a62'), 0.5), envStrength: 1,
     });
     const r = this.model.wheelRadius;
-    this.blurOut = new THREE.Matrix4().makeTranslation(0.118, 0, 0).multiply(new THREE.Matrix4().makeScale(1, r * 0.74, r * 0.74));
+    const [at, size] = this.model.rimDisc ?? [0.118, r * 0.74];
+    this.blurOut = new THREE.Matrix4().makeTranslation(at, 0, 0).multiply(new THREE.Matrix4().makeScale(1, size, size));
     scene.add(this.model.root);
     if (name) {
       this.tag = makeTag(name, color);
@@ -329,7 +334,7 @@ export class CarView {
       E.set(0, (front ? this.steerVis : 0) + (this.slew.x * (front ? 0.9 : 0.9)) + (right ? Math.PI : 0), this.camber(c, i), 'YXZ');
       // Wheels move with the body's slew so they stay in their arches.
       const wx = w[0] * Math.cos(this.slew.x) + w[2] * Math.sin(this.slew.x), wz = w[2] * Math.cos(this.slew.x) - w[0] * Math.sin(this.slew.x);
-      this.flat[i].compose(P.set(wx, w[1] + h[i], wz), Q.setFromEuler(E), ONE);
+      this.flat[i].compose(P.set(wx, w[1] + h[i], wz), Q.setFromEuler(E), WIDE.set(m.wheelWide[front ? 0 : 1], 1, 1));
       this.mats[i].copy(this.flat[i]).multiply(R.makeRotationX((right ? -1 : 1) * this.spin[i]));
       m.setWheel(i, this.mats[i]);
       this.flat[i].multiply(this.blurOut);
@@ -373,6 +378,11 @@ export class CarView {
         const w = homes[k];
         return [c.x + s * (w[2] - 0.15) + co * w[0], c.y + h[k] + 0.03, c.z + co * (w[2] - 0.15) - s * w[0]];
       };
+      // A plume of water behind every wheel.
+      if (this.rainy && c.grounded && !c.offroad && speed > 9 && Math.random() < smooth(8, 34, speed) * budget) {
+        const [x, y, z] = at(Math.random() < 0.7 ? i : i - 2);
+        fx.plume(x, y, z, c.vx, c.vz, smooth(8, 45, speed) * (f.mounted ? 0.4 : 1));
+      }
       if (soft && c.grounded && speed > 6) {
         if (Math.random() < (0.25 + smooth(8, 30, speed) * 0.6 + this.slip * 0.4) * budget) {
           const [x, y, z] = at(Math.random() < 0.75 ? i : i - 2);
@@ -446,7 +456,7 @@ const P = new THREE.Vector3();
 const V = new THREE.Vector3();
 const Q = new THREE.Quaternion();
 const R = new THREE.Matrix4();
-const ONE = new THREE.Vector3(1, 1, 1);
+const ONE = new THREE.Vector3(1, 1, 1), WIDE = new THREE.Vector3();
 
 function makeTag(name: string, color: string): THREE.Sprite {
   const c = document.createElement('canvas');

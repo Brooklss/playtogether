@@ -4,14 +4,14 @@
  * turns a build into a model.
  *
  * A build is one whole number: each part group owns a few bits of it, the car
- * in the lowest ones. A bare car index (0…4) is therefore a valid build with
+ * in the lowest ones (three, so eight cars at most). A bare car index (0…7) is therefore a valid build with
  * every part left as the car comes, and -1 means "let the game pick".
  */
 export interface CarStyle {
   name: string;
   /** One line for the picker. */
   blurb: string;
-  body: 'coupe' | 'rally';
+  body: 'coupe' | 'rally' | 'muscle' | 'pickup' | 'formula';
   /** 0 plain, 1 twin centre stripes, 2 two-tone sides, 3 stock-car sweep with race numbers. */
   livery: 0 | 1 | 2 | 3;
   kit: 'none' | 'gt' | 'rally' | 'stock';
@@ -27,7 +27,10 @@ export const CAR_STYLES: CarStyle[] = [
   { name: 'Kaido', blurb: 'Rally saloon: quickest off the line', body: 'rally', livery: 0, kit: 'none', rim: '#8a6a34', flake: 0.8 },
   { name: 'Vento GT', blurb: 'Fastest car here, but fragile and slow to get going', body: 'coupe', livery: 1, kit: 'gt', rim: '#17181b', flake: 0.55 },
   { name: 'Kaido RS', blurb: 'Best in corners and on grass or sand', body: 'rally', livery: 2, kit: 'rally', rim: '#d9dadd', flake: 0.6 },
-  { name: 'Ricochet', blurb: 'Heavy stock car: fast and very hard to wreck', body: 'rally', livery: 3, kit: 'stock', rim: '#c9ccd2', flake: 0.3, fresh: true },
+  { name: 'Ricochet', blurb: 'Heavy stock car: fast and very hard to wreck', body: 'rally', livery: 3, kit: 'stock', rim: '#c9ccd2', flake: 0.3 },
+  { name: 'Lancet', blurb: 'Open-wheel racer: corners like nothing else, breaks like glass', body: 'formula', livery: 0, kit: 'none', rim: '#1a1b1e', flake: 0.4, fresh: true },
+  { name: 'Boulder', blurb: 'Off-road pickup: grass, sand and snow hardly slow it down', body: 'pickup', livery: 2, kit: 'none', rim: '#2a2b2e', flake: 0.35, fresh: true },
+  { name: 'Ironside', blurb: 'Supercharged muscle car: brutal acceleration, lazy in corners', body: 'muscle', livery: 1, kit: 'none', rim: '#c4c7cc', flake: 0.7, fresh: true },
 ];
 
 /**
@@ -50,6 +53,9 @@ export const CAR_SPECS: CarSpec[] = [
   { top: 1.05, accel: 0.84, handling: 0.94, offroad: 0.47, strength: 0.8 },
   { top: 0.98, accel: 1.14, handling: 1.14, offroad: 0.8, strength: 1.1 },
   { top: 1.025, accel: 0.9, handling: 0.91, offroad: 0.6, strength: 1.8 },
+  { top: 1.045, accel: 1.02, handling: 1.2, offroad: 0.38, strength: 0.6 },
+  { top: 0.955, accel: 1.06, handling: 0.95, offroad: 0.93, strength: 2 },
+  { top: 1.02, accel: 1.36, handling: 0.84, offroad: 0.52, strength: 1.35 },
 ];
 export const specOf = (model: number): CarSpec => CAR_SPECS[model] ?? CAR_SPECS[0];
 
@@ -64,9 +70,9 @@ function statsOf(s: CarSpec) {
   const ten = (v: number) => String(Math.round(v * 10));
   const row = (label: string, v: number, text = ten(v)) => ({ label, value: v, text });
   return [
-    row('Top speed', bar(s.top, 0.975, 1.05), `${Math.round(TOP_SPEED * s.top * SPEEDO)} km/h`),
-    row('Acceleration', bar(s.accel, 0.84, 1.3)), row('Handling', bar(s.handling, 0.91, 1.14)),
-    row('Off-road', bar(s.offroad, 0.47, 0.8)), row('Strength', bar(s.strength, 0.8, 1.8)),
+    row('Top speed', bar(s.top, 0.955, 1.05), `${Math.round(TOP_SPEED * s.top * SPEEDO)} km/h`),
+    row('Acceleration', bar(s.accel, 0.84, 1.36)), row('Handling', bar(s.handling, 0.84, 1.2)),
+    row('Off-road', bar(s.offroad, 0.38, 0.93)), row('Strength', bar(s.strength, 0.6, 2)),
   ];
 }
 

@@ -75,6 +75,7 @@ const COLLIDE_RADIUS: Partial<Record<SceneryKind, number>> = {
   pine: 0.9, snowPine: 0.9, palm: 0.6, broadleaf: 1.1, cactus: 0.7, deadTree: 0.6,
   rock: 1.6, boulder: 3, iceRock: 2.2, lamp: 0.35, house: 6, building: 9, tower: 8,
   skyscraper: 12, neonSign: 0.5, mesa: 50,
+  cherry: 0.8, pagoda: 5.5, basalt: 2.6, grandstand: 14, tyres: 1.9, floodlight: 0.7, post: 0.7,
 };
 
 /** Cars are put back on the road before they get further out than this. */
@@ -82,8 +83,11 @@ const SOLID_WITHIN = 90;
 
 /** Buildings are blocks: half width and half depth of their walls (see view/structures.ts). */
 export const FOOTPRINT: Partial<Record<SceneryKind, [number, number]>> = {
-  building: [8.5, 6.5], house: [5.25, 4.2], tower: [9, 9], skyscraper: [13, 13],
+  building: [8.5, 6.5], house: [5.25, 4.2], tower: [9, 9], skyscraper: [13, 13], pagoda: [4.6, 4.6], grandstand: [14, 6], tyres: [2.3, 0.75],
 };
+
+/** How far beside the road the pillars of a gate stand. */
+export const GATE_OUT = 2.1;
 
 export class Track {
   readonly def: MapDef;
@@ -123,6 +127,7 @@ export class Track {
     this.placeItems();
     this.placeLamps();
     this.placeFrontage();
+    this.placeWalls();
     this.placeCones();
   }
 
@@ -386,6 +391,34 @@ export class Track {
     }
   }
 
+  /** Tyre walls behind the outside of sharp corners, and the feet of gates. */
+  private placeWalls() {
+    const p = this.main, hit = emptyHit(), every = Math.round(4.7 / SAMPLE_SPACING);
+    if (this.def.tyres) for (let i = 0; i < p.n; i += every) {
+      const bend = this.curvature(i, 8);
+      if (Math.abs(bend) < 0.0095 || p.barrier[i]) continue;
+      const side = bend > 0 ? 1 : -1, lat = side * (p.width / 2 + 9.5);
+      const x = p.x[i] - p.tz[i] * lat, z = p.z[i] + p.tx[i] * lat;
+      if (!this.nearestRoad(x, z, 40, hit) || Math.abs(hit.lateral) < hit.halfWidth + 8) continue;
+      this.cones.push({ kind: 'tyres', x, y: this.terrainHeight(x, z), z, rot: Math.atan2(p.tz[i] * side, -p.tx[i] * side), scale: 1, r: COLLIDE_RADIUS.tyres!, keep: 0 });
+    }
+    (this.def.avenues ?? []).forEach((o, oi) => {
+      const r = rng(hash(this.def.seed, 78, oi, 6));
+      for (const side of [-1, 1]) for (let along = o.every * r(); along < this.main.length; along += o.every * (0.8 + r() * 0.4)) {
+        const keep = r(), out = o.offset + r() * 2.2, scale = 0.75 + r() * 0.35, rot = r() * 6.28, f = along / this.main.length;
+        if (keep < (o.gaps ?? 0.1) || (o.ranges && !o.ranges.some(([a, b]) => (a <= b ? f >= a && f <= b : f >= a || f <= b)))) continue;
+        const q = this.pointAt(along), lat = side * (p.width / 2 + out), x = q.x - q.tz * lat, z = q.z + q.tx * lat;
+        if (!this.nearestRoad(x, z, 40, hit) || Math.abs(hit.lateral) - hit.halfWidth < o.offset - 0.6) continue;
+        if ([...this.lamps, ...this.frontage].some((b) => (b.x - x) ** 2 + (b.z - z) ** 2 < (b.r + 1.8) ** 2)) continue;
+        this.cones.push({ kind: o.kind, x, y: this.terrainHeight(x, z), z, rot, scale, r: (COLLIDE_RADIUS[o.kind] ?? 0) * scale, keep });
+      }
+    });
+    for (const f of this.def.gates ?? []) for (const side of [-1, 1]) {
+      const i = Math.round(f * p.n) % p.n, lat = side * (p.width / 2 + GATE_OUT);
+      this.cones.push({ kind: 'post', x: p.x[i] - p.tz[i] * lat, y: p.y[i], z: p.z[i] + p.tx[i] * lat, rot: 0, scale: 1, r: COLLIDE_RADIUS.post!, keep: 0 });
+    }
+  }
+
   /** Houses and shops lined up along the street. */
   private placeFrontage() {
     const hit = emptyHit();
@@ -552,6 +585,7 @@ export class Track {
     const s = t.scale;
     let h = t.base + t.amplitude * this.noise.fbm(x * s, z * s, 5);
     if (t.tilt) h += x * t.tilt[0] + z * t.tilt[1];
+    if (this.def.world.volcano) h += this.volcano(x, z, this.def.world.volcano);
     const walls = t.walls ?? 0;
     if (walls > 0) {
       const d = this.roadDistance(x, z);
@@ -571,6 +605,17 @@ export class Track {
       }
     }
     return h;
+  }
+
+  /** A cone that gets steeper towards the top, with gullies down its sides and a crater. */
+  private volcano(x: number, z: number, [vx, vz, R, H]: [number, number, number, number]): number {
+    const dx = x - vx, dz = z - vz, r = Math.hypot(dx, dz) / R;
+    if (r >= 1) return 0;
+    const rim = 0.1, k = 1 - Math.max(r, rim);
+    const gully = this.noise2.ridged(Math.atan2(dz, dx) * 3.2 + 9, r * 1.6, 3);
+    let h = H * (0.45 * k * k + 0.55 * k ** 3.2) * (1 - 0.16 * gully * smoothstep(rim, 0.3, r) * smoothstep(1, 0.6, r));
+    if (r < rim) h -= H * 0.13 * (1 - (r / rim) ** 2);
+    return h * smoothstep(40, 220, this.roadDistance(x, z));
   }
 
   /** Mountains: bent ridges with broad shoulders instead of lone spikes. */

@@ -21,6 +21,9 @@ export const MAPS: MapEntry[] = [
   { id: 'coastal', name: 'Sunset Coast', description: 'Seaside city streets, beaches and a cliff-top shortcut.', thumb: 'linear-gradient(160deg,#ff9a5a,#ff5fa2 45%,#2e86de)', load: () => json(import('./coastal.json')) },
   { id: 'canyon', name: 'Red Rock Canyon', description: 'Sandstone canyons, big jumps and a dusty dry riverbed.', thumb: 'linear-gradient(160deg,#ffcf7a,#e0703a 50%,#7a2e1d)', load: () => json(import('./canyon.json')) },
   { id: 'snow', name: 'Frostpeak Pass', description: 'Climb snowy mountain switchbacks under towering peaks.', thumb: 'linear-gradient(160deg,#e8f4ff,#8fb8e8 50%,#3a4f7a)', load: () => json(import('./snow.json')) },
+  { id: 'sakura', name: 'Cherry Pass', description: 'Up a mountain pass in full blossom, through old gates and down to the lake.', thumb: 'linear-gradient(160deg,#fbe3e8,#f29ab0 50%,#4d7f8f)', load: () => json(import('./sakura.json')) },
+  { id: 'ember', name: 'Ember Isle', description: 'Black basalt, rivers of lava and an angry volcano.', thumb: 'linear-gradient(160deg,#1c1216,#7a2a14 50%,#ff7a1a)', load: () => json(import('./ember.json')) },
+  { id: 'circuit', name: 'Silverbrook Ring', description: 'A grand-prix circuit in the rain, with full grandstands.', thumb: 'linear-gradient(160deg,#c3ccd3,#6f7d88 50%,#3f5a3a)', load: () => json(import('./circuit.json')) },
   { id: 'test', name: 'Practice Ring', description: 'A short, friendly loop for learning to drift.', thumb: 'linear-gradient(160deg,#bfe3ff,#7fb24a)', load: () => json(import('./test.json')) },
 ];
 

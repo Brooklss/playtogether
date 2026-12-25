@@ -9,6 +9,19 @@ export const DT = 1 / 60;
 
 /** Input bits, one number per hero and frame. */
 export const L = 1, R = 2, U = 4, D = 8, JUMP = 16, SKILL = 32, POWER = 64, CALL = 128, RESET = 256, ATTACK = 512;
+/** Set while the bow is aimed by mouse, stick or finger; the eight bits above it say where to (0 = right, 64 = up). */
+export const AIM = 1024, AIM_AT = 11, KEY_MASK = (1 << 19) - 1;
+/** All 256 directions, x and y in turn. Rounded, so that every browser gets the very same numbers. */
+export const DIRS = Array.from({ length: 512 }, (_, i) => Math.round((i % 2 ? Math.sin : Math.cos)(((i >> 1) / 128) * Math.PI) * 1e6) / 1e6);
+
+/** Gravity for crates and creatures. */
+export const G = 46;
+/**
+ * How brisk the heroes are. Speeds grow with this and accelerations with its square: every jump
+ * keeps its height and width and only takes less time, so rooms never need to change with it.
+ */
+export const TEMPO = 1.12;
+export const HERO_G = G * TEMPO * TEMPO;
 
 /** The two heroes. */
 export const BURR = 0, FILO = 1;

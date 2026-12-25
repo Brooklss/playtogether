@@ -38,8 +38,11 @@ export class Pen {
   /** Width of a normal line. */
   w = 0.036;
   ink = INK;
+  /** Pixels per unit for finished pieces; 0 = always draw everything anew. */
+  res = 0;
   private n = 0;
-  constructor(readonly g: Ctx, public seed = 1) { g.lineJoin = 'miter'; g.miterLimit = 2.6; g.lineCap = 'round'; }
+  private pieces = new Map<string, HTMLCanvasElement>();
+  constructor(public g: Ctx, public seed = 1) { g.lineJoin = 'miter'; g.miterLimit = 2.6; g.lineCap = 'round'; }
 
   /** Start counting shapes again, so that each keeps its own crooked corners. */
   begin(seed = this.seed) { this.seed = seed; this.n = 0; }
@@ -121,6 +124,26 @@ export class Pen {
 
   /** Draw in a turned and moved frame. */
   at(x: number, y: number, a: number, fn: () => void, sx = 1, sy = sx) { const g = this.g; g.save(); g.translate(x, y); g.rotate(a); if (sx !== 1 || sy !== 1) g.scale(sx, sy); fn(); g.restore(); }
+
+  /**
+   * Like `at`, for something that only moves and turns: it is drawn once, kept
+   * under its name (`key` = everything it depends on) and from then on put down
+   * like a paper cut-out. `box` = [left, bottom, right, top] around it.
+   */
+  piece(name: string, key: string, x: number, y: number, a: number, box: readonly [number, number, number, number], fn: () => void, sx = 1, sy = sx) {
+    const keep = this.n, draw = () => { this.n = 0; for (const c of name) this.n = this.n * 5 + c.charCodeAt(0) % 97; fn(); this.n = keep; };
+    if (!this.res) { this.at(x, y, a, draw, sx, sy); return; }
+    const id = `${name} ${key}`, [x0, y0, x1, y1] = box; let c = this.pieces.get(id);
+    if (!c) {
+      if (this.pieces.size > 90) this.pieces.delete(this.pieces.keys().next().value!);
+      c = document.createElement('canvas'); c.width = Math.ceil((x1 - x0) * this.res); c.height = Math.ceil((y1 - y0) * this.res);
+      const g = c.getContext('2d')!, was = this.g; g.miterLimit = was.miterLimit; g.lineCap = was.lineCap; g.setTransform(this.res, 0, 0, -this.res, -x0 * this.res, y1 * this.res);
+      this.g = g; draw(); this.g = was;
+    }
+    // Used last = thrown away last.
+    this.pieces.delete(id); this.pieces.set(id, c);
+    const g = this.g; g.save(); g.translate(x, y); g.rotate(a); g.scale(sx, -sy); g.drawImage(c, x0, -y1, c.width / this.res, c.height / this.res); g.restore();
+  }
 }
 
 /** Outline of a thick line through points. */

@@ -57,8 +57,11 @@ export class RootlightGame implements GameInstance {
   private hintsDone = new Set<number>();
   private roomT = 0;
   private resultIn = 0;
-  private prev = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
+  /** Heroes in the next frame. Pictures lie between now and then, so nothing you press is shown late. */
+  private next = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
+  /** Sudden small moves (a ledge, a correction from the network) fade out here. */
   private off = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
+  private impact = [0, 0];
   private movers: { o: Record<string, number>; k: string }[] = [];
   private was = new Float64Array(0);
   private now = new Float64Array(0);
@@ -83,9 +86,9 @@ export class RootlightGame implements GameInstance {
     this.menus = new Menus(this.ctx.hud);
     this.hud.onVoice = (who) => this.ctx.audio.sfx(who === 'burr' ? 'rlVoiceB' : who === 'filo' ? 'rlVoiceF' : 'rlVoiceE', 0.8, 0.88 + Math.random() * 0.3);
     this.input.onAny = (c) => { if (c === 'KeyM' && this.phase === 'play' && this.leads()) this.openMap(); if (c === 'KeyH' && this.phase === 'play') this.showHint(); };
-    this.input.aim = (x, y) => {
-      const w = this.world, h = w?.heroes[BURR];
-      if (!w || !h || this.phase !== 'play' || this.mode === 'couch' || this.me !== BURR || h.dead) return null;
+    this.input.aim = (x, y, slot) => {
+      const w = this.world, h = w?.heroes[slot === 'solo' ? this.me : this.active];
+      if (!w || !h || this.phase !== 'play' || h.dead) return null;
       const at = this.stage.cam.screen(h.x, h.y + 0.75), r = this.ctx.render.renderer.domElement.getBoundingClientRect();
       return { x: x - r.left - at.x * r.width, y: r.top + at.y * r.height - y };
     };
@@ -251,9 +254,10 @@ export class RootlightGame implements GameInstance {
   private touchNames() { const h = this.mine()[0]; this.input.setTouchNames(h === BURR ? 'Bow' : 'Sword', h === BURR ? 'Vine' : 'Dash', 'Power', h); }
 
   private names(h: HeroId) { return this.input.device === 'pad' && (this.mode !== 'couch' || this.slotOf(h) === 'p2') ? PAD_NAMES : this.input.device === 'touch' ? TOUCH_NAMES : KEY_NAMES[this.slotOf(h)]; }
+  private toldPull = false;
   private showKeys(sec: number) {
     if (this.input.touchRoot) return;
-    const rows = (this.mode === 'solo' ? ([this.active] as HeroId[]) : this.mine()).map((h) => { const n = this.names(h); return { hero: h, items: [[n.move, 'move'], [n.jump, 'jump'], [n.attack, h === BURR ? 'bow (hold and aim)' : 'sword'], [n.skill, h === BURR ? 'vine' : 'dash'], [n.power, h === BURR ? 'wake a plant' : 'leave your spark']] as [string, string][] }; });
+    const rows = (this.mode === 'solo' ? ([this.active] as HeroId[]) : this.mine()).map((h) => { const n = this.names(h), mouse = this.input.device === 'keys' && this.slotOf(h) !== 'p2'; return { hero: h, items: [[n.move, 'move'], [n.jump, 'jump'], [mouse ? `${n.attack} or mouse` : n.attack, h === BURR ? 'bow: hold, aim, let go' : 'sword'], [n.skill, h === BURR ? 'vine' : 'dash (any direction)'], [n.power, h === BURR ? 'wake a plant' : 'leave your spark']] as [string, string][] }; });
     if (this.mode === 'solo') rows[0].items.push(['Q', 'switch hero']);
     this.hud.keys(rows, sec);
   }
@@ -313,26 +317,39 @@ export class RootlightGame implements GameInstance {
     if (this.mode !== 'online' && !this.ctx.input.enabled) { this.input.next(); this.snap(); return; }
     if (this.mode === 'solo' && on && this.input.swap()) this.swap();
     const keys = [0, 0];
-    for (const h of this.mine()) keys[h] = on ? this.input.read(this.slotOf(h), this.upJumps(h)) : 0;
+    for (const h of this.mine()) keys[h] = on ? this.input.read(this.slotOf(h), this.upJumps(h), h === BURR) : 0;
     this.input.next();
 
-    // Where everything was, for smooth pictures in between.
-    const from = w.heroes.map((h) => ({ x: h.x, y: h.y })), room = w.ci;
-    this.was.set(this.now);
-    let ev: Ev[], went = true;
-    if (this.rb) { const f = this.rb.frame; ev = this.rb.update(keys[this.me]); went = this.rb.frame !== f; } else { w.step(keys[0], keys[1]); ev = w.events; }
+    const room = w.ci;
+    let ev: Ev[];
+    if (this.rb) ev = this.rb.update(keys[this.me]); else { w.step(keys[0], keys[1]); ev = w.events.slice(); }
     if (w.ci !== room) this.listMovers();
-    this.read(this.now);
     w.heroes.forEach((h, i) => {
-      const p = this.prev[i], o = this.off[i], vx = went ? h.vx * dt : 0, vy = went ? h.vy * dt : 0;
-      let ex = from[i].x - (h.x - vx), ey = from[i].y - (h.y - vy);
-      if (this.rb && Math.abs(ex) + Math.abs(ey) > 0.12 && Math.abs(ex) + Math.abs(ey) < 5 && !h.dead) { o.x += ex; o.y += ey; p.x = h.x - vx; p.y = h.y - vy; } else { p.x = from[i].x; p.y = from[i].y; ex = ey = 0; if (Math.hypot(h.x - from[i].x, h.y - from[i].y) > 3) { p.x = h.x; p.y = h.y; o.x = o.y = 0; } }
-      o.x *= 0.84; o.y *= 0.84;
+      const n = this.next[i], o = this.off[i], ex = n.x - h.x, ey = n.y - h.y, far = Math.abs(ex) + Math.abs(ey);
+      if (far > 3 || h.dead) o.x = o.y = 0;
+      // My friend's hero did something else than expected: glide over to where they really are.
+      else if (this.rb && i !== this.me && far > 0.12) { o.x += ex; o.y += ey; } else { o.x -= h.popX; o.y -= h.popY; }
+      o.x *= 0.82; o.y *= 0.82;
+      this.impact[i] = Math.max(this.impact[i], h.impact);
     });
+    this.foresee(keys);
     for (const e of ev) this.tell(e);
     this.hud.wait(this.rb && this.rb.waiting > 45 ? (this.rb.sure === 0 ? `Waiting for ${this.nameOf(this.mate)}` : `The line to ${this.nameOf(this.mate)} is slow`) : null);
     this.life(dt);
     if (this.resultIn > 0 && (this.resultIn -= dt) <= 0) this.finish();
+  }
+
+  /** Look one frame into the future. */
+  private foresee(keys: number[]) {
+    const w = this.world!, ci = w.ci;
+    this.read(this.was);
+    const look = () => {
+      const same = w.ci === ci;
+      w.heroes.forEach((h, i) => { this.next[i] = { x: h.x - h.popX, y: h.y - h.popY }; });
+      if (same) this.read(this.now); else this.now.set(this.was);
+    };
+    if (this.rb) this.rb.peek(look); else { const s = w.save(); w.step(keys[0], keys[1]); look(); w.load(s); w.events.length = 0; }
+    w.heroes.forEach((h, i) => { const n = this.next[i]; if (h.dead || Math.hypot(n.x - h.x, n.y - h.y) > 1.5) this.next[i] = { x: h.x, y: h.y }; });
   }
 
   private swap() {
@@ -348,6 +365,7 @@ export class RootlightGame implements GameInstance {
   private life(dt: number) {
     const w = this.world!, fx = this.stage.fx, a = this.ctx.audio;
     this.roomT += dt;
+    if (this.input.touchRoot && !this.toldPull && this.world!.burr.draw > 0 && this.mine().includes(BURR)) { this.toldPull = true; this.hud.hint('Hold Bow and pull to aim. Let go to shoot.', 7); }
     w.heroes.forEach((h, i) => {
       if (h.dead) return;
       const v = Math.abs(h.vx);
@@ -487,30 +505,31 @@ export class RootlightGame implements GameInstance {
     this.read(this.was); this.read(this.now);
   }
   private read(to: Float64Array) { for (let i = 0; i < this.movers.length; i++) to[i] = this.movers[i].o[this.movers[i].k]; }
-  private snap() { const w = this.world!; w.heroes.forEach((h, i) => { this.prev[i] = { x: h.x, y: h.y }; this.off[i] = { x: 0, y: 0 }; }); this.read(this.now); this.was.set(this.now); }
+  private snap() { const w = this.world!; w.heroes.forEach((h, i) => { this.next[i] = { x: h.x, y: h.y }; this.off[i] = { x: 0, y: 0 }; }); this.read(this.now); this.was.set(this.now); }
 
   private look(i: HeroId, k: number): HeroLook {
-    const w = this.world!, h = w.heroes[i], o = w.heroes[i ? 0 : 1], p = this.prev[i], x = p.x + (h.x - p.x) * k + this.off[i].x, y = p.y + (h.y - p.y) * k + this.off[i].y;
+    const w = this.world!, h = w.heroes[i], o = w.heroes[i ? 0 : 1], n = this.next[i], x = h.x + (n.x - h.x) * k + this.off[i].x, y = h.y + (n.y - h.y) * k + this.off[i].y, impact = this.impact[i];
+    this.impact[i] = 0;
     const ring = h.hook >= 0 ? w.room.ch.hooks[h.hook] : null, close = !o.dead && Math.hypot(o.x - x, o.y - y) < 7;
     return {
       x, y, vx: h.vx, vy: h.vy, face: h.face || 1, ground: h.ground, swim: h.swim, climb: h.climb, glide: h.glide, wall: h.wall, dash: h.dash > 0, zip: h.zip >= 0, push: h.push,
       hook: ring, dead: h.dead > 0, dread: h.dread, lit: i === FILO && h.lit && this.stage.sparkHome, busy: i === BURR ? w.room.buds.reduce((n, b) => n + (b.order ? 1 : 0), 0) : 0,
       act: h.act, actT: h.act ? Math.min(1, (h.actT + k) / CUTS[h.act][0]) : 0, draw: h.draw ? Math.min(1, h.draw / DRAW) : -1, aim: Math.atan2(h.ay, h.ax * (h.face || 1)),
       armed: h.cool > 0 || h.charge > 6 || w.room.foes.some((f) => alive(f) && Math.abs(f.x - x) < 11 && Math.abs(f.y - y) < 7), hurt: h.hp < HP ? h.inv / INVUL : 0,
-      impact: h.impact, talk: this.hud.speaker === i, look: close ? { x: o.x, y: o.y + 0.9 } : null,
+      impact, talk: this.hud.speaker === i, look: close ? { x: o.x, y: o.y + 0.9 } : null,
     };
   }
 
   render(frameDt: number, alpha: number) {
     const w = this.world;
     if (this.disposed || !w || !this.stage) return;
-    const dt = Math.min(0.05, frameDt), live = this.phase !== 'menu' && !this.busy, k = live ? Math.max(0, Math.min(1, alpha)) : 1;
+    const dt = Math.min(0.05, frameDt), live = this.phase !== 'menu' && !this.busy, k = live ? Math.max(0, Math.min(1, alpha)) : 0;
     const looks: [HeroLook, HeroLook] = [this.look(0, k), this.look(1, k)];
-    for (let i = 0; i < this.movers.length; i++) { const m = this.movers[i], d = this.now[i] - this.was[i]; m.o[m.k] = Math.abs(d) > 2 ? this.now[i] : this.was[i] + d * k; }
-    const shots = w.room.shots, late = (1 - k) / 60;
-    for (const s of shots) { s.x -= s.vx * late; s.y -= s.vy * late; }
-    this.stage.draw(dt, looks, this.mine());
-    for (const s of shots) { s.x += s.vx * late; s.y += s.vy * late; }
+    for (let i = 0; i < this.movers.length; i++) { const m = this.movers[i], d = this.now[i] - this.was[i]; m.o[m.k] = Math.abs(d) > 2 ? this.was[i] : this.was[i] + d * k; }
+    const shots = w.room.shots, on = k / 60;
+    for (const s of shots) { s.x += s.vx * on; s.y += s.vy * on; }
+    this.stage.cam.thumbs = !!this.input.touchRoot; this.stage.draw(dt, looks, this.mine());
+    for (const s of shots) { s.x -= s.vx * on; s.y -= s.vy * on; }
     const cam = this.stage.cam;
     if (live) {
       this.hud.update(dt, [cam.screen(this.stage.heroes[0].head.x, this.stage.heroes[0].head.y + 0.75), cam.screen(this.stage.heroes[1].head.x, this.stage.heroes[1].head.y + 0.7)]);
@@ -521,7 +540,7 @@ export class RootlightGame implements GameInstance {
         this.hud.friend(other ?? 0, other === null || looks[other].dead ? null : cam.screen(looks[other].x, looks[other].y + 0.7));
       }
     }
-    for (let i = 0; i < this.movers.length; i++) this.movers[i].o[this.movers[i].k] = this.now[i];
+    for (let i = 0; i < this.movers.length; i++) this.movers[i].o[this.movers[i].k] = this.was[i];
   }
 
   private promptFor(id: HeroId): Prompt | null {

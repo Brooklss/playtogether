@@ -5,10 +5,10 @@
  * computer go back a few frames when a friend's key press arrives late.
  */
 import { BURST_R, HP, PERCH, hurt, mend, stepFoes, stepShots } from './combat';
-import { BURR, DT, FILO, JUMP, T, type Ev, type HeroId, type SimEvent } from './defs';
+import { BURR, DT, FILO, G, JUMP, T, TEMPO, type Ev, type HeroId, type SimEvent } from './defs';
 import { buildLevel, type Level } from './level';
 import type { LevelDef } from './defs';
-import { G, GRAB_RANGE, Hero, LEAVES, REACH } from './hero';
+import { GRAB_RANGE, Hero, LEAVES, REACH } from './hero';
 import { Room, type Bud, type Crate, type Solid, type Water } from './room';
 import { StateIO } from './state';
 
@@ -73,7 +73,7 @@ export class World {
     for (const h of this.heroes) {
       const s = this.spawnOf(h);
       h.place(s.x, s.y);
-      h.face = 1; h.spark = 0;
+      h.face = 1; h.spark = 0; h.sx = -1;
     }
     this.buildSolids();
   }
@@ -295,7 +295,7 @@ export class World {
     if (hit) {
       // Barely missed the ledge? Climb those last centimetres.
       const top = Math.floor(h.y) + 1;
-      if (dir === s && h.dash === 0 && !h.ground && h.vy < 6 && top - h.y < 0.34 && this.free(nx + s * 0.1 - h.hw, nx + s * 0.1 + h.hw, top + 0.01, top + h.h)) { h.y = top + 0.01; h.x = nx + s * 0.06; h.vy = Math.max(h.vy, 0); return; }
+      if ((h.dash ? h.dvy === 0 : dir === s && h.vy < 6 * TEMPO) && !h.ground && top - h.y < 0.34 && this.free(nx + s * 0.1 - h.hw, nx + s * 0.1 + h.hw, top + 0.01, top + h.h)) { h.popY += top + 0.01 - h.y; h.y = top + 0.01; h.x = nx + s * 0.06; h.vy = Math.max(h.vy, 0); return; }
       h.vx = 0;
     }
     h.x = nx;
@@ -327,7 +327,7 @@ export class World {
         // Clip a corner by a little: slide around it instead of stopping dead.
         for (const k of [0.12, -0.12, 0.24, -0.24, 0.36, -0.36]) {
           if (k * h.vx < 0 && Math.abs(h.vx) > 1) continue;
-          if (this.free(x0 + k, x1 + k, h.y, ny + h.h)) { h.x += k; h.y = ny; return false; }
+          if (this.free(x0 + k, x1 + k, h.y, ny + h.h)) { h.x += k; h.popX += k; h.y = ny; return false; }
         }
         h.y = Math.max(h.y, roof - h.h); h.vy = Math.min(h.vy, 0);
         return false;
@@ -470,12 +470,12 @@ export class World {
   }
 
   updraftAt(x: number, y: number): number {
-    for (const f of this.room.fans) if (f.on && (f.def.dir ?? 'u') === 'u' && x > f.box.x && x < f.box.x + f.box.w && y > f.box.y && y < f.box.y + f.box.h) return y > f.box.y + f.box.h - 1.2 ? 0.8 : f.def.power ?? 8;
+    for (const f of this.room.fans) if (f.on && (f.def.dir ?? 'u') === 'u' && x > f.box.x && x < f.box.x + f.box.w && y > f.box.y && y < f.box.y + f.box.h) return y > f.box.y + f.box.h - 1.2 ? 0.8 : (f.def.power ?? 8) * TEMPO;
     return 0;
   }
 
   windAt(h: Hero): number {
-    for (const f of this.room.fans) if (f.on && f.def.dir && f.def.dir !== 'u' && h.x > f.box.x && h.x < f.box.x + f.box.w && h.y + 0.6 > f.box.y && h.y + 0.6 < f.box.y + f.box.h) return (f.def.dir === 'l' ? -1 : 1) * (f.def.power ?? 6) * (h.glide ? 1.15 : h.ground ? 0.3 : 1);
+    for (const f of this.room.fans) if (f.on && f.def.dir && f.def.dir !== 'u' && h.x > f.box.x && h.x < f.box.x + f.box.w && h.y + 0.6 > f.box.y && h.y + 0.6 < f.box.y + f.box.h) return (f.def.dir === 'l' ? -1 : 1) * (f.def.power ?? 6) * TEMPO * (h.glide ? 1.15 : h.ground ? 0.3 : 1);
     return 0;
   }
 
@@ -577,8 +577,8 @@ export class World {
     f.spark = 0; f.dashReady = true;
   }
 
-  /** Burr's vine: swing from a ring, or pull a crate closer. */
-  whip(h: Hero) {
+  /** Burr's vine: swing from a ring, or pull a crate closer. `again` = still trying: only rings, and no noise. */
+  whip(h: Hero, again = false): boolean {
     const r = this.room, x = h.x, y = h.y + 0.7;
     let best = -1, d2 = GRAB_RANGE * GRAB_RANGE;
     r.ch.hooks.forEach((k, i) => {
@@ -588,14 +588,16 @@ export class World {
       const d = (dx * dx + dy * dy) * (dx * h.face >= -0.5 ? 1 : 1.8);
       if (d < d2 && this.clear(x, y, k.x, k.y)) { d2 = d; best = i; }
     });
-    if (best >= 0) return h.grab(this, best, r.ch.hooks[best].x, r.ch.hooks[best].y);
+    if (best >= 0) { h.grab(this, best, r.ch.hooks[best].x, r.ch.hooks[best].y); return true; }
+    if (again) return false;
     let pick = -1, near = 8;
     r.crates.forEach((c, i) => {
       const dx = Math.abs(c.x - x);
       if (!c.hung && dx < near && dx > c.hw + h.hw + 0.05 && Math.abs(c.y + c.h / 2 - y) < 1.4 && this.clear(x, y, c.x, c.y + c.h / 2)) { near = dx; pick = i; }
     });
-    if (pick >= 0) { const c = r.crates[pick]; c.vx = c.x > x ? -10.5 : 10.5; h.face = c.x > x ? 1 : -1; this.emit('whip', c.x, c.y + c.h / 2, pick); }
-    else this.emit('whip', x + h.face * 2.6, y + 0.6, -1);
+    if (pick >= 0) { const c = r.crates[pick]; c.vx = c.x > x ? -10.5 : 10.5; h.face = c.x > x ? 1 : -1; this.emit('whip', c.x, c.y + c.h / 2, pick); return true; }
+    this.emit('whip', x + h.face * 2.6, y + 0.6, -1);
+    return false;
   }
 
   // ================================================================ creatures, dangers, prizes
@@ -623,7 +625,7 @@ export class World {
         const stomp = h.vy < -2 && h.y > k.y + 0.3;
         if (stomp || h.dash > 0 || h.zip >= 0) {
           k.flip = 330;
-          if (stomp) { h.vy = h.inp & JUMP ? 21 : 13; h.rising = false; h.dashReady = true; h.dash = 0; h.y = Math.max(h.y, k.y + 0.8); }
+          if (stomp) { h.vy = (h.inp & JUMP ? 21 : 13) * TEMPO; h.rising = false; h.dashReady = true; h.dash = 0; h.y = Math.max(h.y, k.y + 0.8); }
           this.emit('flip', k.x, k.y + 0.4, r.husks.indexOf(k));
         } else hurt(this, h, k.x);
       }
@@ -695,6 +697,7 @@ export class World {
         else if ((h.dread += DT / 1.7) >= 1) dead = true;
       }
       if (dead) { h.die(this); continue; }
+      if (h.ground && this.firmGround(h)) { h.sx = h.x; h.sy = h.y; }
       r.ch.seeds.forEach((s, i) => {
         const bit = 1 << (this.seedBase(this.ci) + i);
         if (!(this.seeds & bit) && in4(s.x - 0.5, s.x + 0.5, s.y - 0.5, s.y + 0.5)) { this.seeds |= bit; this.emit('seed', s.x, s.y, this.seedBase(this.ci) + i); }
@@ -728,14 +731,28 @@ export class World {
       this.room.reset();
       this.filo.spark = 0; this.burst = 0;
       for (const h of this.heroes) h.hp = HP;
+      for (const h of this.heroes) h.sx = -1;
       this.emit('chamber', this.burr.x, this.burr.y, this.ci);
     }
   }
 
+  /** Real ground, not something that moves or grows, with a step of room to both sides. */
+  private firmGround(h: Hero): boolean {
+    const cx = Math.floor(h.x), row = Math.floor(h.y - 0.5);
+    if (Math.abs(h.y - row - 1) > 0.02) return false;
+    for (let x = cx - 1; x <= cx + 1; x++) { const t = this.tile(x, row), on = this.tile(x, row + 1); if (!(firm(t) || t === T.BRANCH) || (on >= T.THORN_UP && on <= T.THORN_LEFT)) return false; }
+    return true;
+  }
+
+  /** Back to the last safe spot, or to the entrance when that spot is no longer safe. */
   respawn(h: Hero) {
     if (this.room.strict) { this.resetRoom(); return; }
-    const s = this.spawnOf(h);
+    let s = this.spawnOf(h);
+    const b = this.room.ch.box, x = h.sx, y = h.sy;
+    if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h && this.free(x - h.hw, x + h.hw, y + 0.02, y + h.h) && !this.waterAt(x, y + 0.5)
+      && !(this.room.dark && !this.isLit(x, y + 0.6)) && !this.room.tides.some((t) => t.going) && !this.room.arcs.some((a) => x + 1 > a.box.x && x - 1 < a.box.x + a.box.w && y + 2 > a.box.y && y < a.box.y + a.box.h)) s = { x, y };
     h.place(s.x, s.y);
+    h.inv = 50;
     if (h.id === FILO) h.spark = 0;
     this.emit('respawn', h.x, h.y + 0.6, h.id);
   }

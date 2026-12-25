@@ -7,6 +7,7 @@
  * All of it is simulated on the CPU and drawn with three instanced draw calls.
  */
 import * as THREE from 'three';
+import type { MapDef } from '../sim/mapTypes';
 import { NOISE } from './shading';
 
 const COMMON_VERT = /* glsl */ `
@@ -275,10 +276,77 @@ const GLASS = new THREE.Color('#c9d6dc');
 const BLACK = new THREE.Color('#0c0c0d');
 const SMOKE = new THREE.Color('#d6d7da');
 const SOOT = new THREE.Color('#2a2a2c');
+const MIST = new THREE.Color(1.05, 1.1, 1.16);
+const PETAL = new THREE.Color(0.95, 0.62, 0.7);
+
+/**
+ * Rain: drops in a box that travels with the camera, all worked out on the
+ * graphics card. Every drop is smeared along its path as the camera sees it, so
+ * the rain falls straight when you stand and comes at you when you drive.
+ */
+class Rain {
+  readonly mesh: THREE.Mesh;
+  private geo = new THREE.InstancedBufferGeometry();
+  private mat: THREE.ShaderMaterial;
+  private last = new THREE.Vector3(1e9, 0, 0);
+  private vel = new THREE.Vector3();
+
+  constructor(n: number, color: THREE.Color) {
+    const quad = new THREE.PlaneGeometry(1, 1), seed = new Float32Array(n * 4);
+    for (let i = 0; i < seed.length; i++) seed[i] = Math.random();
+    this.geo.index = quad.index;
+    this.geo.setAttribute('position', quad.attributes.position);
+    this.geo.setAttribute('uv', quad.attributes.uv);
+    this.geo.setAttribute('seed', new THREE.InstancedBufferAttribute(seed, 4));
+    this.geo.instanceCount = n;
+    this.mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      uniforms: { uFall: { value: new THREE.Vector3() }, uSeen: { value: new THREE.Vector3(0, -20, 0) }, uCam: { value: new THREE.Vector3() }, uColor: { value: color } },
+      vertexShader: /* glsl */ `
+        attribute vec4 seed; uniform vec3 uFall, uSeen, uCam; varying vec2 vQ; varying float vA;
+        void main() {
+          const vec3 BOX = vec3(34.0, 17.0, 34.0);
+          vec3 p = mod(seed.xyz * BOX + uFall - uCam, BOX) - BOX * 0.5;
+          vec3 smear = uSeen * (0.013 + seed.w * 0.007);
+          vec4 a = viewMatrix * vec4(p + uCam + smear * position.y, 1.0);
+          vec2 dir = (viewMatrix * vec4(smear, 0.0)).xy; dir = normalize(dir + vec2(1e-4, 0.0));
+          float far = -a.z, wide = 0.006 + 0.0012 * max(far, 0.0);
+          a.xy += vec2(-dir.y, dir.x) * position.x * wide;
+          vA = smoothstep(0.8, 2.6, far) * (1.0 - smoothstep(11.0, 17.0, length(p))) * (0.35 + 0.65 * seed.w);
+          vQ = uv * 2.0 - 1.0;
+          gl_Position = projectionMatrix * a;
+        }`,
+      fragmentShader: /* glsl */ `
+        varying vec2 vQ; varying float vA; uniform vec3 uColor;
+        void main() {
+          float a = (1.0 - vQ.x * vQ.x) * (1.0 - vQ.y * vQ.y) * vA * 0.42;
+          gl_FragColor = vec4(uColor, a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    this.mesh = new THREE.Mesh(this.geo, this.mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 10;
+  }
+
+  update(dt: number, cam: THREE.Vector3) {
+    const u = this.mat.uniforms, fall = u.uFall.value as THREE.Vector3;
+    const step = this.last.distanceTo(cam);
+    // Camera cuts are not speed.
+    if (dt > 0 && step < 6) this.vel.lerp(this.last.sub(cam).multiplyScalar(-1 / dt), 1 - Math.exp(-dt * 8));
+    this.last.copy(cam);
+    fall.x = (fall.x + 2.6 * dt) % 340; fall.y = (fall.y - 21 * dt) % 170; fall.z = (fall.z + 1.1 * dt) % 340;
+    (u.uSeen.value as THREE.Vector3).set(2.6, -21, 1.1).addScaledVector(this.vel, -0.55);
+    (u.uCam.value as THREE.Vector3).copy(cam);
+  }
+
+  dispose() { this.geo.dispose(); this.mat.dispose(); }
+}
 
 export interface EffectsOptions {
   sunDir: THREE.Vector3; sunColor: THREE.Color; ambient: THREE.Color; dust: THREE.Color;
-  weather: 'snow' | 'dust' | 'none' | undefined; shadows: boolean;
+  weather: MapDef['sky']['weather']; shadows: boolean;
 }
 
 export class Effects {
@@ -288,6 +356,7 @@ export class Effects {
   private rings: { mesh: THREE.Mesh; t: number; dur: number; max: number }[] = [];
   private ringGeo = new THREE.RingGeometry(0.8, 1, 64, 1);
   private weatherAcc = 0;
+  private rain: Rain | null = null;
   private group = new THREE.Group();
   readonly dustColor: THREE.Color;
   wind = new THREE.Vector2();
@@ -303,7 +372,16 @@ export class Effects {
     }));
     this.bits = new Debris(Math.max(24, Math.floor(budget / 14)), o.shadows);
     this.group.add(this.puffs.mesh, this.streaks.mesh, this.bits.mesh);
+    if (o.weather === 'rain') {
+      this.rain = new Rain(Math.round(Math.max(1800, Math.min(5200, budget * 2.6))), new THREE.Color(0.62, 0.67, 0.73));
+      this.group.add(this.rain.mesh);
+    }
     scene.add(this.group);
+  }
+
+  /** Water thrown up by a tyre on a wet road: hangs in the air behind the car. */
+  plume(x: number, y: number, z: number, vx: number, vz: number, amount: number) {
+    this.puffs.emit({ x: x + r(0.15), y: y + 0.1, z: z + r(0.15), vx: vx * 0.42 + r(1.1), vy: 0.9 + Math.random() * (0.8 + amount * 1.6), vz: vz * 0.42 + r(1.1), floor: y, life: 0.6 + Math.random() * 0.9 * amount, size: 0.4, grow: 4.4, drag: 1.7, gravity: 0.9, spin: r(1.2), color: MIST, alpha: 0.2 + amount * 0.3 });
   }
 
   /** Smoke from a sliding tyre. `heat` 0..1. */
@@ -402,12 +480,15 @@ export class Effects {
 
   update(dt: number, cam: THREE.Vector3) {
     const w = this.o.weather;
-    if (w === 'snow' || w === 'dust') {
-      this.weatherAcc += dt * (w === 'snow' ? this.budget * 0.16 : this.budget * 0.012);
+    if (w && w !== 'none') {
+      this.weatherAcc += dt * this.budget * { snow: 0.16, dust: 0.012, petals: 0.05, ash: 0.09, rain: 0 }[w];
+      this.rain?.update(dt, cam);
       while (this.weatherAcc >= 1) {
         this.weatherAcc--;
         const x = cam.x + r(45), z = cam.z + r(45);
         if (w === 'snow') this.streaks.emit({ x, y: cam.y + r(4) + 9, z, vx: 2.2 + r(0.8), vy: -3.4 - Math.random(), vz: 0.8 + r(0.8), life: 3.4, size: 0.03 + Math.random() * 0.03, stretch: 0.12, color: C.set('#dfe7f2').multiplyScalar(0.55), alpha: 0.8 });
+        else if (w === 'ash') this.streaks.emit({ x, y: cam.y + r(7) + 3, z, vx: 3 + r(1.5), vy: 0.5 + r(1.1), vz: 1.2 + r(1.5), life: 2 + Math.random() * 1.6, size: 0.018 + Math.random() * 0.024, stretch: 0.05, color: C.setRGB(5, 1.2 + Math.random(), 0.16), gravity: -0.2, drag: 0.1 });
+        else if (w === 'petals') this.puffs.emit({ x: cam.x + r(34), y: cam.y + 5 + r(5), z: cam.z + r(34), vx: 2.6 + r(1.2), vy: -0.9 - Math.random() * 0.7, vz: 1.1 + r(1.2), life: 5, size: 0.055 + Math.random() * 0.04, grow: 0, color: PETAL, alpha: 0.95, spin: r(5) });
         else this.puffs.emit({ x, y: cam.y - 2 + Math.random() * 3, z, vx: 7, vy: 0.2, vz: 2.4, life: 3, size: 3, grow: 1.5, color: this.dustColor, alpha: 0.07, spin: r(0.3) });
       }
     }
@@ -431,6 +512,7 @@ export class Effects {
     ((this.puffs.mesh.material as THREE.ShaderMaterial).uniforms.uMap.value as THREE.Texture).dispose();
     this.puffs.dispose();
     this.streaks.dispose();
+    this.rain?.dispose();
     this.bits.dispose();
     this.ringGeo.dispose();
     for (const q of this.rings) (q.mesh.material as THREE.Material).dispose();

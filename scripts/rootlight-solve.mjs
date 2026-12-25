@@ -11,6 +11,7 @@
 import { createServer } from 'vite';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { availableParallelism } from 'node:os';
 
 const [only, roomArg, mode] = process.argv.slice(2);
 const file = 'tests/rootlight/solutions.json';
@@ -19,10 +20,11 @@ const vite = await createServer({ server: { middlewareMode: true, hmr: false, ws
 const { Solver, pack } = await vite.ssrLoadModule('/tests/rootlight/solver.ts');
 const { World } = await vite.ssrLoadModule('/src/games/rootlight/sim/world.ts');
 const { LEVELS } = await vite.ssrLoadModule('/src/games/rootlight/levels/index.ts');
+const LANES = Math.max(2, Math.min(8, Math.floor(availableParallelism() / 2)));
 let bad = 0;
 if (!only) {
-  // One process per level, four at a time.
-  const todo = LEVELS.map((l) => l.id);
+  // One process per level, several at a time.
+  const todo = LEVELS.map((l) => l.id).sort((a, b) => b.localeCompare(a)); // the long ones first
   const all = {};
   const next = async () => {
     for (let id = todo.shift(); id; id = todo.shift()) await new Promise((done) => {
@@ -33,7 +35,7 @@ if (!only) {
     });
   };
   await vite.close();
-  await Promise.all([next(), next(), next(), next()]);
+  await Promise.all(Array.from({ length: LANES }, next));
   const sorted = Object.fromEntries(LEVELS.filter((l) => all[l.id]).map((l) => [l.id, all[l.id]]));
   writeFileSync(file, JSON.stringify(sorted, null, 1) + '\n');
   process.exit(bad ? 1 : 0);
