@@ -128,7 +128,7 @@ export class FightStats {
   }
 }
 
-export interface ResultInfo { winner: string; color: string; fighter: number; score: string; isHost: boolean; onRematch: () => void; onLobby: () => void }
+export interface ResultInfo { winner: string; color: string; fighter: number; score: string; isHost: boolean; onRematch: () => void; onLobby: () => void; /** Back to the fighter select; left out when that cannot be done. */ onChange?: () => void }
 
 export function resultCard(o: ResultInfo, stats: FightStats, names: [string, string], fighters: [number, number]): HTMLElement {
   const f = FIGHTERS[o.fighter];
@@ -147,7 +147,8 @@ export function resultCard(o: ResultInfo, stats: FightStats, names: [string, str
       o.isHost
         ? h('div', { class: 'keys' },
           h('button', { class: 'primary big grow', type: 'button', onclick: o.onRematch }, 'Rematch'),
-          h('button', { class: 'big', type: 'button', onclick: o.onLobby }, 'Back to lobby'))
+          o.onChange ? h('button', { class: 'big', type: 'button', onclick: o.onChange }, 'Change fighters') : null,
+          h('button', { class: 'big', type: 'button', onclick: o.onLobby }, 'Lobby'))
         : h('div', { class: 'hold' }, 'Waiting for the host to start a rematch')));
   return el;
 }

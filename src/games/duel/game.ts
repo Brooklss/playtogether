@@ -1203,6 +1203,7 @@ export class DuelGame implements GameInstance {
       score: `${st.fighters[0].wins} – ${st.fighters[1].wins}`,
       isHost: this.ctx.net.isHost(),
       onRematch: () => this.rematch(),
+      onChange: this.plan.practice ? undefined : () => { this.changeFighters(); },
       onLobby: () => this.ctx.returnToLobby(),
     });
   }
