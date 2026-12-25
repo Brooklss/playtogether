@@ -1,10 +1,11 @@
-/** Lobby screen: invite friends, see who is here, pick options, start. */
+/** Lobby screen, the green room: invite friends, see who is here, pick options, start. */
 import { copyText, h } from './dom';
 import { backdrop, gamePicture } from './background';
 import { hasShareSheet, inviteQr, shareInvite, whatsappLink } from './invite';
 import { icon } from './icons';
 import { fullscreenButton } from './fullscreen';
 import { getPart } from './looks';
+import { faceOff, liveBug, mainLook, portrait, putOnAir } from './broadcast';
 import type { ChatMessage, LobbyState, RoomSession } from '../net/session';
 import type { TransportStatus } from '../net/transport';
 import type { GameModule, GameOptionDef, GameOptions } from '../types';
@@ -17,17 +18,18 @@ export interface LobbyActions {
 
 export class LobbyScreen {
   readonly el: HTMLElement;
+  private countEl = h('span', { class: 'count' });
   private playersEl = h('div', { class: 'player-list' });
   private gameEl = h('div', { class: 'col' });
   private chatLog = h('div', { class: 'chat-log' });
   private actionsEl = h('div', { class: 'lobby-actions' });
   private statusEl = h('span', { class: 'net-chip' });
-  private bg: ReturnType<typeof backdrop>;
+  private slate = h('section', { class: 'slate', 'aria-hidden': 'true' });
+  private slateKey = '';
   private pingTimer: ReturnType<typeof setInterval>;
 
   constructor(root: HTMLElement, private session: RoomSession, private games: GameModule[], a: LobbyActions, private solo: boolean) {
     const code = session.code;
-    this.bg = backdrop(games, session.state.gameId);
     const chatInput = h('input', { type: 'text', placeholder: 'Message', 'aria-label': 'Chat message', maxLength: 200, autocomplete: 'off' });
     const sendChat = () => { session.chat(chatInput.value); chatInput.value = ''; };
     chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChat(); });
@@ -37,16 +39,17 @@ export class LobbyScreen {
     const copy = async (text: string, done: string) => a.toast((await copyText(text)) ? done : text);
 
     this.el = h('div', { class: `screen lobby-screen${solo ? ' solo' : ''}` },
-      this.bg.el,
+      backdrop('tunnel'),
       h('header', { class: 'topbar' },
         h('button', { class: 'ghost', onclick: () => a.leave() }, icon('back'), solo ? 'Back' : 'Leave'),
+        h('span', { class: 'room-sign' }, 'Green room'),
         h('div', { class: 'grow' }),
-        solo ? null : this.statusEl,
+        solo ? liveBug('Stand by') : this.statusEl,
         fullscreenButton(() => a.toast('Your browser would not go full screen. Try Fn + F11.')),
         h('button', { class: 'icon-btn', title: 'Settings', 'aria-label': 'Settings', onclick: () => a.settings() }, icon('gear')),
       ),
       h('div', { class: 'lobby' },
-        solo ? null : h('section', { class: 'panel invite' },
+        solo ? this.slate : h('section', { class: 'panel invite ticket' },
           h('div', { class: 'invite-main' },
             h('h2', {}, 'Invite your friends'),
             h('p', { class: 'muted' }, 'They open the link and land right here.'),
@@ -57,11 +60,11 @@ export class LobbyScreen {
             h('button', { class: 'code-line', title: 'Copy the code', onclick: () => void copy(code, 'Code copied') },
               h('span', {}, 'or tell them the code'), h('b', { class: 'room-code' }, code)),
           ),
-          qr,
+          h('div', { class: 'stub' }, qr, h('span', {}, 'Scan to join')),
         ),
-        h('section', { class: 'panel players' }, h('h3', {}, solo ? 'You' : 'Players'), this.playersEl),
+        h('section', { class: 'panel players' }, h('h3', {}, solo ? 'You' : 'Players', solo ? null : this.countEl), this.playersEl),
         h('section', { class: 'panel setup' }, this.gameEl, this.actionsEl),
-        solo ? null : h('section', { class: 'panel chat' }, h('h3', {}, 'Chat'), this.chatLog, h('div', { class: 'chat-form' }, chatInput, h('button', { onclick: sendChat }, 'Send'))),
+        solo ? null : h('section', { class: 'panel chat' }, h('h3', {}, 'Chat', h('i', { class: 'grille' })), this.chatLog, h('div', { class: 'chat-form' }, chatInput, h('button', { onclick: sendChat }, 'Send'))),
       ),
     );
     root.appendChild(this.el);
@@ -99,22 +102,40 @@ export class LobbyScreen {
     }
   }
 
+  /** Playing alone: the bout on a monitor, where the invitation would be. */
+  private drawSlate(game: GameModule, a: number | null, b: number | null) {
+    const key = `${game.id}|${a}|${b}`;
+    if (!this.solo || key === this.slateKey) return;
+    this.slateKey = key;
+    this.slate.replaceChildren(h('div', { class: 'board' }, h('div', { class: 'board-screen' },
+      h('div', { class: 'board-pic cut' }, faceOff(game.id, a, b) ?? gamePicture(game)),
+      h('i', { class: 'led' }),
+      h('div', { class: 'lower-third cut' }, h('div', { class: 'lt-top' }, h('span', { class: 'lt-tab' }, 'Up next')), h('div', { class: 'lt-title' }, h('h2', {}, game.name))),
+    )));
+  }
+
   update(s: LobbyState) {
     const ses = this.session;
     const isHost = ses.isHost;
     const game = this.games.find((g) => g.id === s.gameId) ?? this.games[0];
-    this.bg.show(game.id);
+    const order = [...s.players].sort((a, b) => a.joinOrder - b.joinOrder);
+    const known = (i: number) => { const n = order[i] ? mainLook(game, order[i].look) : -1; return n < 0 ? null : n; };
+    putOnAir(game, known(0), known(1));
+    this.drawSlate(game, known(0), known(1));
 
     // Players
     const free = Math.max(0, game.maxPlayers - s.players.length);
+    this.countEl.textContent = `${s.players.length} / ${game.maxPlayers}`;
+    this.playersEl.classList.toggle('many', order.length > 3);
     this.playersEl.replaceChildren(
-      ...[...s.players].sort((a, b) => a.joinOrder - b.joinOrder).map((p) =>
-        h('div', { class: 'player' },
-          h('span', { class: 'dot', style: `--c:${p.color}` }),
+      ...order.map((p, i) =>
+        h('div', { class: 'player', style: `--c:${p.color}` },
+          h('span', { class: 'dot', style: `--c:${p.color}` }, portrait(game.id, mainLook(game, p.look)) ?? `${i + 1}`),
           h('span', { class: 'name' }, p.name, p.id === ses.selfId ? h('span', { class: 'muted' }, ' (you)') : null),
           game.looks && (p.look ?? -1) >= 0 ? h('span', { class: 'look-name' }, game.looks.groups[0].choices[getPart(p.look!, game.looks.groups, 0)].name) : null,
           p.id !== ses.selfId ? h('span', { class: 'ping', 'data-ping': p.id }) : null,
           p.isHost && !this.solo ? h('span', { class: 'badge' }, 'Host') : null,
+          h('span', { class: `lamp${p.ready ? ' lit' : ''}`, title: p.ready ? 'Ready' : 'Not ready', role: 'img', 'aria-label': p.ready ? 'Ready' : 'Not ready' }),
           isHost && p.id !== ses.selfId ? h('button', { class: 'small ghost', title: `Remove ${p.name}`, 'aria-label': `Remove ${p.name}`, onclick: () => ses.kick(p.id) }, '✕') : null,
         )),
       free && !this.solo ? h('div', { class: 'player empty' }, `${free} open ${free === 1 ? 'seat' : 'seats'}`) : '',

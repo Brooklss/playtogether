@@ -11,6 +11,7 @@
  */
 import type { Settings } from '../storage';
 import { SONGS, songLoop } from './soundtrack';
+import { DuelPlayer, isDuelSong, recordDuel, type Stinger } from './duelMusic';
 
 type Wave = OscillatorType | 'noise';
 
@@ -161,7 +162,59 @@ const SFX: Record<string, Layer[]> = {
   duelCannon: [{ wave: 'sine', f0: 240, f1: 45, dur: 0.3, gain: 0.75 }, { wave: 'sawtooth', f0: 1300, f1: 180, dur: 0.18, gain: 0.18 }, { wave: 'noise', f0: 3800, f1: 260, dur: 0.26, gain: 0.45, filter: 'lowpass', q: 1.2 }],
   duelWall: [{ wave: 'sine', f0: 85, f1: 28, dur: 0.6, gain: 0.95 }, { wave: 'noise', f0: 2400, f1: 110, dur: 0.45, gain: 0.65, filter: 'lowpass', q: 1.3 }, { wave: 'square', f0: 420, f1: 140, dur: 0.16, gain: 0.1 }, { wave: 'noise', f0: 3300, f1: 1800, dur: 0.4, gain: 0.12, filter: 'bandpass', q: 5, delay: 0.12 }],
   duelGround: [{ wave: 'sine', f0: 90, f1: 25, dur: 0.55, gain: 0.95 }, { wave: 'noise', f0: 1000, f1: 80, dur: 0.42, gain: 0.55, filter: 'lowpass', q: 1.2 }],
+  // Thunderhead: air charging up over a mark, lightning, its crackle, the rolling storm, and the vane with its chimes.
+  duelCharge: [{ wave: 'sawtooth', f0: 110, f1: 240, dur: 0.62, gain: 0.07, attack: 0.3 }, { wave: 'noise', f0: 2600, f1: 7200, dur: 0.64, gain: 0.16, filter: 'bandpass', q: 7, attack: 0.4 }, { wave: 'noise', f0: 5200, dur: 0.03, gain: 0.2, filter: 'highpass', delay: 0.16 }, { wave: 'noise', f0: 6100, dur: 0.03, gain: 0.24, filter: 'highpass', delay: 0.31 }, { wave: 'noise', f0: 5600, dur: 0.04, gain: 0.28, filter: 'highpass', delay: 0.45 }, { wave: 'triangle', f0: 1318, f1: 1300, dur: 0.6, gain: 0.05, attack: 0.02 }],
+  duelThunder: [{ wave: 'noise', f0: 8000, f1: 1800, dur: 0.07, gain: 0.7, filter: 'highpass', attack: 0.001 }, { wave: 'noise', f0: 4200, f1: 220, dur: 0.32, gain: 0.75, filter: 'lowpass', q: 1.2, attack: 0.002 }, { wave: 'sine', f0: 96, f1: 27, dur: 0.75, gain: 0.95 }, { wave: 'noise', f0: 420, f1: 70, dur: 1.5, gain: 0.55, filter: 'lowpass', q: 1.1, attack: 0.12, delay: 0.1 }, { wave: 'noise', f0: 240, f1: 60, dur: 1.2, gain: 0.35, filter: 'lowpass', attack: 0.3, delay: 0.6 }],
+  duelZap: [{ wave: 'noise', f0: 6500, f1: 2400, dur: 0.06, gain: 0.45, filter: 'bandpass', q: 1.2, attack: 0.001 }, { wave: 'sawtooth', f0: 1900, f1: 140, dur: 0.12, gain: 0.16 }, { wave: 'square', f0: 118, f1: 96, dur: 0.2, gain: 0.1, delay: 0.03 }, { wave: 'noise', f0: 5000, dur: 0.03, gain: 0.26, filter: 'highpass', delay: 0.09 }, { wave: 'noise', f0: 5800, dur: 0.03, gain: 0.2, filter: 'highpass', delay: 0.16 }],
+  duelStorm: [{ wave: 'noise', f0: 160, f1: 420, dur: 2.6, gain: 0.5, filter: 'lowpass', q: 1.3, attack: 0.7 }, { wave: 'sine', f0: 46, f1: 38, dur: 2.4, gain: 0.5, attack: 0.5 }, { wave: 'noise', f0: 900, f1: 2100, dur: 3.2, gain: 0.12, filter: 'bandpass', q: 0.8, attack: 1.1 }, { wave: 'noise', f0: 300, f1: 90, dur: 1.4, gain: 0.45, filter: 'lowpass', attack: 0.2, delay: 0.9 }],
+  duelVane: [{ wave: 'noise', f0: 3400, f1: 900, dur: 0.09, gain: 0.32, filter: 'bandpass', q: 1.2 }, { wave: 'sine', f0: 170, f1: 62, dur: 0.16, gain: 0.55 }, { wave: 'triangle', f0: 1174, f1: 1160, dur: 0.4, gain: 0.1, attack: 0.002 }, { wave: 'triangle', f0: 1863, f1: 1850, dur: 0.28, gain: 0.06, attack: 0.002 }],
+  duelChimes: [{ wave: 'triangle', f0: 1568, dur: 0.5, gain: 0.09, attack: 0.002 }, { wave: 'triangle', f0: 2093, dur: 0.45, gain: 0.07, attack: 0.002, delay: 0.05 }, { wave: 'sine', f0: 2637, dur: 0.5, gain: 0.06, attack: 0.002, delay: 0.09 }, { wave: 'triangle', f0: 1760, dur: 0.4, gain: 0.05, attack: 0.002, delay: 0.14 }],
+  // Crownbreakers close combat. Whooshes by weight, then what the strike is made of, then what goes on top.
+  duelSwishS: [{ wave: 'noise', f0: 1100, f1: 4200, dur: 0.075, gain: 0.34, filter: 'bandpass', q: 1.8, attack: 0.015 }],
+  duelSwishM: [{ wave: 'noise', f0: 520, f1: 2500, dur: 0.15, gain: 0.45, filter: 'bandpass', q: 1.5, attack: 0.04 }, { wave: 'noise', f0: 3000, f1: 1500, dur: 0.08, gain: 0.05, filter: 'bandpass', q: 2, delay: 0.07 }],
+  duelSwishL: [{ wave: 'noise', f0: 210, f1: 1500, dur: 0.25, gain: 0.32, filter: 'bandpass', q: 1.2, attack: 0.08 }, { wave: 'sine', f0: 70, f1: 130, dur: 0.22, gain: 0.16, attack: 0.08 }],
+  duelJab: [{ wave: 'noise', f0: 3800, f1: 800, dur: 0.045, gain: 0.5, filter: 'bandpass', q: 0.8 }, { wave: 'sine', f0: 260, f1: 105, dur: 0.07, gain: 0.42 }, { wave: 'noise', f0: 900, f1: 260, dur: 0.07, gain: 0.25, filter: 'lowpass' }],
+  duelBody: [{ wave: 'sine', f0: 145, f1: 52, dur: 0.17, gain: 0.7 }, { wave: 'noise', f0: 700, f1: 140, dur: 0.13, gain: 0.55, filter: 'lowpass', q: 1.6 }, { wave: 'noise', f0: 1500, f1: 700, dur: 0.04, gain: 0.18, filter: 'bandpass' }],
+  duelKick: [{ wave: 'noise', f0: 2600, f1: 420, dur: 0.075, gain: 0.55, filter: 'bandpass', q: 0.9 }, { wave: 'sine', f0: 190, f1: 60, dur: 0.15, gain: 0.6 }, { wave: 'triangle', f0: 420, f1: 150, dur: 0.05, gain: 0.16 }],
+  duelKnock: [{ wave: 'triangle', f0: 620, f1: 210, dur: 0.055, gain: 0.42 }, { wave: 'sine', f0: 165, f1: 70, dur: 0.12, gain: 0.55 }, { wave: 'noise', f0: 1900, f1: 900, dur: 0.03, gain: 0.3, filter: 'bandpass', q: 2.2 }],
+  duelEnder: [{ wave: 'sine', f0: 118, f1: 30, dur: 0.42, gain: 0.85 }, { wave: 'noise', f0: 5200, f1: 1600, dur: 0.05, gain: 0.4, filter: 'highpass' }, { wave: 'noise', f0: 1700, f1: 90, dur: 0.34, gain: 0.5, filter: 'lowpass', q: 1.3 }, { wave: 'noise', f0: 420, f1: 130, dur: 0.4, gain: 0.18, filter: 'bandpass', q: 3, delay: 0.08 }],
+  duelCounter: [{ wave: 'noise', f0: 6800, f1: 3000, dur: 0.09, gain: 0.34, filter: 'highpass' }, { wave: 'triangle', f0: 1480, f1: 740, dur: 0.26, gain: 0.17 }, { wave: 'triangle', f0: 2217, f1: 1109, dur: 0.2, gain: 0.09, delay: 0.015 }, { wave: 'sine', f0: 88, f1: 36, dur: 0.34, gain: 0.55 }],
+  duelParry: [{ wave: 'noise', f0: 7200, f1: 3800, dur: 0.045, gain: 0.45, filter: 'highpass' }, { wave: 'triangle', f0: 2093, f1: 2060, dur: 0.55, gain: 0.2, attack: 0.002 }, { wave: 'sine', f0: 3390, f1: 3350, dur: 0.7, gain: 0.13, attack: 0.002 }, { wave: 'sine', f0: 5480, f1: 5430, dur: 0.4, gain: 0.07, attack: 0.002 }, { wave: 'sine', f0: 330, f1: 150, dur: 0.1, gain: 0.35 }],
+  duelGuardBreak: [{ wave: 'sine', f0: 130, f1: 34, dur: 0.4, gain: 0.8 }, { wave: 'noise', f0: 2600, f1: 5200, dur: 0.09, gain: 0.5, filter: 'bandpass', q: 0.8 }, { wave: 'triangle', f0: 2900, f1: 1900, dur: 0.16, gain: 0.1, delay: 0.05 }, { wave: 'triangle', f0: 3700, f1: 2500, dur: 0.18, gain: 0.08, delay: 0.1 }, { wave: 'triangle', f0: 2300, f1: 1500, dur: 0.2, gain: 0.08, delay: 0.17 }, { wave: 'noise', f0: 6000, f1: 3600, dur: 0.34, gain: 0.14, filter: 'highpass', delay: 0.05 }],
+  duelDodge: [{ wave: 'noise', f0: 3600, f1: 700, dur: 0.19, gain: 0.24, filter: 'bandpass', q: 1.7, attack: 0.02 }, { wave: 'sine', f0: 620, f1: 240, dur: 0.14, gain: 0.07 }],
+  duelGrab: [{ wave: 'noise', f0: 1300, f1: 380, dur: 0.07, gain: 0.45, filter: 'bandpass', q: 1.2 }, { wave: 'sine', f0: 170, f1: 95, dur: 0.1, gain: 0.4 }, { wave: 'noise', f0: 2400, f1: 1300, dur: 0.12, gain: 0.1, filter: 'bandpass', q: 3, delay: 0.05 }],
+  duelHeave: [{ wave: 'noise', f0: 260, f1: 1300, dur: 0.34, gain: 0.5, filter: 'bandpass', q: 1.2, attack: 0.14 }],
+  duelSlam: [{ wave: 'sine', f0: 82, f1: 23, dur: 0.75, gain: 1 }, { wave: 'noise', f0: 1300, f1: 65, dur: 0.55, gain: 0.7, filter: 'lowpass', q: 1.2 }, { wave: 'noise', f0: 3600, f1: 1400, dur: 0.06, gain: 0.35, filter: 'bandpass' }, { wave: 'noise', f0: 760, f1: 240, dur: 0.5, gain: 0.18, filter: 'bandpass', q: 4, delay: 0.16 }],
+  duelStagger: [{ wave: 'noise', f0: 800, f1: 300, dur: 0.1, gain: 0.16, filter: 'lowpass', delay: 0.12 }, { wave: 'noise', f0: 700, f1: 260, dur: 0.1, gain: 0.13, filter: 'lowpass', delay: 0.27 }, { wave: 'sine', f0: 240, f1: 170, dur: 0.24, gain: 0.08, delay: 0.1 }],
+  duelEscape: [{ wave: 'noise', f0: 900, f1: 3000, dur: 0.12, gain: 0.32, filter: 'bandpass', q: 1.3 }, { wave: 'sine', f0: 180, f1: 330, dur: 0.12, gain: 0.3 }, { wave: 'noise', f0: 1600, f1: 600, dur: 0.06, gain: 0.3, filter: 'bandpass' }],
   duelReady: [{ wave: 'triangle', f0: 880, f1: 1760, dur: 0.2, gain: 0.16 }, { wave: 'sine', f0: 1760, f1: 2640, dur: 0.25, gain: 0.1, delay: 0.08 }],
+  // Crownbreakers: clashes, bursts, showing off, and the finale.
+  duelClash: [{ wave: 'noise', f0: 5200, f1: 700, dur: 0.3, gain: 0.55, filter: 'bandpass', q: 0.9, attack: 0.002 }, { wave: 'sine', f0: 150, f1: 48, dur: 0.5, gain: 0.8 }, { wave: 'triangle', f0: 740, f1: 700, dur: 0.7, gain: 0.16, attack: 0.002 }, { wave: 'triangle', f0: 1113, f1: 1060, dur: 0.55, gain: 0.1, attack: 0.002 }, { wave: 'sawtooth', f0: 70, f1: 150, dur: 0.9, gain: 0.14, attack: 0.3, delay: 0.1 }],
+  duelShove: [{ wave: 'noise', f0: 900, f1: 260, dur: 0.11, gain: 0.4, filter: 'lowpass', q: 2 }, { wave: 'sine', f0: 170, f1: 90, dur: 0.12, gain: 0.45 }, { wave: 'triangle', f0: 520, f1: 640, dur: 0.07, gain: 0.08 }],
+  duelRelease: [{ wave: 'sine', f0: 130, f1: 27, dur: 0.9, gain: 0.95 }, { wave: 'noise', f0: 6000, f1: 120, dur: 0.75, gain: 0.7, filter: 'lowpass', q: 1.1 }, { wave: 'sawtooth', f0: 420, f1: 70, dur: 0.35, gain: 0.2 }, { wave: 'noise', f0: 700, f1: 3400, dur: 0.5, gain: 0.2, filter: 'bandpass', q: 1.4, delay: 0.08 }],
+  duelBurst: [{ wave: 'noise', f0: 300, f1: 5200, dur: 0.34, gain: 0.5, filter: 'bandpass', q: 1 }, { wave: 'sine', f0: 60, f1: 210, dur: 0.12, gain: 0.7 }, { wave: 'sine', f0: 190, f1: 40, dur: 0.6, gain: 0.75, delay: 0.07 }, { wave: 'triangle', f0: 523, f1: 1046, dur: 0.3, gain: 0.14, delay: 0.04 }],
+  duelTaunt: [{ wave: 'triangle', f0: 392, dur: 0.12, gain: 0.16 }, { wave: 'triangle', f0: 523, dur: 0.12, gain: 0.16, delay: 0.09 }, { wave: 'triangle', f0: 659, dur: 0.12, gain: 0.17, delay: 0.18 }, { wave: 'sawtooth', f0: 784, dur: 0.4, gain: 0.09, delay: 0.28 }, { wave: 'triangle', f0: 1046, dur: 0.45, gain: 0.13, delay: 0.28 }, { wave: 'noise', f0: 1400, f1: 1000, dur: 0.9, gain: 0.14, filter: 'bandpass', q: 0.6, attack: 0.2, delay: 0.25 }],
+  duelNotReady: [{ wave: 'square', f0: 150, f1: 120, dur: 0.06, gain: 0.13 }, { wave: 'noise', f0: 700, f1: 300, dur: 0.12, gain: 0.2, filter: 'lowpass', delay: 0.02 }],
+  duelReadyTick: [{ wave: 'triangle', f0: 988, dur: 0.07, gain: 0.1 }, { wave: 'triangle', f0: 1480, dur: 0.12, gain: 0.1, delay: 0.05 }],
+  duelRank: [{ wave: 'triangle', f0: 587, dur: 0.1, gain: 0.13 }, { wave: 'triangle', f0: 880, dur: 0.1, gain: 0.13, delay: 0.06 }, { wave: 'triangle', f0: 1175, dur: 0.24, gain: 0.14, delay: 0.12 }, { wave: 'sine', f0: 2350, dur: 0.22, gain: 0.05, delay: 0.13 }],
+  duelHush: [{ wave: 'sine', f0: 210, f1: 32, dur: 1.6, gain: 0.6 }, { wave: 'noise', f0: 5000, f1: 90, dur: 1.3, gain: 0.32, filter: 'lowpass', attack: 0.02 }],
+  duelHeart: [{ wave: 'sine', f0: 72, f1: 40, dur: 0.17, gain: 0.85 }, { wave: 'sine', f0: 62, f1: 36, dur: 0.22, gain: 0.6, delay: 0.2 }],
+  duelLastBlow: [{ wave: 'sine', f0: 160, f1: 22, dur: 1.9, gain: 1 }, { wave: 'noise', f0: 9000, f1: 90, dur: 1.4, gain: 0.85, filter: 'lowpass', q: 1.1, attack: 0.002 }, { wave: 'noise', f0: 5200, f1: 1600, dur: 0.1, gain: 0.5, filter: 'highpass', attack: 0.001 }, { wave: 'sawtooth', f0: 220, f1: 55, dur: 0.8, gain: 0.2 }, { wave: 'triangle', f0: 440, f1: 430, dur: 1.6, gain: 0.12, delay: 0.12 }, { wave: 'triangle', f0: 659, f1: 650, dur: 1.6, gain: 0.1, delay: 0.12 }, { wave: 'noise', f0: 900, f1: 1500, dur: 2.4, gain: 0.26, filter: 'bandpass', q: 0.6, attack: 0.5, delay: 0.3 }],
+  // Crownbreakers stage objects.
+  duelPickUp: [{ wave: 'noise', f0: 500, f1: 1500, dur: 0.12, gain: 0.28, filter: 'bandpass', q: 1.4 }, { wave: 'triangle', f0: 260, f1: 390, dur: 0.12, gain: 0.2 }, { wave: 'square', f0: 1200, f1: 900, dur: 0.03, gain: 0.05 }],
+  duelHurl: [{ wave: 'noise', f0: 350, f1: 2200, dur: 0.3, gain: 0.45, filter: 'bandpass', q: 1.2, attack: 0.04 }, { wave: 'sine', f0: 190, f1: 110, dur: 0.18, gain: 0.35 }],
+  duelSmash: [{ wave: 'noise', f0: 3800, f1: 240, dur: 0.35, gain: 0.6, filter: 'lowpass', q: 1.3 }, { wave: 'square', f0: 540, f1: 190, dur: 0.16, gain: 0.12 }, { wave: 'triangle', f0: 1270, f1: 1190, dur: 0.4, gain: 0.12, attack: 0.002 }, { wave: 'noise', f0: 2600, f1: 1400, dur: 0.4, gain: 0.16, filter: 'bandpass', q: 5, delay: 0.12 }, { wave: 'sine', f0: 120, f1: 40, dur: 0.3, gain: 0.6 }],
+  duelDrum: [{ wave: 'sine', f0: 210, f1: 120, dur: 0.35, gain: 0.55 }, { wave: 'triangle', f0: 410, f1: 380, dur: 0.4, gain: 0.18, attack: 0.002 }, { wave: 'noise', f0: 2600, f1: 900, dur: 0.6, gain: 0.2, filter: 'bandpass', q: 3 }],
+  duelFuse: [{ wave: 'noise', f0: 5200, f1: 7600, dur: 0.16, gain: 0.14, filter: 'highpass' }, { wave: 'square', f0: 880, dur: 0.04, gain: 0.09 }],
+  duelExplode: [{ wave: 'sine', f0: 120, f1: 22, dur: 1.3, gain: 1 }, { wave: 'noise', f0: 3600, f1: 60, dur: 1.2, gain: 0.9, filter: 'lowpass', q: 1, attack: 0.002 }, { wave: 'noise', f0: 6500, f1: 2000, dur: 0.08, gain: 0.45, filter: 'highpass', attack: 0.001 }, { wave: 'noise', f0: 700, f1: 200, dur: 1.4, gain: 0.25, filter: 'bandpass', q: 2, delay: 0.25 }],
+  duelCoolant: [{ wave: 'noise', f0: 7500, f1: 1800, dur: 0.9, gain: 0.35, filter: 'highpass', attack: 0.01 }, { wave: 'triangle', f0: 2600, f1: 1500, dur: 0.5, gain: 0.12 }, { wave: 'triangle', f0: 3500, f1: 2900, dur: 0.4, gain: 0.08, delay: 0.06 }],
+  duelWarnSteam: [{ wave: 'noise', f0: 1500, f1: 4600, dur: 0.95, gain: 0.26, filter: 'bandpass', q: 3, attack: 0.6 }, { wave: 'sine', f0: 700, f1: 1250, dur: 0.95, gain: 0.07, attack: 0.5 }],
+  duelWarnCoil: [{ wave: 'sawtooth', f0: 90, f1: 380, dur: 0.95, gain: 0.12, attack: 0.5 }, { wave: 'square', f0: 60, f1: 240, dur: 0.95, gain: 0.06, attack: 0.4 }, { wave: 'noise', f0: 4000, f1: 7000, dur: 0.9, gain: 0.1, filter: 'bandpass', q: 6, attack: 0.6 }],
+  duelWarnSparks: [{ wave: 'noise', f0: 5000, f1: 7800, dur: 0.95, gain: 0.2, filter: 'highpass', attack: 0.5 }, { wave: 'triangle', f0: 330, f1: 990, dur: 0.95, gain: 0.08, attack: 0.5 }],
+  duelBeepSoon: [{ wave: 'square', f0: 1180, dur: 0.06, gain: 0.07 }],
+  duelSteam: [{ wave: 'noise', f0: 2600, f1: 5200, dur: 1.1, gain: 0.5, filter: 'bandpass', q: 0.7, attack: 0.01 }, { wave: 'sine', f0: 95, f1: 45, dur: 0.4, gain: 0.55 }],
+  duelCoil: [{ wave: 'square', f0: 120, f1: 116, dur: 0.9, gain: 0.13 }, { wave: 'sawtooth', f0: 1700, f1: 200, dur: 0.18, gain: 0.18 }, { wave: 'noise', f0: 6200, f1: 3000, dur: 0.85, gain: 0.3, filter: 'bandpass', q: 1.5, attack: 0.004 }, { wave: 'noise', f0: 5200, dur: 0.05, gain: 0.3, filter: 'highpass', delay: 0.2 }, { wave: 'noise', f0: 5600, dur: 0.05, gain: 0.3, filter: 'highpass', delay: 0.42 }],
+  duelSparks: [{ wave: 'noise', f0: 3400, f1: 7600, dur: 1.0, gain: 0.42, filter: 'highpass', attack: 0.006 }, { wave: 'sine', f0: 160, f1: 55, dur: 0.35, gain: 0.6 }, { wave: 'noise', f0: 900, f1: 500, dur: 0.7, gain: 0.2, filter: 'bandpass', q: 1 }],
 };
 
 export class AudioManager {
@@ -170,11 +223,22 @@ export class AudioManager {
   private musicBus!: GainNode;
   sfxBus!: GainNode;
   private noiseBuf: AudioBuffer | null = null;
-  private music: { stop(): void; start(): void; speed?(rate: number): void } | null = null;
+  private music: { stop(): void; start(): void; speed?(rate: number): void; intensity?(level: number): void; stinger?(name: Stinger): void } | null = null;
+  private musicLevel = 0;
   private playing = '';
   private pendingMusic: string | null = null;
 
-  constructor(private settings: Settings) {}
+  constructor(private settings: Settings) {
+    if (import.meta.env?.DEV && typeof window !== 'undefined') {
+      // Audition tracks from the console; needs one click on the page first.
+      (window as any).__music = {
+        play: (style: string) => { this.unlock(); this.playMusic(style); },
+        intensity: (n: number) => this.setMusicIntensity(n),
+        stinger: (name: Stinger) => this.musicStinger(name),
+        stop: () => this.stopMusic(),
+      };
+    }
+  }
 
   /** Create/resume the AudioContext. Must be called from a user gesture. */
   unlock() {
@@ -208,6 +272,22 @@ export class AudioManager {
     this.master.gain.value = s.masterVolume;
     this.musicBus.gain.value = s.musicVolume * 0.5;
     this.sfxBus.gain.value = s.sfxVolume;
+  }
+
+  private lid: BiquadFilterNode | null = null;
+  /** Close a lid over the music: 0 = open, 1 = far away and dull. Smoothed over about `seconds`. */
+  muffleMusic(k: number, seconds = 0.3) {
+    const ctx = this.ctx;
+    if (!ctx || (!this.lid && k <= 0)) return;
+    if (!this.lid) {
+      this.lid = ctx.createBiquadFilter();
+      this.lid.type = 'lowpass';
+      this.lid.frequency.value = 20000;
+      this.musicBus.disconnect();
+      this.musicBus.connect(this.lid).connect(this.master);
+    }
+    this.lid.frequency.cancelScheduledValues(ctx.currentTime);
+    this.lid.frequency.setTargetAtTime(20000 * Math.pow(180 / 20000, Math.max(0, Math.min(1, k))), ctx.currentTime, Math.max(0.01, seconds / 3));
   }
 
   get noise() { return this.noiseBuf; }
@@ -266,8 +346,18 @@ export class AudioManager {
       this.music.speed?.(1);
       return;
     }
-    this.music?.stop();
+    const before = this.music;
+    const release = before instanceof DuelPlayer ? before.yield() : () => before?.stop();
+    if (before) this.musicLevel = 0;
     this.playing = style;
+    if (isDuelSong(style)) {
+      // The old track plays on until the new one is recorded, then they cross over.
+      this.music = new DuelPlayer(this.ctx, this.musicBus, style, release);
+      this.music.start();
+      this.music.intensity!(this.musicLevel);
+      return;
+    }
+    release();
     this.music = SONGS[style] ? new LoopPlayer(this.ctx, this.musicBus, style) : new MusicPlayer(this.ctx, this.musicBus, this.noiseBuf!, style);
     this.music.start();
   }
@@ -277,8 +367,30 @@ export class AudioManager {
     this.music?.speed?.(rate);
   }
 
+  /**
+   * How heated things are: 0 calm, 1 tense, 2 climax. Tracks that support it (the duel-* ones) bring
+   * instruments in and out on bar lines; others ignore it. Fine to call every frame. A new track starts at 0.
+   */
+  setMusicIntensity(level: number) {
+    const k = Number.isFinite(level) ? Math.max(0, Math.min(2, level)) : 0;
+    if (k === this.musicLevel) return;
+    this.musicLevel = k;
+    this.music?.intensity?.(k);
+  }
+
+  /** A short hit in the key and time of a duel track. `finale` hushes the music until the next one or a new style. */
+  musicStinger(name: Stinger) {
+    this.music?.stinger?.(name);
+  }
+
+  /** Get a duel track ready ahead of time, so `playMusic` can start it at once. */
+  prepareMusic(style: string) {
+    if (isDuelSong(style)) recordDuel(style);
+  }
+
   stopMusic() {
     this.pendingMusic = null;
+    this.musicLevel = 0;
     this.music?.stop();
     this.music = null;
   }

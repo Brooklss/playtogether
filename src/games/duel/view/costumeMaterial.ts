@@ -17,7 +17,8 @@ export interface CostumeLook {
   glow: THREE.Color;
 }
 
-export interface CostumeMaterial { material: THREE.Material; power: { value: number } }
+/** `material` is for what is worn, `carried` the same for what is held: skinned and rigid meshes need shaders of their own, and one material for both would change shader twice a frame. */
+export interface CostumeMaterial { material: THREE.Material; carried: THREE.Material; power: { value: number } }
 
 const VERT = /* glsl */ `
 attribute vec4 aMat; attribute vec4 aFx;
@@ -108,23 +109,26 @@ else totalEmissiveRadiance += (kind == 5 ? uGlowC : vCol) * cGlow * (0.55 + uPow
 `;
 
 export function costumeMaterial(core: RenderCore, look: CostumeLook, rim: Rim, bin: Bin): CostumeMaterial {
-  const m = bin.add(core.material({ flat: false, color: '#ffffff', roughness: 0.6 }));
   const power = { value: 0.45 };
   const pal = { value: Array.from({ length: 8 }, (_, i) => look.palette[i] ?? look.palette[Slot.Cloth]) };
   const glow = { value: look.glow };
-  const prev = m.onBeforeCompile.bind(m);
-  m.onBeforeCompile = (s, r) => {
-    prev(s, r);
-    Object.assign(s.uniforms, { uPal: pal, uGlowC: glow, uPower: power, rimColor: rim.color, rimStrength: rim.strength });
-    s.vertexShader = VERT + s.vertexShader.replace('#include <begin_vertex>', VERT_MAIN);
-    s.fragmentShader = FRAG + s.fragmentShader
-      .replace('#include <color_fragment>', FRAG_COLOR)
-      .replace('#include <roughnessmap_fragment>', FRAG_ROUGH)
-      .replace('#include <metalnessmap_fragment>', FRAG_METAL)
-      .replace('#include <normal_fragment_maps>', FRAG_NORMAL)
-      .replace('#include <emissivemap_fragment>', FRAG_EMIT);
+  const make = () => {
+    const m = bin.add(core.material({ flat: false, color: '#ffffff', roughness: 0.6 }));
+    const prev = m.onBeforeCompile.bind(m);
+    m.onBeforeCompile = (s, r) => {
+      prev(s, r);
+      Object.assign(s.uniforms, { uPal: pal, uGlowC: glow, uPower: power, rimColor: rim.color, rimStrength: rim.strength });
+      s.vertexShader = VERT + s.vertexShader.replace('#include <begin_vertex>', VERT_MAIN);
+      s.fragmentShader = FRAG + s.fragmentShader
+        .replace('#include <color_fragment>', FRAG_COLOR)
+        .replace('#include <roughnessmap_fragment>', FRAG_ROUGH)
+        .replace('#include <metalnessmap_fragment>', FRAG_METAL)
+        .replace('#include <normal_fragment_maps>', FRAG_NORMAL)
+        .replace('#include <emissivemap_fragment>', FRAG_EMIT);
+    };
+    const key = m.customProgramCacheKey.bind(m);
+    m.customProgramCacheKey = () => key() + '|duel-costume';
+    return m;
   };
-  const key = m.customProgramCacheKey.bind(m);
-  m.customProgramCacheKey = () => key() + '|duel-costume';
-  return { material: m, power };
+  return { material: make(), carried: make(), power };
 }

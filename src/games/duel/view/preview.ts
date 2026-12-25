@@ -6,18 +6,23 @@
 import * as THREE from 'three';
 import type { LookPreviewFactory } from '../../../platform/types';
 import { FIGHTERS, unpackPick } from '../config/fighters';
-import { MOVES } from '../sim/moves';
+import { MOVES, MOVE_DATA } from '../sim/moves';
+import { throwPose } from '../sim/throws';
 import type { FighterState, MoveDef, MoveSlot } from '../sim/types';
 import { FighterModel, makeRim } from './fighters';
 import { preloadHeroes } from './heroes';
 
-/** Signature moves first. */
-const SHOWCASE: MoveSlot[] = ['special1', 'heavy', 'special2', 'crouchHeavy', 'crownArt'];
+/** What they show off, in turn: the light string, the heavy string, a throw on a stand-in, and a special. */
+const SHOWCASE: MoveSlot[][] = [['light', 'light2', 'light3'], ['heavy', 'heavy2'], ['throw'], ['special1']];
+/** Ticks after a blow has landed at which the next one of the string takes over. */
+const CHAIN = 5;
 
 /** Height of the showcase version of a flying move at `tick`. */
 function airborne(def: MoveDef, tick: number): number {
   const len = def.startup + def.active + def.recovery, u = Math.min(1, Math.max(0, tick / len));
   if (def.anim === 'rise' || (def.anim === 'eyebeam' && def.active > 60)) return 0.55 * Math.min(1, Math.max(0, (tick - def.startup * 0.6) / 14)) * Math.min(1, (1 - u) * 5);
+  // Storm Leap: up the planted shaft, and down (the same numbers as its `lift`).
+  if (def.anim === 'polevault') { const t = (tick - 8) / 60, r = 13 / 60; return t <= 0 ? 0 : t < r ? 6.6 * t : Math.max(0, 6.6 * t - 23 * (t - r) * (t - r)); }
   if (def.anim === 'dive') return 0.6 * Math.sin(Math.min(1, u * 1.25) * Math.PI);
   return 0;
 }
@@ -64,10 +69,34 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
   let angle = -0.55, spin = 0, tilt = 0.12;
   let dragging = false, lastX = 0, lastY = 0, idle = 2;
   let clock = 0, showT = 2.5, showIdx = 0, ticks = 0;
-  let def: MoveDef | undefined;
+  let def: MoveDef | undefined, string: MoveSlot[] = [], link = 0;
+  const moveOf = (slot: MoveSlot) => (MOVES as Record<string, Record<string, MoveDef> | undefined> | undefined)?.[FIGHTERS[fs.fighter].id]?.[slot];
   const fs: FighterState = {
     fighter: 0, x: 0, y: 0, vx: 0, vy: 0, facing: 1, health: 1, maxHealth: 1, meter: 0,
-    state: 'idle', move: null, stateTicks: 0, combo: 0, wins: 0,
+    state: 'idle', move: null, stateTicks: 0, combo: 0, reel: 'none', recharge: [0, 0], style: 0, holding: -1, wins: 0,
+  };
+
+  // The stand-in who gets thrown: made the first time it is needed, hidden the rest of the time.
+  let extra: FighterModel | null = null, colour = '#ffffff', outfit = 0;
+  const foe: FighterState = { ...fs, facing: -1 };
+  const showFoe = (on: boolean) => { if (extra) { extra.root.visible = on; extra.world.visible = on; } };
+  const throwTick = (dt: number) => {
+    const m = fs.move === 'throw' ? MOVE_DATA[FIGHTERS[fs.fighter].id].throw : null, t = m?.throw;
+    if (!model || !m || !t || fs.state !== 'attack' || fs.stateTicks > t.release + 34) { showFoe(false); return; }
+    if (!extra) { extra = new FighterModel(core, fs.fighter, outfit, colour, true, rim, core.preset.shadows !== 'none'); turntable.add(extra.root); scene.add(extra.world); extra.snap(); }
+    const k = fs.stateTicks, S = m.def.startup;
+    foe.fighter = fs.fighter;
+    if (k < t.release) {
+      foe.state = k < S ? 'idle' : 'thrown'; foe.stateTicks = Math.max(0, k - S); foe.vx = foe.vy = 0;
+      const at = throwPose(t, Math.max(0, (k - S) / (t.release - S)), 0.9, 1.9, S);
+      foe.x = at.dx; foe.y = at.y;
+    } else {
+      if (foe.state !== 'launched') { foe.state = 'launched'; foe.vx = t.out.vx * 0.45; foe.vy = t.out.vy; foe.reel = m.reel; }
+      foe.stateTicks = k - t.release; foe.vy -= 34 * dt; foe.x += foe.vx * dt; foe.y = Math.max(0, foe.y + foe.vy * dt);
+    }
+    showFoe(true);
+    model.setRival(foe, foe.x, foe.y, undefined); extra.setRival(fs, 0, 0, m.def);
+    extra.update(foe, undefined, foe.x, foe.y, -0.03, dt, clock + 1, false);
   };
 
   const down = (e: PointerEvent) => { dragging = true; lastX = e.clientX; lastY = e.clientY; spin = 0; stage.setPointerCapture?.(e.pointerId); };
@@ -99,7 +128,7 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
       if (k === shown) return;
       shown = k;
       const pick = unpackPick(look, 0);
-      model?.dispose();
+      model?.dispose(); extra?.dispose(); extra = null; colour = color; outfit = pick.outfit;
       model = new FighterModel(core, pick.fighter, pick.outfit, color, false, rim, core.preset.shadows !== 'none');
       turntable.add(model.root);
       scene.add(model.world);
@@ -107,7 +136,7 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
       fs.state = 'idle'; fs.move = null; fs.stateTicks = 0;
       ringMat.color.copy(model.colours.glow).multiplyScalar(1.4);
       model.flare(1);
-      showT = 1.6;
+      showT = 1.6; showIdx = 0;
     },
     update(dt) {
       dt = Math.min(Math.max(0, dt), 0.05);
@@ -155,9 +184,9 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
         showT -= dt;
         fs.stateTicks += dt * 60;
         if (showT <= 0) {
-          const slot = SHOWCASE[showIdx++ % SHOWCASE.length];
-          const id = FIGHTERS[fs.fighter].id;
-          def = (MOVES as Record<string, Record<string, MoveDef> | undefined> | undefined)?.[id]?.[slot];
+          string = SHOWCASE[showIdx++ % SHOWCASE.length]; link = 0;
+          const slot = string[0];
+          def = moveOf(slot);
           if (def) { fs.state = 'attack'; fs.move = slot; ticks = 0; if (slot === 'special1' || slot === 'special2') model.flare(1); }
           showT = 2.2;
         }
@@ -165,12 +194,14 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
         ticks += dt * 60;
         fs.stateTicks = Math.floor(ticks);
         const len = def ? def.startup + def.active + def.recovery : 0;
+        if (def && link < string.length - 1 && ticks >= (def.hitTicks?.[def.hitTicks.length - 1] ?? def.startup) + CHAIN) { fs.move = string[++link]; def = moveOf(fs.move); ticks = 0; fs.stateTicks = 0; } else
         if (!def || ticks > len + 6) { fs.state = 'idle'; fs.move = null; fs.stateTicks = 0; def = undefined; }
       }
       // Moves that leave the floor in a fight leave the plinth here too.
       const up = fs.state === 'attack' && def ? airborne(def, fs.stateTicks) : 0;
       if (up > 0) fs.y = up;
       const lift = fs.y;
+      throwTick(dt);
       model.update(fs, def, 0, lift, 0, dt, clock, false);
     },
     dispose() {
@@ -178,7 +209,7 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
       stage.removeEventListener('pointermove', move);
       stage.removeEventListener('pointerup', up);
       stage.removeEventListener('pointercancel', up);
-      model?.dispose();
+      model?.dispose(); extra?.dispose();
       for (const m of [floorMat, plinthMat, ringMat]) m.dispose();
       for (const o of [floor, plinth, ring]) o.geometry.dispose();
       for (const l of [key, rimL, fill]) l.dispose();

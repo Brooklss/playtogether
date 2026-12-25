@@ -85,6 +85,11 @@ export interface GameModule {
   maxPlayers: number;
   /** Lobby options shown to the host. */
   options: GameOptionDef[];
+  /**
+   * A guided way to learn the game. The home page shows a button for it, which starts a
+   * match alone with these options on top of the defaults, without stopping in the lobby.
+   */
+  training?: { label?: string; options: GameOptions };
   /** How often (Hz) the host broadcasts `serializeState()`; 0 = game handles sync itself. */
   stateRate: number;
   load(): Promise<GameFactory>;

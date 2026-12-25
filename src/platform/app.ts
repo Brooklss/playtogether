@@ -96,6 +96,7 @@ export class App {
   constructor(private root: HTMLElement, private games: GameModule[]) {
     this.lastGameId = games[0].id;
     this.core = new RenderCore(root, this.settings);
+    this.syncMotion();
     saveSettings(this.settings); // persist auto-detected quality
     this.ui = h('div', { id: 'ui' });
     this.hud = h('div', { id: 'hud' });
@@ -155,6 +156,11 @@ export class App {
     }
   }
 
+  /** Style sheets read this class instead of the system preference, so the Screen effects setting can override it. */
+  private syncMotion() {
+    document.documentElement.classList.toggle('motion-reduced', this.core.reducedMotion);
+  }
+
   /** Entry point: join from an invite link or show the menu. */
   start() {
     document.getElementById('boot')?.remove();
@@ -185,6 +191,7 @@ export class App {
     this.setScreen(renderMenu(this.ui, this.profile, this.games, this.lastGameId, {
       create: (id) => void this.enterRoom('create', makeRoomCode(), id),
       solo: (id) => void this.enterRoom('solo', soloCode(), id),
+      training: (id) => void this.enterRoom('solo', soloCode(), id, null, true),
       join: (code) => void this.enterRoom('join', code, this.lastGameId),
       select: (id) => { this.lastGameId = id; },
       settings: () => this.openSettings(),
@@ -231,6 +238,7 @@ export class App {
       detected: this.settings.autoDetected ?? 'medium',
       onChange: () => {
         this.core.applySettings();
+        this.syncMotion();
         this.audio.applyVolumes();
         this.input.setBinds(this.settings.binds);
         this.input.setTouchMode(this.settings.touchControls);
@@ -250,7 +258,7 @@ export class App {
 
   // ------------------------------------------------------------------ rooms
 
-  private async enterRoom(mode: 'create' | 'join' | 'solo', code: string, gameId: string, back: Resume | null = null) {
+  private async enterRoom(mode: 'create' | 'join' | 'solo', code: string, gameId: string, back: Resume | null = null, training = false) {
     this.solo = mode === 'solo';
     // Coming back to a room we opened ourselves (page refresh): same settings,
     // and no need to wait long for another host.
@@ -282,7 +290,7 @@ export class App {
           this.toast('Nobody is here yet. Your friends will join you automatically.');
         }
       } else {
-        await session.create(code, game.id, mine?.options ?? defaultsFor(game));
+        await session.create(code, game.id, mine?.options ?? { ...defaultsFor(game), ...(training ? game.training?.options : null) });
       }
     } catch (e) {
       if (session !== this.session) return; // cancelled
@@ -304,6 +312,9 @@ export class App {
     if (session.state.phase === 'ingame') {
       if (back?.start) session.startWithMe();
       void this.startGame();
+    } else if (training && game.training) {
+      // Straight into the lesson: the lobby is where they come back to afterwards.
+      session.startWithMe();
     } else {
       this.loading.hide();
       this.showLobby();
@@ -602,13 +613,18 @@ export class App {
       // Read Esc directly: input.consume() returns false while the menu disables input.
       if (this.input.enabled ? this.input.consume('pause') : this.consumePauseWhileDisabled()) this.togglePause();
       this.acc += dt;
-      let steps = 0;
-      while (this.acc >= FIXED_DT && steps < 8) {
-        game.update(FIXED_DT);
-        this.acc -= FIXED_DT;
-        steps++;
-      }
-      if (steps === 8) this.acc = 0; // too slow: drop time instead of spiralling
+      // A 60 Hz screen never calls us exactly FIXED_DT apart. Stepping only on whole steps of
+      // saved-up time then gives one frame no step and the next two, every few seconds: a stutter.
+      // So take the steps this frame's length rounds to, and let the leftover drift by up to
+      // half a step early or a whole step late before correcting it. Real time is still followed.
+      let steps = Math.round(dt / FIXED_DT);
+      const left = this.acc - steps * FIXED_DT;
+      if (left >= FIXED_DT) steps += Math.floor(left / FIXED_DT);
+      else if (left < -0.5 * FIXED_DT) steps--;
+      const slow = steps > 8;
+      if (slow) steps = 8;
+      for (let i = 0; i < steps; i++) game.update(FIXED_DT);
+      this.acc = slow ? 0 : this.acc - steps * FIXED_DT; // too slow: drop time instead of spiralling
       // Host: broadcast snapshots at the game's state rate.
       const s = this.session;
       const rate = this.gameModule?.stateRate ?? 0;
@@ -620,7 +636,7 @@ export class App {
           if (bytes) s.sendGame('__state', bytes);
         }
       }
-      if (draw) game.render(dt, this.acc / FIXED_DT);
+      if (draw) game.render(dt, Math.max(0, Math.min(1, this.acc / FIXED_DT)));
       if (s && draw) {
         const st = s.transport.stats();
         this.core.stats.set('net', `${s.isHost ? 'host' : `${s.transport.pathOf?.(s.state.hostId) ?? s.transport.kind} · ping ${Math.round(s.rtt)} ms`} · ↑${(st.sent / 1024).toFixed(0)} KB ↓${(st.received / 1024).toFixed(0)} KB`);

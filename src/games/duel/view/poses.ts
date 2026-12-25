@@ -10,21 +10,44 @@
  * up through the figure.
  */
 import type { FighterId } from '../config/fighters';
-import type { AnimId, FighterState, MoveDef, MoveSlot } from '../sim/types';
-import { P, POSE_N, copyLegs, legIK, lerpPose, makePose, type Dims, type Pose, type PoseSpec } from './rig';
+import type { AnimId, FighterState, MoveDef, MoveSlot, ReelKind } from '../sim/types';
+import { MOVES } from '../sim/moves';
+import { buildActs, burst, clash, dazed, hurl, laden, pickUp, restless, taunt, type Acts } from './acts';
+import { buildFinale, finale, type Finale } from './finishers';
+import { buildMoments, dodge, entrance, parry, reel, stagger, victory, type Moments } from './moments';
+import { buildHelds, buildHolds, type Helds, type Holds } from './holds';
+import { clipsFor, type ClipSet } from './clips';
+import { bodyOf, braced, breathing, charged, crouched, dropped, floored, foldedOver, hopped, landing, leapt, risen, rockedBack, setGuard, slid, sprint, strikeBody, stride, thrownBack, tumbled } from './clipmap';
+import { STORM_STANCE, stormKeys, storm, vault, vaultPoses, type StormKey, type StormSpec } from './stormforms';
+import { LEAD_ROUND, OFF_FLOOR, strikeSpecs, type StrikeId } from './strikes';
+import { Hand } from './hands';
+import { P, POSE_N, Part, copyLegs, legIK, lerpPose, makePose, type Dims, type Pose, type PoseSpec } from './rig';
 
-export interface AnimKeys { a: Pose; h: Pose; h2: Pose; f: Pose }
+/** `r`, if there is one, is passed through on the way back to the stance (a kick folds before the foot is put down). */
+export interface AnimKeys { a: Pose; h: Pose; h2: Pose; f: Pose; r?: Pose }
 
 /** Attack keys beyond the plain AnimIds: the same kind of move done high, low, long or in the air. */
-type KeyId = AnimId | 'slashHeavy' | 'slashLow' | 'slashAir' | 'stabLow' | 'stabHeavy' | 'stabLong' | 'stabAir' | 'eyebeamAir' | 'haul' | 'highNoon';
+type KeyId = AnimId | 'slashBack' | 'shaftArc' | 'shaftChop' | 'shaftVault' | 'slashHeavy' | 'slashLow' | 'slashAir' | 'stabLow' | 'stabHeavy' | 'stabLong' | 'stabAir' | 'eyebeamAir' | 'haul' | 'highNoon' | 'buttLow' | 'chopAir';
 
 export interface PoseSet {
+  /** Authored clips, worked out for this body (null = they did not load: poses alone). */
+  clips: ClipSet | null;
   stance: Pose; crouch: Pose; block: Pose; crouchBlock: Pose;
   rise: Pose; fall: Pose; dash: Pose; backdash: Pose; hover: Pose; pulled: Pose; arched: Pose;
-  hit: Pose; hitLow: Pose; launched: Pose; down: Pose; kneel: Pose; slump: Pose; thrown: Pose;
-  win: Pose; salute: Pose;
+  launched: Pose; down: Pose; kneel: Pose; slump: Pose; thrown: Pose;
+  /** Reactions, evasions, entrances and victories. */
+  moments: Moments;
+  /** Both sides of a throw. */
+  holds: Holds; helds: Helds;
   keys: Record<KeyId, AnimKeys>;
+  acts: Acts; finale: Finale;
+  /** The other side's blow of an air string. */
+  airOther: AnimKeys;
   lead: number; rear: number;
+  /** Fights with a spear or a polearm. */
+  shaft: boolean;
+  /** Storm Leap: the way up the planted shaft (Thunderhead only). */
+  vault: { set: Pose; hang: Pose; over: Pose } | null;
 }
 
 /** Which limb draws the swing trail (HandR = the right fist, nearer the camera). */
@@ -45,9 +68,13 @@ export interface AnimInfo {
   phase: number;
   /** 0…1 through the current phase. */
   u: number;
-  /** How open each hand is (0 = fist, 1 = open palm). */
-  openL: number;
-  openR: number;
+  /** The shape each hand is in (hands.ts), how fast it takes it (1/s), how much the fingers stir on their own (0…1), and a stretch (-1) or clench (+1) on top. */
+  handL: Hand;
+  handR: Hand;
+  handRate: number;
+  life: number;
+  flexL: number;
+  flexR: number;
   /** Feet stand on the floor (the model keeps them there and lifts them to step). */
   planted: boolean;
   /** How strongly the head turns to face the rival (0…1), and its pitch when it does (+ = down). */
@@ -55,21 +82,53 @@ export interface AnimInfo {
   lookX: number;
   /** The right hand's dagger has been thrown. */
   thrown: boolean;
+  /** Extra glow of the suit's vents and seams (0 = none). */
+  glow: number;
+  /** Seen edge-on through a fold: width of the figure (1 = normal). */
+  thin: number;
+  /** Metres the hero is drawn off the floor on top of the simulation's height. */
+  up: number;
+  /** Drawn `gap` metres from the rival (negative = on their far side) as far as `close` (0…1) says. */
+  gap: number;
+  close: number;
+  /** Both hands are needed: the weapon goes on the back, the daggers in their sheaths. */
+  stow: boolean;
+  /** This is the second light of an air string: the other side strikes. */
+  other: boolean;
+  /** Clash: -1 = being pushed over … 1 = pushing the rival over; and what is left of it (1 → 0). Set by the model. */
+  shove: number;
+  left: number;
+  /** Something is in the hands; and it is being thrown high rather than flat. Set by the model. */
+  loaded: boolean;
+  lob: boolean;
+  /** The polearm's butt stands on the floor: how firmly (0…1), and how many metres in front of the body. */
+  plantW: number;
+  plantZ: number;
+  /** How much of the hips and legs comes from a clip, which turns the hips itself (0…1). */
+  own: number;
+  /** Just come down from a jump: 0 … 1 (1 = that is over). Set by the model. */
+  land: number;
+  /** The hero's size against the standard body (`costume.height`). Set by the model. */
+  size: number;
 }
 
-export const newAnimInfo = (): AnimInfo => ({ rate: 14, legs: 0, limb: Limb.None, swing: 0, vis: 1, phase: -1, u: 0, openL: 0, openR: 0, planted: true, look: 0.8, lookX: 0, thrown: false });
+export const newAnimInfo = (): AnimInfo => ({ rate: 14, legs: 0, limb: Limb.None, swing: 0, vis: 1, phase: -1, u: 0, handL: Hand.Ready, handR: Hand.Ready, handRate: 16, life: 0, flexL: 0, flexR: 0, planted: true, look: 0.8, lookX: 0, thrown: false, glow: 0, thin: 1, plantW: 0, plantZ: 0.4, own: 0, land: 1, size: 1, up: 0, gap: 1, close: 0, stow: false, other: false, shove: 0, left: 1, loaded: false, lob: false });
 
 export const ANIM_LIMB: Record<AnimId, Limb> = {
   jab: Limb.HandL, strike: Limb.HandR, kick: Limb.FootL, sweep: Limb.FootR, uppercut: Limb.HandR, overhead: Limb.HandR,
   lunge: Limb.HandR, spin: Limb.HandR, slam: Limb.HandR, cast: Limb.HandR, throw: Limb.HandR, airkick: Limb.FootL,
   dive: Limb.HandR, flurry: Limb.HandR, vanish: Limb.None, crown: Limb.HandR,
   slash: Limb.HandR, stab: Limb.HandR, toss: Limb.HandR, eyebeam: Limb.None, tether: Limb.HandR, summon: Limb.HandR, blast: Limb.HandR, rise: Limb.HandR, salvo: Limb.None,
+  cross: Limb.HandR, hook: Limb.HandL, backfist: Limb.HandL, elbow: Limb.HandR, palm: Limb.HandR, shoulder: Limb.None, headbutt: Limb.None, knee: Limb.FootR,
+  frontkick: Limb.FootR, roundhouse: Limb.FootR, spinkick: Limb.FootR, axekick: Limb.FootR, flyknee: Limb.FootR, slide: Limb.FootR, leap: Limb.HandR,
+  butt: Limb.HandR, arc: Limb.HandR, arcback: Limb.HandR, scoop: Limb.HandR, crossram: Limb.None, vaultkick: Limb.FootL, polevault: Limb.HandR,
 };
 
 /** Reach the plain animation already covers; anything longer steps the body in. */
 const BASE_REACH: Partial<Record<AnimId, number>> = {
   jab: 0.8, strike: 1.1, kick: 1.0, sweep: 1.1, uppercut: 0.7, overhead: 1.0, lunge: 1.3, spin: 0.9,
   throw: 0.8, airkick: 1.0, slash: 1.0, flurry: 1.2,
+  cross: 1.0, hook: 0.85, backfist: 1.0, elbow: 0.85, palm: 1.05, shoulder: 0.9, headbutt: 0.8, knee: 0.85, frontkick: 1.2, roundhouse: 1.15, spinkick: 1.2, axekick: 1.1, flyknee: 0.95, slide: 1.2, leap: 1.1,
 };
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -98,17 +157,19 @@ function stanceOf(id: FighterId): Stand {
   const base = { py: -0.05, pelY: -0.4, spX: 0.06, chY: 0.05, aLz: 0.12, aRz: 0.18, tLz: 0.06, tRz: 0.06 };
   switch (id) {
     // A boulder with legs: wide and low, one stone fist forward and low, the other cocked by the hip.
-    case 'ironroot': return { ...base, py: -0.15, pelY: -0.5, spX: 0.26, chX: 0.1, chY: 0.05, aLx: 0.75, eL: 1.35, aLz: 0.42, aLy: 0.1, aRx: 0.15, eR: 1.6, aRz: 0.55, aRy: -0.1, tLz: 0.2, tRz: 0.2, fl: [0.38, 0], fr: [-0.36, 0] };
+    case 'ironroot': return { ...base, py: -0.15, pelY: -0.5, spX: 0.26, chX: 0.1, chY: 0.05, aLx: 0.92, eL: 1.5, aLz: 0.36, aLy: -0.05, aLt: 0.35, aRx: 0.6, eR: 1.95, aRz: 0.46, aRy: -0.12, aRt: 0.3, tLz: 0.2, tRz: 0.2, fl: [0.38, 0], fr: [-0.36, 0.02] };
     // Coiled and low on the balls of her feet, blades reversed: one drawn back high, one low in front.
     case 'zephyra': return { ...base, py: -0.12, pelY: -0.7, chY: -0.1, spX: 0.3, chX: 0.06, aLx: 1.0, eL: 1.15, aLz: 0.3, aLy: -0.25, wL: 0.25, aRx: -0.35, eR: 1.75, aRz: 0.75, aRy: 0.15, wR: 0.2, fl: [0.36, 0], fr: [-0.32, 0.05] };
-    // Tall, open and unhurried: chest high, arms low and away from the body, palms turned out.
-    case 'helia': return { ...base, py: -0.015, pelY: -0.35, chY: 0.05, spX: -0.08, chX: -0.06, aLx: 0.35, aLz: 0.42, eL: 0.45, aLt: -0.6, aLb: 0.3, aRx: 0.05, aRz: 0.5, eR: 0.5, aRt: -0.6, aRb: 0.3, fl: [0.16, 0], fr: [-0.17, 0] };
+    // Upright kickboxer's guard, both hands high, weight on the balls of the feet, ready to leave the floor.
+    case 'helia': return { ...base, py: -0.05, pelY: -0.5, chY: -0.02, spX: 0.1, chX: 0.03, aLx: 1.05, aLz: 0.24, aLy: -0.05, eL: 1.72, aLt: 0.45, aRx: 0.82, aRz: 0.3, aRy: -0.22, eR: 2.18, aRt: 0.35, fl: [0.22, 0.02], fr: [-0.22, 0.045] };
     // Side-on behind the spear: rear hand at the hip, lead hand on the shaft, point at the rival's throat.
     case 'foldwalker': return { ...base, py: -0.1, pelY: -0.85, chY: -0.15, spX: 0.1, chX: 0.02, aLx: 1.0, eL: 0.7, aLz: 0.15, aLy: 0.2, aRx: -0.5, eR: 1.3, aRz: 0.55, aRy: 0.1, spP: 0.16, spW: -0.03, grL: 1, grD: 0.52, slide: 0, fl: [0.38, 0], fr: [-0.34, 0] };
-    // Technical: knees bent, launcher arm levelled along the line of fire, free hand steadying it.
-    case 'tessel': return { ...base, py: -0.13, pelY: 0.15, chY: 0.2, spX: 0.18, chX: 0.06, aLx: 0.85, eL: 1.45, aLz: 0.18, aLy: -0.5, aRx: 0.95, eR: 0.75, aRz: 0.12, aRy: -0.15, aRt: 1.2, wR: 0.05, tLz: 0.1, tRz: 0.1, fl: [0.28, 0], fr: [-0.28, 0] };
+    // Low and loose on bent knees, hands open: the lead one feeling for distance, the launcher arm drawn in behind it.
+    case 'tessel': return { ...base, py: -0.14, pelY: -0.3, chY: 0.02, spX: 0.24, chX: 0.07, aLx: 1.0, eL: 1.12, aLz: 0.26, aLy: -0.05, aLt: 0.55, aLb: 0.35, aRx: 0.5, eR: 1.75, aRz: 0.42, aRy: -0.1, aRt: 0.5, aRb: 0.25, tLz: 0.1, tRz: 0.1, fl: [0.31, 0.01], fr: [-0.29, 0.05] };
     // Squared-up and heavy: forearm housings up and apart like a pair of rams.
-    case 'ramjack': return { ...base, py: -0.09, pelY: -0.2, chY: -0.05, spX: 0.16, chX: 0.06, aLx: 0.95, eL: 1.75, aLz: 0.34, aLy: -0.05, aRx: 0.65, eR: 1.95, aRz: 0.4, aRy: -0.05, tLz: 0.16, tRz: 0.16, fl: [0.26, 0], fr: [-0.28, 0] };
+    case 'ramjack': return { ...base, py: -0.09, pelY: -0.3, chY: -0.05, spX: 0.18, chX: 0.06, aLx: 0.95, eL: 1.7, aLz: 0.3, aLy: -0.05, aLt: 0.3, aRx: 0.68, eR: 1.95, aRz: 0.36, aRy: -0.12, aRt: 0.3, tLz: 0.16, tRz: 0.16, fl: [0.27, 0], fr: [-0.28, 0.02] };
+    // Planted wide behind the vane, which crosses him from the right hip to above the left shoulder.
+    case 'thunderhead': return { ...base, ...STORM_STANCE };
   }
 }
 
@@ -126,18 +187,77 @@ function winOf(id: FighterId, S: PoseSpec): PoseSpec {
     // Launcher blown cool by the shoulder, weight on one hip.
     case 'tessel': return { ...S, py: -0.02, spX: -0.05, pelY: -0.35, roll: 0.05, spZ: -0.08, aLx: -0.1, aLz: 0.6, aLy: -0.3, eL: 1.55, aRx: 0.95, aRz: 0.3, aRy: -0.2, eR: 2.0, aRt: 0.2, fl: [0.15, 0], fr: [-0.12, 0] };
     // Both rams up.
-    case 'ramjack': return { ...S, py: -0.03, spX: -0.1, chX: -0.06, pelY: -0.15, hdX: -0.2, aRx: 2.2, aRz: 0.75, eR: 1.1, aLx: 2.2, aLz: 0.75, eL: 1.1, fl: [0.24, 0], fr: [-0.24, 0] };
+    case 'ramjack': return { ...S, py: -0.03, spX: -0.1, chX: -0.06, pelY: -0.15, hdX: -0.2, aRx: 2.75, aRz: 0.6, eR: 0.55, aLx: 2.75, aLz: 0.6, eL: 0.55, fl: [0.24, 0], fr: [-0.24, 0] };
+    // The vane stood on the floor at arm's length, chin up to the weather, the other fist on his hip.
+    case 'thunderhead': return { ...S, py: -0.02, spX: -0.08, chX: -0.08, chY: 0.05, hdX: -0.15, pelY: -0.4, aRx: 1.25, aRz: 0.45, eR: 0.45, spP: 1.52, spW: 0, slide: 0, grL: 0, aLx: -0.25, aLz: 0.75, eL: 1.55, aLy: -0.5, fl: [0.22, 0], fr: [-0.2, 0] };
   }
 }
 
-/** Hands held open in the stance (0 = fist, 1 = open), left and right. */
-const OPEN: Record<FighterId, [number, number]> = { ironroot: [0, 0], zephyra: [0, 0], helia: [0.85, 0.85], foldwalker: [0, 0], tessel: [0.5, 0.35], ramjack: [0, 0] };
+/** The hands in the stance, left and right (a weapon in the hand comes before this). */
+const HANDS: Record<FighterId, [Hand, Hand]> = {
+  ironroot: [Hand.Ready, Hand.Ready], zephyra: [Hand.Grip, Hand.Grip], helia: [Hand.Ready, Hand.Ready], foldwalker: [Hand.Guard, Hand.Grip],
+  tessel: [Hand.Guard, Hand.Guard], ramjack: [Hand.Ready, Hand.Ready], thunderhead: [Hand.Guard, Hand.Grip],
+};
+/** A hand on its way to a blow: a fist is still loose, an open hand still gathered. */
+const loaded = (h: Hand): Hand => (h === Hand.Fist ? Hand.Relaxed : h === Hand.Ready ? Hand.Ready : h === Hand.Claw || h === Hand.Brace ? Hand.Spread : Hand.Ready);
+/** The hands of a blow, left and right. */
+const HAND_OF: Partial<Record<AnimId, [Hand, Hand]>> = {
+  jab: [Hand.Fist, Hand.Ready], strike: [Hand.Ready, Hand.Fist], uppercut: [Hand.Ready, Hand.Fist], overhead: [Hand.Fist, Hand.Fist], lunge: [Hand.Fist, Hand.Fist],
+  spin: [Hand.Blade, Hand.Blade], slam: [Hand.Fist, Hand.Fist], cast: [Hand.Spread, Hand.Spread], throw: [Hand.Claw, Hand.Claw], flurry: [Hand.Fist, Hand.Fist],
+  vanish: [Hand.Ready, Hand.Ready], crown: [Hand.Spread, Hand.Spread], slash: [Hand.Ready, Hand.Blade], stab: [Hand.Ready, Hand.Blade], toss: [Hand.Guard, Hand.Guard],
+  eyebeam: [Hand.Spread, Hand.Spread], tether: [Hand.Claw, Hand.Fist], summon: [Hand.Ready, Hand.Claw], blast: [Hand.Ready, Hand.Spread], rise: [Hand.Blade, Hand.Fist], salvo: [Hand.Fist, Hand.Fist],
+  cross: [Hand.Ready, Hand.Fist], hook: [Hand.Fist, Hand.Ready], backfist: [Hand.Fist, Hand.Ready], elbow: [Hand.Ready, Hand.Fist], palm: [Hand.Fist, Hand.Guard], shoulder: [Hand.Fist, Hand.Fist],
+  headbutt: [Hand.Claw, Hand.Claw], knee: [Hand.Claw, Hand.Claw], flyknee: [Hand.Claw, Hand.Claw], sweep: [Hand.Guard, Hand.Brace], slide: [Hand.Guard, Hand.Brace], leap: [Hand.Ready, Hand.Fist],
+  dive: [Hand.Blade, Hand.Blade],
+};
+
+/** Left for right and right for left. */
+function swapped(p: Pose, arms: boolean): Pose {
+  const q = p.slice(), sw = (a: number, b: number) => { q[a] = p[b]; q[b] = p[a]; };
+  sw(P.tLx, P.tRx); sw(P.tLz, P.tRz); sw(P.kL, P.kR); sw(P.fL, P.fR);
+  if (arms) { sw(P.aLx, P.aRx); sw(P.aLz, P.aRz); sw(P.aLy, P.aRy); sw(P.eL, P.eR); sw(P.wL, P.wR); sw(P.aLt, P.aRt); sw(P.aLb, P.aRb); q[P.pelY] = -p[P.pelY]; }
+  q[P.chY] = -p[P.chY];
+  return q;
+}
+
+/** The second light of an air string, from the other side: the other leg, the other blade, or a fist after a knee. */
+function otherSide(id: FighterId, keys: Record<KeyId, AnimKeys>, air: (o: PoseSpec) => Pose): AnimKeys {
+  const both = (k: AnimKeys, arms: boolean): AnimKeys => ({ a: swapped(k.a, arms), h: swapped(k.h, arms), f: swapped(k.f, arms), h2: swapped(k.h2, arms) });
+  if (id === 'ironroot' || id === 'ramjack') {
+    const h = air({ spX: 0.36, chX: 0.1, pelY: 0.35, chY: 0.6, aRx: 1.75, aRz: 0.2, aRy: 0.45, eR: 0.2, aRt: 1.1, aLx: 0.3, aLz: 0.55, eL: 1.6, tLx: 0.95, kL: 1.5, tRx: -0.25, kR: 0.9 });
+    return { a: air({ spX: 0.02, pelY: -0.6, chY: -0.55, aRx: 0.55, aRz: 0.85, eR: 2.0, aLx: 1.2, eL: 1.2, tLx: 1.0, kL: 1.7, tRx: 0.4, kR: 1.5 }), h, f: h, h2: h };
+  }
+  if (id === 'zephyra') {
+    const h = air({ spX: 0.12, chX: -0.08, pelY: -0.5, chY: -0.5, aLx: 1.75, aLz: 0.7, aLy: 0.5, eL: 0.15, flL: 1, aRx: 0.1, aRz: 0.9, eR: 1.0, tLx: 0.2, kL: 1.1, tRx: 1.0, kR: 1.5 });
+    return { a: air({ spX: 0.4, chY: 0.6, pelY: 0.2, aLx: 0.7, aLz: 0.1, aLy: -0.8, eL: 1.5, flL: 1, aRx: 0.4, aRz: 0.6, eR: 1.2, tLx: 1.0, kL: 1.8, tRx: 0.6, kR: 1.7 }), h, f: h, h2: h };
+  }
+  return both(keys.airkick, id !== 'foldwalker' && id !== 'thunderhead');
+}
+
+/**
+ * Throw the whole body into a blow of the hands: sink and coil further on the
+ * load, turn, lean and step further on the hit, and come up onto the rear toes.
+ */
+function committed(q: { a: PoseSpec; h: PoseSpec; f: PoseSpec }, S: Stand): { a: PoseSpec; h: PoseSpec; f: PoseSpec } {
+  const more = (o: PoseSpec, turn: number, lean: number, step: number): PoseSpec => {
+    const n: PoseSpec = { ...o }, from = (k: 'pelY' | 'chY' | 'spX' | 'spZ' | 'px' | 'py', g: number, lo: number, hi: number) => { const b = S[k] ?? 0, v = o[k] ?? b; n[k] = Math.max(lo, Math.min(hi, b + (v - b) * g)); };
+    from('pelY', turn, -1.35, 0.85); from('chY', turn, -0.95, 1.05); from('spX', lean, -0.4, 0.7); from('spZ', 1.35, -0.5, 0.6);
+    n.px = (o.px ?? 0) + (step ? 0.1 : -0.05); n.py = Math.max(-0.34, (o.py ?? S.py ?? 0) - (step ? 0.035 : 0.06));
+    // the shoulders turn further, so the arms open by as much: the fist stays on its line
+    const over = (n.pelY ?? 0) + (n.chY ?? 0) - (o.pelY ?? S.pelY ?? 0) - (o.chY ?? S.chY ?? 0);
+    if (step) { n.aRy = (o.aRy ?? 0) + over; n.aLy = (o.aLy ?? 0) - over; }
+    const fl = o.fl ?? S.fl, fr = o.fr ?? S.fr;
+    n.fl = [fl[0] + step, fl[1]]; n.fr = [fr[0] + step * 0.55, step ? Math.max(0.09, fr[1]) : fr[1]];
+    return n;
+  };
+  return { ...q, a: more(q.a, 1.2, 1.2, 0), h: more(q.h, 1.3, 1.45, 0.16), f: more(q.f, 1.3, 1.45, 0.16) };
+}
 
 export function buildPoses(id: FighterId, d: Dims): PoseSet {
   const S = stanceOf(id), py = S.py ?? 0;
   const lead = S.fl[0], rear = S.fr[0];
   const leg = (d.L1 + d.L2) / 0.83;
-  const spear = id === 'foldwalker', knives = id === 'zephyra', big = id === 'ironroot' || id === 'ramjack';
+  const spear = id === 'foldwalker' || id === 'thunderhead', knives = id === 'zephyra', big = id === 'ironroot' || id === 'ramjack';
   const cy = -0.38 * leg;
   const mk = (o: PoseSpec) => makePose({ ...S, ...o }, d);
   const C: PoseSpec = { ...S, py: cy, spX: (S.spX ?? 0) + 0.28, fl: [lead + 0.05, 0], fr: [rear - 0.04, 0] };
@@ -152,12 +272,12 @@ export function buildPoses(id: FighterId, d: Dims): PoseSet {
   const mkP = (o: PoseSpec) => mk({ ...plain, ...o });
 
   // ---- fists
-  key('jab', mkP({ px: -0.04, pelY: -0.65, chY: -0.28, spX: 0.02, aLx: 0.55, eL: 2.2, aLz: 0.2 }),
-    mkP({ px: 0.14, py: py - 0.03, pelY: -0.15 - 0.55, chY: -0.45, spX: 0.2, aLx: 1.74, aLz: 0.05, aLy: 0.1, eL: 0.05, aRx: 0.3, eR: 2.0, fl: [lead + 0.14, 0] }),
-    mkP({ px: 0.12, pelY: -0.65, chY: -0.4, spX: 0.18, aLx: 1.62, eL: 0.28, aLz: 0.08, aRx: 0.35, eR: 2.0, fl: [lead + 0.14, 0] }));
+  key('jab', mkP({ px: -0.08, py: py - 0.05, pelY: -0.45, chY: -0.02, spX: -0.02, spZ: 0.06, aLx: 0.6, eL: 2.25, aLz: 0.3, aRx: 0.85, eR: 2.1 }),
+    mkP({ px: 0.26, py: py - 0.05, pelY: -0.95, chY: -0.62, spX: 0.3, spZ: -0.05, aLx: 1.84, aLz: 0.05, aLy: 1.35, eL: 0.05, aRx: 0.75, aRz: 0.35, eR: 2.15, fl: [lead + 0.3, 0], fr: [rear + 0.1, 0.07] }),
+    mkP({ px: 0.24, py: py - 0.05, pelY: -0.88, chY: -0.55, spX: 0.27, aLx: 1.62, eL: 0.35, aLz: 0.1, aLy: 1.1, aRx: 0.75, aRz: 0.35, eR: 2.15, fl: [lead + 0.3, 0], fr: [rear + 0.12, 0.05] }));
   key('strike', mkP({ px: -0.12, py: py - 0.07, pelY: -0.95, chY: -0.75, spX: -0.02, spZ: 0.08, aRx: -0.55, aRz: 0.75, eR: 1.75, ...(spear ? {} : { aLx: 1.2, eL: 0.9, aLz: 0.2 }), fr: [rear - 0.04, 0] }),
-    mkP({ px: 0.26, py: py - 0.12, pelY: 0.45, chY: 0.75, spX: 0.34, chX: 0.08, spZ: -0.06, aRx: 1.88, aRz: 0.2, aRy: -0.25, eR: big ? 0.3 : 0.12, ...offL, aLx: -0.35, fl: [lead + 0.26, 0], fr: [rear + 0.04, 0.05] }),
-    mkP({ px: 0.28, py: py - 0.12, pelY: 0.6, chY: 1.0, spX: 0.36, aRx: 1.7, aRz: 0.05, aRy: -0.6, eR: 0.6, ...offL, aLx: -0.4, fl: [lead + 0.26, 0], fr: [rear + 0.04, 0.06] }));
+    mkP({ px: 0.26, py: py - 0.12, pelY: 0.45, chY: 0.75, spX: 0.34, chX: 0.08, spZ: -0.06, aRx: 1.88, aRz: 0.2, aRy: 0.8, eR: big ? 0.3 : 0.12, ...offL, aLx: -0.35, fl: [lead + 0.26, 0], fr: [rear + 0.04, 0.05] }),
+    mkP({ px: 0.28, py: py - 0.12, pelY: 0.6, chY: 1.0, spX: 0.36, aRx: 1.7, aRz: 0.05, aRy: 0.2, eR: 0.6, ...offL, aLx: -0.4, fl: [lead + 0.26, 0], fr: [rear + 0.04, 0.06] }));
   key('uppercut', mkC({ ...plain, py: cy - 0.03, pelY: -0.8, chY: -0.55, aRx: -0.45, aRz: 0.3, eR: 1.25, spX: 0.5, spZ: 0.1 }),
     mkP({ px: 0.1, py: 0.03, spX: -0.16, chX: -0.1, pelY: 0.25, chY: 0.6, hdX: -0.3, aRx: 2.55, aRz: 0.12, aRy: -0.2, eR: 0.5, flR: 1, ...offL, aLx: -0.3, fl: [lead + 0.08, 0], fr: [rear + 0.08, 0.13] }),
     mkP({ px: 0.1, py: 0.05, spX: -0.24, chX: -0.14, pelY: 0.4, chY: 0.75, hdX: -0.35, aRx: 2.95, aRz: 0.1, eR: 0.25, flR: 1, ...offL, aLx: -0.4, fl: [lead + 0.08, 0.02], fr: [rear + 0.1, 0.16] }));
@@ -172,9 +292,10 @@ export function buildPoses(id: FighterId, d: Dims): PoseSet {
   key('slam', mkP({ py: py + 0.05, spX: -0.38, chX: -0.2, hdX: -0.2, aRx: 2.85, aLx: 2.85, eR: 0.7, eL: 0.7, aRz: 0.3, aLz: 0.3, grL: 0 }),
     mkP({ px: 0.1, py: py - 0.32, spX: 0.95, chX: 0.25, pelY: -0.1, chY: 0, aRx: 0.85, aLx: 0.85, eR: 0.12, eL: 0.12, aRz: 0.16, aLz: 0.16, grL: 0, fl: [lead + 0.12, 0], fr: [rear - 0.06, 0] }),
     mkP({ px: 0.1, py: py - 0.35, spX: 1.0, chX: 0.28, pelY: -0.1, chY: 0, aRx: 0.7, aLx: 0.7, eR: 0.3, eL: 0.3, aRz: 0.24, aLz: 0.24, grL: 0, fl: [lead + 0.12, 0], fr: [rear - 0.06, 0] }));
-  key('throw', mkP({ px: 0.2, py: py - 0.05, spX: 0.28, chY: 0.05, pelY: -0.1, aLx: 1.35, aRx: 1.3, eL: 0.5, eR: 0.5, aLz: 0.3, aRz: 0.3, grL: 0 }),
-    mkP({ px: 0.0, py: py - 0.08, yaw: 0.55, spX: 0.2, spZ: -0.2, pelY: 0.4, chY: 0.85, aRx: 1.0, aRz: 0.35, eR: 0.5, aLx: 1.1, aLz: 0.4, eL: 0.6, grL: 0 }),
-    mkP({ px: 0.0, py: py - 0.1, yaw: 0.7, spX: 0.35, spZ: -0.22, pelY: 0.5, chY: 0.95, aRx: 0.6, aRz: 0.55, eR: 0.35, aLx: 0.7, aLz: 0.6, eL: 0.4, grL: 0 }));
+  // A grab that finds nobody: both hands shot out, closed on air, and drawn back. (One that connects is played by holds.ts.)
+  key('throw', mkP({ px: -0.04, py: py - 0.06, spX: 0.2, pelY: -0.3, chY: 0, aLx: 0.6, eL: 1.5, aLz: 0.5, aRx: 0.4, eR: 1.6, aRz: 0.5, grL: 0 }),
+    mkP({ px: 0.26, py: py - 0.1, spX: 0.36, pelY: -0.1, chY: 0.05, aLx: 1.75, aRx: 1.7, eL: 0.25, eR: 0.25, aLz: 0.28, aRz: 0.28, grL: 0, fl: [lead + 0.2, 0], fr: [rear + 0.06, 0.04] }),
+    mkP({ px: 0.22, py: py - 0.1, spX: 0.42, pelY: -0.1, chY: 0.05, aLx: 1.3, aRx: 1.25, eL: 1.0, eR: 1.0, aLz: 0.1, aRz: 0.1, aLy: -0.4, aRy: -0.4, grL: 0, fl: [lead + 0.2, 0], fr: [rear + 0.06, 0.03] }));
 
   // ---- legs: chamber the knee, snap, then bring it back
   key('kick', mkP({ px: -0.02, spX: -0.02, pelY: -0.6, fl: undefined, tLx: 1.6, kL: 2.2, fL: 0.4, tLz: 0.05, fr: [-0.02, 0], ...offL, aRx: 0.2, aRz: 0.5, eR: 1.7 }),
@@ -191,7 +312,7 @@ export function buildPoses(id: FighterId, d: Dims): PoseSet {
 
   // ---- casting
   key('cast', mkP({ px: -0.08, pelY: -0.7, chY: -0.55, spX: 0.02, aRx: -0.45, aRz: 0.4, eR: 1.3, aLx: 0.9, eL: 1.0, grL: 0 }),
-    mkP({ px: 0.14, py: py - 0.05, pelY: 0.3, chY: 0.45, spX: 0.24, aRx: 1.7, aRz: 0.2, eR: 0.1, aRt: 1.3, aRb: 0.9, aLx: 1.55, aLz: 0.25, eL: 0.4, aLt: 1.3, aLb: 0.7, grL: 0, fl: [lead + 0.14, 0] }));
+    mkP({ px: 0.14, py: py - 0.05, pelY: 0.3, chY: 0.45, spX: 0.24, aRx: 1.75, aRz: 0.1, aRy: 0.65, eR: 0.1, aRt: 1.3, aRb: 0.9, aLx: 1.6, aLz: 0.15, aLy: -0.45, eL: 0.4, aLt: 1.3, aLb: 0.7, grL: 0, fl: [lead + 0.14, 0] }));
   key('crown', mkP({ py: py + 0.02, spX: -0.25, chX: -0.12, hdX: -0.3, aLx: 0.6, aLz: 1.9, eL: 0.4, aRx: 0.6, aRz: 1.9, eR: 0.4, grL: 0, fl: [lead + 0.06, 0], fr: [rear - 0.06, 0] }),
     mkP({ px: 0.2, py: py - 0.1, spX: 0.4, pelY: 0.2, chY: 0.6, aRx: 1.45, aRz: 0.05, eR: 0.05, ...offL, aLx: -0.3, fl: [lead + 0.26, 0] }));
   // Arm thrown up to the sky, then the sky pulled down with it.
@@ -200,11 +321,11 @@ export function buildPoses(id: FighterId, d: Dims): PoseSet {
     mkP({ px: 0.12, py: py - 0.2, spX: 0.5, chX: 0.14, pelY: 0.2, chY: 0.4, aRx: 0.55, aRz: 0.4, eR: 1.35, ...offL, aLx: -0.45, aLz: 0.65, eL: 1.0, grL: 0, fl: [lead + 0.12, 0] }));
   // Palm cannon: loaded at the hip, thrust out open, kicked back by the shot.
   key('blast', mkP({ px: -0.1, py: py - 0.08, pelY: -0.9, chY: -0.6, spX: 0.08, aRx: -0.6, aRz: 0.45, eR: 1.7, aRt: 0.8, aRb: 0.6, aLx: 1.1, eL: 0.9, aLz: 0.3, grL: 0 }),
-    mkP({ px: 0.2, py: py - 0.1, pelY: 0.4, chY: 0.65, spX: 0.24, aRx: 1.78, aRz: 0.05, aRy: -0.1, eR: 0.04, aRt: 1.5, aRb: 1.35, aLx: -0.2, aLz: 0.5, eL: 1.6, grL: 0, fl: [lead + 0.22, 0] }),
-    mkP({ px: 0.06, py: py - 0.08, pelY: 0.1, chY: 0.2, spX: -0.04, chX: -0.1, aRx: 1.55, aRz: 0.15, eR: 0.6, aRt: 1.5, aRb: 1.35, aLx: 0.1, aLz: 0.6, eL: 1.5, grL: 0, fl: [lead + 0.22, 0] }));
+    mkP({ px: 0.2, py: py - 0.1, pelY: 0.4, chY: 0.65, spX: 0.24, aRx: 1.8, aRz: 0.05, aRy: 0.95, eR: 0.04, aRt: 1.5, aRb: 1.35, aLx: -0.2, aLz: 0.5, eL: 1.6, grL: 0, fl: [lead + 0.22, 0] }),
+    mkP({ px: 0.06, py: py - 0.08, pelY: 0.1, chY: 0.2, spX: -0.04, chX: -0.1, aRx: 1.55, aRz: 0.15, aRy: 0.3, eR: 0.6, aRt: 1.5, aRb: 1.35, aLx: 0.1, aLz: 0.6, eL: 1.5, grL: 0, fl: [lead + 0.22, 0] }));
   // Launcher arm punched out along the line, the other hand locked on the wrist; then hauling.
   key('tether', mkP({ px: -0.1, py: py - 0.05, pelY: -0.7, chY: -0.5, spX: 0.1, aRx: -0.35, aRz: 0.35, eR: 1.7, aLx: 0.9, eL: 1.2, grL: 0 }),
-    mkP({ px: 0.18, py: py - 0.08, pelY: 0.35, chY: 0.5, spX: 0.26, aRx: 1.82, aRz: 0.06, aRy: -0.12, eR: 0.03, aRt: 1.2, aLx: 1.5, aLy: -0.6, aLz: 0.05, eL: 0.7, grL: 0, fl: [lead + 0.2, 0] }));
+    mkP({ px: 0.18, py: py - 0.08, pelY: 0.35, chY: 0.5, spX: 0.26, aRx: 1.82, aRz: 0.06, aRy: 0.8, eR: 0.03, aRt: 1.2, aLx: 1.5, aLy: -0.6, aLz: 0.05, eL: 0.7, grL: 0, fl: [lead + 0.2, 0] }));
   key('haul', // a = right hand far, left hand pulling; h = the other way about
     mkP({ px: -0.1, py: py - 0.14, pelY: 0.45, chY: 0.4, spX: -0.14, chX: -0.08, spZ: 0.05, aRx: 1.4, aRz: 0.08, eR: 0.35, aLx: 0.0, aLz: 0.3, eL: 1.75, grL: 0, fl: [lead + 0.16, 0], fr: [rear - 0.06, 0] }),
     mkP({ px: -0.16, py: py - 0.16, pelY: -0.45, chY: -0.35, spX: -0.2, chX: -0.08, spZ: -0.05, aRx: -0.1, aRz: 0.3, eR: 1.75, aLx: 1.4, aLz: 0.08, eL: 0.35, grL: 0, fl: [lead + 0.16, 0], fr: [rear - 0.06, 0] }));
@@ -222,9 +343,14 @@ export function buildPoses(id: FighterId, d: Dims): PoseSet {
     mkA({ ...plain, tumble: 0.1, spX: -0.12, chX: -0.08, pelY: 0.1, chY: 0.35, hdX: -0.4, aRx: 3.0, aRz: 0.1, eR: 0.05, aLx: -0.25, aLz: 0.22, eL: 0.25, tLx: 0.55, kL: 1.35, fL: 0.7, tRx: -0.1, kR: 0.1, fR: 0.9, grL: 0 }));
 
   // ---- blades
-  key('slash', mkP({ px: -0.05, pelY: -0.95, chY: -0.5, spX: 0.12, aRx: 0.9, aRz: 1.15, eR: 1.7, wR: 0.2, aLx: 0.7, eL: 1.6 }),
-    mkP({ px: 0.2, py: py - 0.03, pelY: 0.15, chY: 0.55, spX: 0.28, aRx: 1.62, aRz: 0.1, aRy: -0.5, eR: 0.2, wR: 0.3, ...offL, aLx: -0.1, fl: [lead + 0.16, 0] }),
-    mkP({ px: 0.2, pelY: 0.35, chY: 0.85, spX: 0.3, aRx: 1.35, aRz: 0, aRy: -1.1, eR: 0.7, wR: 0.3, ...offL, aLx: -0.2, fl: [lead + 0.16, 0] }));
+  // First cut: up from the hip and across, opening the whole body, the other blade thrown back for balance.
+  key('slash', mkP({ px: -0.1, py: py - 0.1, pelY: -1.05, chY: -0.65, spX: 0.42, spZ: 0.16, aRx: 0.1, aRz: 0.75, aRy: 0.35, eR: 1.1, wR: 0.2, aLx: 1.2, eL: 1.5, aLz: 0.2 }),
+    mkP({ px: 0.26, py: py + 0.02, pelY: 0.35, chY: 0.75, spX: 0.12, chX: -0.04, spZ: -0.1, aRx: 1.85, aRz: 0.3, aRy: 0.35, eR: 0.12, wR: 0.3, flR: 1, aLx: -0.65, aLz: 0.75, eL: 0.6, fl: [lead + 0.24, 0], fr: [rear + 0.14, 0.09] }),
+    mkP({ px: 0.27, py: py + 0.03, pelY: 0.55, chY: 1.0, spX: 0.0, chX: -0.1, spZ: -0.14, aRx: 2.3, aRz: 0.25, aRy: -0.3, eR: 0.5, wR: 0.3, flR: 1, aLx: -0.8, aLz: 0.8, eL: 0.6, fl: [lead + 0.24, 0], fr: [rear + 0.16, 0.1] }));
+  // The other hand's cut comes down from where the first one ended, sinking into a long step.
+  key('slashBack', mkP({ px: 0.12, py: py + 0.03, pelY: 0.4, chY: 0.8, spX: -0.02, aLx: 2.3, aLz: 0.35, aLy: -0.5, eL: 1.5, wL: 0.2, flL: 1, aRx: 1.2, aRz: 0.3, eR: 1.4, flR: 1, fl: [lead + 0.12, 0.05], fr: [rear + 0.16, 0.04] }),
+    mkP({ px: 0.36, py: py - 0.14, pelY: -0.95, chY: -0.6, spX: 0.5, chX: 0.06, spZ: 0.1, aLx: 1.55, aLz: 0.2, aLy: 0.8, eL: 0.1, wL: 0.2, flL: 1, aRx: -0.55, aRz: 0.95, eR: 0.7, fl: [lead + 0.42, 0], fr: [rear + 0.14, 0.09] }),
+    mkP({ px: 0.38, py: py - 0.16, pelY: -1.2, chY: -0.85, spX: 0.56, chX: 0.08, spZ: 0.12, aLx: 0.75, aLz: 0.55, aLy: 1.1, eL: 0.25, wL: 0.2, flL: 1, aRx: -0.65, aRz: 1.05, eR: 0.7, fl: [lead + 0.42, 0], fr: [rear + 0.14, 0.09] }));
   // Both blades drawn across at once, ending wide open.
   key('slashHeavy', mkP({ px: -0.12, py: py - 0.08, pelY: -0.3, chY: -0.1, spX: 0.4, chX: 0.15, aRx: 1.15, aRz: 0, aRy: -0.95, eR: 1.5, aLx: 1.3, aLz: 0, aLy: -0.95, eL: 1.4 }),
     mkP({ px: 0.3, py: py - 0.07, pelY: 0.1, chY: 0.1, spX: 0.05, chX: -0.14, aRx: 1.35, aRz: 0.75, eR: 0.2, aLx: 1.25, aLz: 0.65, eL: 0.2, fl: [lead + 0.3, 0], fr: [rear + 0.05, 0.05] }),
@@ -236,7 +362,7 @@ export function buildPoses(id: FighterId, d: Dims): PoseSet {
     mkA({ spX: 0.6, chX: 0.2, chY: 0.2, aRx: 0.95, aRz: 0.1, aRy: -0.3, eR: 0.15, aLx: 1.15, aLz: 0.1, aLy: -0.2, eL: 0.2, tLx: 0.75, kL: 0.9, tRx: -0.3, kR: 0.9 }),
     mkA({ spX: 0.8, chX: 0.25, chY: 0.3, aRx: 0.35, aRy: -0.5, eR: 0.3, aLx: 0.5, eL: 0.3, tLx: 0.9, kL: 1.3, tRx: -0.3, kR: 1.1 }));
   key('toss', mkP({ px: -0.1, pelY: -0.95, chY: -0.6, spX: -0.16, chX: -0.08, aRx: 2.3, aRz: 0.55, eR: 2.0, wR: -0.4, flR: 1, aLx: 1.35, aLz: 0.1, eL: 0.35, grL: 0 }),
-    mkP({ px: 0.2, pelY: 0.3, chY: 0.6, spX: 0.36, aRx: 1.88, aRz: 0.05, aRy: -0.15, eR: 0.05, wR: 0.4, flR: 1, ...offL, aLx: -0.3, aLz: 0.5, eL: 0.9, grL: 0, fl: [lead + 0.22, 0], fr: [rear + 0.06, 0.06] }),
+    mkP({ px: 0.2, pelY: 0.3, chY: 0.6, spX: 0.36, aRx: 1.88, aRz: 0.05, aRy: 0.75, eR: 0.05, wR: 0.4, flR: 1, ...offL, aLx: -0.3, aLz: 0.5, eL: 0.9, grL: 0, fl: [lead + 0.22, 0], fr: [rear + 0.06, 0.06] }),
     mkP({ px: 0.22, pelY: 0.45, chY: 0.85, spX: 0.5, aRx: 0.85, aRz: 0, aRy: -0.6, eR: 0.35, wR: 0.5, flR: 1, ...offL, aLx: -0.4, aLz: 0.5, eL: 0.9, grL: 0, fl: [lead + 0.22, 0], fr: [rear + 0.08, 0.1] }));
   key('dive', mkA({ tumble: -0.1, spX: 0.1, tLx: 1.6, kL: 2.2, tRx: 1.4, kR: 2.2, aLx: 2.4, aRx: 2.6, eL: 1.0, eR: 1.0, aLz: 0.4, aRz: 0.4, grL: 0 }),
     knives
@@ -244,11 +370,11 @@ export function buildPoses(id: FighterId, d: Dims): PoseSet {
       ? mkA({ tumble: 1.8, spX: -0.08, chX: -0.1, hdX: -0.75, pelY: 0, chY: 0, aLx: 2.8, aRx: 2.85, aLz: 0.08, aRz: 0.08, eL: 0.08, eR: 0.08, flL: -0.6, flR: -0.6, tLx: -0.15, kL: 0.15, tRx: 0.1, kR: 0.75, fL: 0.8, fR: 0.8 })
       : mkA({ tumble: -0.38, spX: 0.1, tLx: 0.55, kL: 0, fL: 0.2, tRx: 0.9, kR: 1.4, aLx: -0.3, aRx: -0.3, aLz: 0.7, aRz: 0.7, eL: 0.5, eR: 0.5, grL: 0 }));
   if (knives) key('flurry', mkP({ px: 0.05, py: py - 0.04, pelY: -0.5, chY: -0.4, spX: 0.3, aRx: 1.1, aRz: 0.9, eR: 1.6, aLx: 1.2, aLz: 0.1, eL: 1.7 }),
-    mkP({ px: 0.18, pelY: 0.3, chY: 0.7, spX: 0.35, aRx: 1.85, aRy: -0.6, eR: 0.15, aLx: 0.6, aLz: 1.0, eL: 1.5, fl: [lead + 0.14, 0] }), undefined,
-    mkP({ px: 0.18, pelY: -0.75, chY: -0.6, spX: 0.35, aLx: 1.85, aLy: -0.6, eL: 0.15, aRx: 0.6, aRz: 1.0, eR: 1.5, fl: [lead + 0.14, 0] }));
+    mkP({ px: 0.18, pelY: 0.3, chY: 0.7, spX: 0.35, aRx: 1.85, aRy: 0.6, eR: 0.15, aLx: 0.6, aLz: 1.0, eL: 1.5, fl: [lead + 0.14, 0] }), undefined,
+    mkP({ px: 0.18, pelY: -0.75, chY: -0.6, spX: 0.35, aLx: 1.85, aLy: 0.9, eL: 0.15, aRx: 0.6, aRz: 1.0, eR: 1.5, fl: [lead + 0.14, 0] }));
   else key('flurry', mkP({ px: 0, py: py - 0.06, pelY: -0.5, chY: -0.35, spX: 0.24, aRx: -0.2, aRz: 0.4, eR: 1.9, aLx: 0.6, eL: 2.0, grL: 0 }),
-    mkP({ px: 0.2, py: py - 0.08, pelY: 0.4, chY: 0.6, spX: 0.32, aRx: 1.82, aRz: 0.12, eR: 0.05, aLx: -0.2, aLz: 0.4, eL: 1.9, grL: 0, fl: [lead + 0.2, 0] }), undefined,
-    mkP({ px: 0.2, py: py - 0.08, pelY: -0.8, chY: -0.6, spX: 0.32, aLx: 1.82, aLz: 0.12, eL: 0.05, aRx: -0.2, aRz: 0.4, eR: 1.9, grL: 0, fl: [lead + 0.2, 0] }));
+    mkP({ px: 0.2, py: py - 0.08, pelY: 0.4, chY: 0.6, spX: 0.32, aRx: 1.86, aRz: 0.12, aRy: 0.85, eR: 0.05, aLx: -0.2, aLz: 0.4, eL: 1.9, grL: 0, fl: [lead + 0.2, 0] }), undefined,
+    mkP({ px: 0.2, py: py - 0.08, pelY: -0.8, chY: -0.6, spX: 0.32, aLx: 1.86, aLz: 0.12, aLy: 1.2, eL: 0.05, aRx: -0.2, aRz: 0.4, eR: 1.9, grL: 0, fl: [lead + 0.2, 0] }));
 
   // ---- the spear (or, bare-handed, a straight spear-hand)
   const g: PoseSpec = spear ? { grL: 1 } : { grL: 0, aLx: -0.2, aLz: 0.4, eL: 1.4 };
@@ -259,6 +385,18 @@ export function buildPoses(id: FighterId, d: Dims): PoseSet {
   // One hand at the very butt, the body stretched out behind the point.
   key('stabLong', mkP({ px: -0.26, py: py - 0.12, pelY: -1.3, chY: -0.5, spX: 0.0, aRx: -1.1, aRz: 0.55, eR: 1.3, spP: 0.05, spW: -0.02, slide: -0.12, grD: 0.48, ...g, fr: [rear - 0.08, 0] }),
     mkP({ px: 0.55, py: py - 0.2, pelY: 0.45, chY: 0.65, spX: 0.5, aRx: 1.12, aRz: 0.05, aRy: -0.15, eR: 0.04, spP: 0.04, spW: 0, slide: 0.58, grL: 0, aLx: -0.9, aLz: 0.5, eL: 0.2, fl: [lead + 0.66, 0], fr: [rear - 0.05, 0.05] }));
+  // The whole length swung level from behind the shoulder; its far end does the work.
+  key('shaftArc', mkP({ px: -0.14, py: py - 0.08, pelY: -1.05, chY: -0.75, spX: 0.05, aRx: 0.35, aRz: 1.0, aRy: 0.5, eR: 1.2, spP: 0.22, spW: -1.9, slide: 0, grL: 1, grD: 0.34, fr: [rear - 0.04, 0] }),
+    mkP({ px: 0.26, py: py - 0.12, pelY: 0.2, chY: 0.4, spX: 0.28, aRx: 1.45, aRz: 0.3, aRy: 0.2, eR: 0.35, spP: 0.04, spW: 0.05, slide: 0.24, grL: 1, grD: 0.26, fl: [lead + 0.3, 0], fr: [rear + 0.04, 0.05] }),
+    mkP({ px: 0.28, py: py - 0.12, pelY: 0.55, chY: 0.85, spX: 0.3, aRx: 1.3, aRz: 0.15, aRy: -0.4, eR: 0.5, spP: -0.08, spW: 1.15, slide: 0.22, grL: 1, grD: 0.26, fl: [lead + 0.3, 0], fr: [rear + 0.04, 0.06] }));
+  // Carried on up from the arc, over the head and down like an axe.
+  key('shaftChop', mkP({ px: 0.04, py: 0.0, pelY: -0.3, chY: -0.1, spX: -0.26, chX: -0.14, aRx: 2.6, aRz: 0.3, eR: 0.9, spP: 2.15, spW: 0, slide: 0.05, grL: 1, grD: 0.36, fl: [lead + 0.05, 0.05], fr: [rear, 0] }),
+    mkP({ px: 0.3, py: py - 0.22, pelY: 0.1, chY: 0.25, spX: 0.62, chX: 0.16, aRx: 1.35, aRz: 0.2, eR: 0.25, spP: -0.3, spW: 0, slide: 0.24, grL: 1, grD: 0.3, fl: [lead + 0.36, 0], fr: [rear + 0.02, 0.05] }),
+    mkP({ px: 0.3, py: py - 0.27, pelY: 0.15, chY: 0.3, spX: 0.74, chX: 0.18, aRx: 1.1, aRz: 0.2, eR: 0.3, spP: -0.42, spW: 0, slide: 0.24, grL: 1, grD: 0.3, fl: [lead + 0.36, 0], fr: [rear + 0.02, 0.05] }));
+  // Up the planted shaft, tucked over the top of it, and down with the point.
+  key('shaftVault', mkA({ ...plain, py: 0.38, tumble: 0.1, spX: 0.4, aRx: 1.7, aRz: 0.2, eR: 0.7, spP: 1.45, spW: 0, slide: -0.62, grL: 1, grD: 0.35, tLx: 1.9, kL: 2.1, tRx: 1.4, kR: 2.0 }),
+    mkA({ ...plain, py: 0.12, spX: 0.5, chX: 0.15, pelY: -0.1, chY: 0.25, aRx: 1.5, aRz: 0.2, eR: 0.3, spP: -0.5, spW: 0, slide: 0.12, grL: 1, grD: 0.32, tLx: 1.2, kL: 1.4, tRx: -0.35, kR: 0.8 }),
+    mkP({ px: 0.28, py: py - 0.24, pelY: 0, chY: 0.25, spX: 0.66, chX: 0.16, aRx: 1.15, aRz: 0.2, eR: 0.35, spP: -0.55, spW: 0, slide: 0.12, grL: 1, grD: 0.32, fl: [lead + 0.34, 0], fr: [rear, 0.05] }));
   key('stabLow', mkC({ px: -0.06, pelY: -1.0, chY: -0.3, aRx: -0.75, aRz: 0.55, eR: 1.4, spP: -0.12, spW: -0.02, slide: -0.05, grD: 0.5, ...g }),
     mkC({ px: 0.18, py: cy - 0.04, pelY: -0.4, chY: 0.15, spX: 0.55, aRx: 0.6, aRz: 0.25, eR: 0.45, spP: -0.3, spW: 0.02, slide: 0.12, grD: 0.42, ...g }));
   key('stabAir', mkA({ spX: -0.2, chY: -0.3, pelY: -0.8, aRx: 2.3, aRz: 0.4, eR: 1.4, spP: -0.75, spW: 0, slide: -0.1, grD: 0.4, ...g, tLx: 1.2, kL: 2.0, tRx: 0.7, kR: 1.8 }),
@@ -268,16 +406,44 @@ export function buildPoses(id: FighterId, d: Dims): PoseSet {
   key('vanish', mkC({ ...plain, py: cy - 0.1, spX: 0.7, aLx: 0.7, eL: 2.0, aLy: -0.6, aRx: 0.3, eR: 1.9, aRy: -0.4, spP: 0.9, grL: spear ? 1 : 0, grD: 0.4 }),
     spear ? keys.stab.h.slice() : keys.strike.h.slice());
 
+  const strikes = strikeSpecs(id, S, lead, rear, d.hipY);
+  for (const k of ['cross', 'hook', 'backfist', 'elbow', 'palm', 'shoulder', 'headbutt'] as StrikeId[]) if (!(spear && k === 'backfist')) strikes[k] = committed(strikes[k], S);
+  for (const k in strikes) { const q = strikes[k as StrikeId]; key(k as KeyId, mk(q.a), mk(q.h), mk(q.f)); if (q.r) keys[k as KeyId].r = mk(q.r); }
+
+  // Straight punches turn over on the way out: thumb up at the chin, knuckles level at the end.
+  if (!knives) {
+    const turn = (k: KeyId, c: number, load: number, end: number) => { const q = keys[k]; if (!q) return; q.a[c] = load; q.h[c] = end; q.f[c] = end * 0.7; };
+    turn('jab', P.aLt, -0.1, 1.3); turn('hook', P.aLt, 0.2, 0.75); turn('leap', P.aRt, -0.2, 1.0);
+    if (!spear) { turn('cross', P.aRt, -0.2, 1.35); if (!big) turn('strike', P.aRt, -0.2, 1.1); keys.flurry.h[P.aRt] = keys.flurry.h2[P.aLt] = 1.3; keys.flurry.a[P.aRt] = -0.2; }
+  }
+
+  let up: PoseSet['vault'] = null;
+  if (id === 'thunderhead') {
+    const forms = stormKeys(py, cy, lead, rear), on = { stand: mk, crouch: mkC, air: mkA };
+    for (const k in forms) { const q: StormSpec = forms[k as StormKey], make = on[q.on]; key(k as KeyId, make(q.a), make(q.h), make(q.f)); }
+    keys.polevault.f = mk(forms.polevault.f);
+    const v = vaultPoses(py, lead, rear);
+    up = { set: mk(v.set), hang: mk(v.hang), over: mk(v.over) };
+  }
+
   if (id === 'ramjack') for (const a of ['jab', 'strike', 'flurry'] as KeyId[]) for (const h of [keys[a].h, keys[a].h2]) h[P.px] += 0.06;
   if (big) for (const k in keys) for (const h of [keys[k as KeyId].h, keys[k as KeyId].f]) { h[P.aLz] = Math.max(h[P.aLz], 0.12); h[P.aRz] = Math.max(h[P.aRz], 0.12); }
 
-  const guard: PoseSpec = spear
+  const guard: PoseSpec = id === 'thunderhead'
+    // the shaft pushed out in both fists, a gatepost between him and the blow
+    ? { ...plain, aRx: 0.8, aRz: 0.4, eR: 1.05, spP: 1.32, spW: 0.5, slide: -0.12, grL: 1, grD: 0.56, chX: 0.08, chY: 0.05 }
+    : spear
     // shaft held across the body
     ? { ...plain, aRx: 0.95, aRz: 0.35, eR: 1.35, spP: 0.95, spW: 0.35, slide: 0.05, grL: 1, grD: 0.52, chX: 0.06, chY: 0.1 }
     : big ? { ...plain, aLx: 1.3, eL: 2.0, aLz: 0.28, aLy: -0.35, aRx: 1.2, eR: 2.05, aRz: 0.28, aRy: -0.35, chX: 0.1 }
       : { ...plain, aLx: 1.35, eL: 2.2, aLz: 0.26, aLy: -0.45, aRx: 1.2, eR: 2.25, aRz: 0.24, aRy: -0.45, chX: 0.08 };
   const loose: PoseSpec = { ...plain, grL: 0 };
+  const fin = MOVES[id].finisher;
   return {
+    clips: clipsFor(d),
+    acts: buildActs(id, S, d),
+    finale: buildFinale(id, S, d, keys, fin.hitTicks ?? [30, 90], fin.startup + fin.active + fin.recovery),
+    airOther: otherSide(id, keys, mkA),
     stance: makePose(S, d),
     crouch: makePose(C, d),
     block: mk({ px: -0.06, py: py - 0.05, spX: (S.spX ?? 0) + 0.08, ...guard }),
@@ -290,40 +456,33 @@ export function buildPoses(id: FighterId, d: Dims): PoseSet {
     // Hauled in by the chest: hips and chest lead, head, arms and heels drag behind.
     pulled: mk({ ...loose, px: 0.16, py: py - 0.14, tumble: 0.3, pelX: -0.1, spX: 0.12, chX: -0.28, pelY: 0, chY: 0.15, aLx: -0.45, aLz: 0.75, eL: 0.35, aRx: -0.8, aRz: 0.95, eR: 0.45, spP: 0.5, fl: [-0.1, 0.02], fr: [-0.42, 0.08] }),
     arched: mkA({ ...loose, spX: -0.55, chX: -0.35, pelX: -0.1, pelY: 0, chY: 0, hdX: -0.55, aLx: -0.5, aLz: 1.15, eL: 0.5, aRx: -0.5, aRz: 1.2, eR: 0.5, tLx: -0.3, kL: 0.9, tRx: -0.4, kR: 1.1, spP: 0.8 }),
-    hit: mk({ ...loose, px: -0.12, py: py - 0.08, spX: -0.36, chX: -0.18, chY: -0.5, spZ: 0.08, hdX: -0.5, hdY: -0.35, aLx: 0.55, aLz: 0.85, eL: 0.6, aRx: -0.2, aRz: 0.8, eR: 0.7, spP: 0.5, fl: [lead + 0.02, 0], fr: [rear - 0.1, 0] }),
-    // Folded over a body blow.
-    hitLow: mk({ ...loose, px: -0.16, py: py - 0.12, pelX: 0.25, spX: 0.5, chX: 0.2, chY: 0.35, hdX: 0.35, hdY: 0.3, aLx: 0.95, aLz: 0.4, eL: 0.7, aRx: 0.8, aRz: 0.45, eR: 0.8, spP: 0.3, fl: [lead - 0.04, 0], fr: [rear - 0.1, 0] }),
     launched: mkA({ ...loose, spX: -0.25, chX: -0.1, hdX: -0.4, tLx: 0.8, kL: 0.8, tRx: 0.45, kR: 0.5, aLx: 1.3, aLz: 0.9, eL: 0.4, aRx: 1.0, aRz: 1.0, eR: 0.45, spP: 0.9 }),
     down: makePose({ py: 0.12 - d.hipY, tumble: -Math.PI / 2, pelY: -0.1, spX: 0.06, chX: 0.02, hdX: 0.3, hdY: 0.4, aLx: 0.35, aLz: 1.1, eL: 0.5, aRx: 0.15, aRz: 0.9, eR: 0.4, spP: 1.45, spW: 0, tLx: 0.3, kL: 0.55, tLz: 0.14, tRx: 0.05, kR: 0.12, tRz: 0.12, fL: 0.3, fR: 0.5 }, d),
     kneel: mk({ ...loose, py: -0.47 * leg, spX: 0.45, fl: [0.28, 0], fr: undefined, tRx: -0.05, kR: 1.55, fR: 0.4, aLx: 0.7, aLz: 0.2, eL: 1.2, aRx: 0.3, aRz: 0.4, eR: 0.3, spP: 1.2 }),
     slump: mk({ ...loose, py: -0.5 * leg, spX: 0.7, hdX: 0.6, pelX: 0.1, fl: [0.25, 0], fr: undefined, tRx: 0.05, kR: 1.6, fR: 0.5, aLx: 0.1, aLz: 0.1, eL: 0.2, aRx: 0.1, aRz: 0.15, eR: 0.2, spP: 1.3 }),
     thrown: mkA({ ...loose, spX: -0.2, hdX: -0.4, tLx: 0.9, kL: 1.4, tRx: 0.4, kR: 1.0, aLx: 1.9, aLz: 0.9, eL: 0.5, aRx: 1.7, aRz: 0.8, eR: 0.5, spP: 0.9 }),
-    win: makePose({ ...plain, ...winOf(id, S) }, d),
-    salute: saluteOf(id, mk),
-    keys, lead, rear,
+    moments: buildMoments(id, S, d, { ...plain, ...winOf(id, S) }),
+    holds: buildHolds(S, d), helds: buildHelds(S, d),
+    keys, lead, rear, shaft: spear, vault: up,
   };
 }
 
-/** What each hero does before a round. */
-function saluteOf(id: FighterId, mk: (o: PoseSpec) => Pose): Pose {
-  switch (id) {
-    case 'ironroot': return mk({ spX: -0.1, chX: -0.1, aLx: 0.6, aLz: 0.75, eL: 1.9, aLy: -0.7, aRx: 0.6, aRz: 0.75, eR: 1.9, aRy: -0.7 });
-    case 'zephyra': return mk({ spX: 0.05, aLx: 1.2, aLz: 0.7, eL: 0.5, flL: 1, aRx: 1.2, aRz: 0.9, eR: 0.5, flR: 1 });
-    case 'helia': return mk({ py: 0.02, spX: -0.12, aLx: 0.3, aLz: 0.9, eL: 0.4, aRx: 2.4, aRz: 0.5, eR: 0.7 });
-    case 'foldwalker': return mk({ py: -0.02, spX: -0.02, pelY: -0.5, aRx: 1.0, aRz: 0.5, eR: 0.8, spP: 1.5, spW: 0, slide: -0.5, grL: 0, aLx: 0.7, eL: 1.9, aLy: -0.5 });
-    case 'tessel': return mk({ py: -0.03, spX: 0.05, aRx: 0.9, eR: 1.9, aRz: 0.25, aRt: 0, aLx: 1.05, aLy: -0.7, eL: 1.4 });
-    default: return mk({ spX: -0.05, aLx: 1.0, aLz: 0.5, eL: 1.4, aLy: -0.75, aRx: 1.0, aRz: 0.5, eR: 1.4, aRy: -0.75 });
-  }
-}
+const LIGHT_SLOTS: ReadonlySet<MoveSlot> = new Set<MoveSlot>(['light', 'light2', 'crouchLight', 'airLight']);
 
-const LIGHT_SLOTS: ReadonlySet<MoveSlot> = new Set<MoveSlot>(['light', 'crouchLight', 'airLight']);
+/** How the last hit landed: which way it turned them (±1), how hard it was (0…1), and where. */
+export interface Reaction { side: number; heavy: number; reel: ReelKind; /** Off the feet since the last blow (so a knock-out finds them on the floor). */ lying: boolean; /** How far they already lay back in the air when they were hit again (radians). */ tip: number }
 
 /** Which set of keys a move uses. */
 function keyFor(ps: PoseSet, def: MoveDef, slot: MoveSlot, air: boolean): AnimKeys | undefined {
   let k: KeyId = def.anim;
   const low = slot === 'crouchLight' || slot === 'crouchHeavy';
-  if (k === 'slash') k = low ? 'slashLow' : air ? 'slashAir' : slot === 'heavy' ? 'slashHeavy' : k;
-  else if (k === 'stab') k = low ? 'stabLow' : air ? 'stabAir' : slot === 'special1' ? 'stabLong' : slot === 'heavy' ? 'stabHeavy' : k;
+  if (k === 'slash') k = low ? 'slashLow' : air ? 'slashAir' : slot === 'heavy' || slot === 'heavy2' ? 'slashHeavy' : slot === 'light2' ? 'slashBack' : k;
+  else if (k === 'stab') k = low ? 'stabLow' : air ? 'stabAir' : slot === 'special1' ? 'stabLong' : slot === 'heavy' || slot === 'light3' ? 'stabHeavy' : k;
+  else if (k === 'butt' && low) k = 'buttLow';
+  else if (k === 'overhead' && air && ps.keys.chopAir) k = 'chopAir';
+  else if (ps.shaft && k === 'strike') k = 'shaftArc';
+  else if (ps.shaft && k === 'overhead') k = 'shaftChop';
+  else if (ps.shaft && k === 'leap') k = 'shaftVault';
   else if (k === 'eyebeam') k = slot === 'crownArt' ? 'highNoon' : air ? 'eyebeamAir' : k;
   return ps.keys[k] ?? ps.keys.strike;
 }
@@ -333,86 +492,105 @@ function keyFor(ps: PoseSet, def: MoveDef, slot: MoveSlot, air: boolean): AnimKe
  * the model keeps; `time` a free-running clock in seconds for idles; `react`
  * says how the last hit landed (-1…1 = which way it turned them, `heavy` 0…1).
  */
-export function targetPose(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState, def: MoveDef | undefined, time: number, walk: number, info: AnimInfo, react: { side: number; heavy: number; low: boolean }) {
-  info.rate = 14; info.legs = 0; info.limb = Limb.None; info.swing = 0; info.vis = 1; info.phase = -1; info.u = 0; info.openL = OPEN[id][0]; info.openR = OPEN[id][1];
-  info.planted = true; info.look = 0.8; info.lookX = 0; info.thrown = false;
+export function targetPose(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState, def: MoveDef | undefined, time: number, walk: number, info: AnimInfo, react: Reaction, from: Pose | null = null) {
+  info.rate = 14; info.legs = 0; info.limb = Limb.None; info.swing = 0; info.vis = 1; info.phase = -1; info.u = 0; info.handL = HANDS[id][0]; info.handR = HANDS[id][1]; info.handRate = 16; info.life = 0.25; info.flexL = 0; info.flexR = 0;
+  info.planted = true; info.look = 0.8; info.lookX = 0; info.thrown = false; info.glow = 0; info.thin = 1; info.plantW = 0; info.own = 0; info.up = 0; info.close = 0; info.stow = false;
   const t = Math.max(0, fs.stateTicks || 0);
-  const armed = id === 'foldwalker' || id === 'zephyra' || id === 'ironroot';
-  if (!armed && (fs.state === 'hit' || fs.state === 'launched' || fs.state === 'down' || fs.state === 'ko' || fs.state === 'thrown' || fs.state === 'getup' || fs.state === 'pulled' || fs.state === 'wallBounce')) { info.openL = 0.6; info.openR = 0.6; }
-  if (fs.state === 'win') { info.openL = id === 'helia' ? 1 : 0; info.openR = info.openL; }
+  if ((fs.state === 'hit' || fs.state === 'launched' || fs.state === 'down' || fs.state === 'ko' || fs.state === 'thrown' || fs.state === 'getup' || fs.state === 'pulled' || fs.state === 'wallBounce')) { info.handL = info.handR = fs.state === 'launched' || fs.state === 'wallBounce' ? Hand.Spread : fs.state === 'down' || fs.state === 'ko' ? Hand.Relaxed : fs.state === 'getup' && t < 5 ? Hand.Brace : fs.state === 'getup' ? HANDS[id][0] : Hand.Claw; info.handRate = 13; }
   const breath = Math.sin(time * (id === 'ramjack' ? 1.6 : 2.3));
   const fwd = (fs.vx || 0) * (fs.facing || 1);
+  // With clips: which arms may follow them (a shaft keeps both; what is carried does too).
+  const C = ps.clips, arms = ps.shaft || fs.holding >= 0 ? 0 : Part.Arms;
   switch (fs.state) {
     case 'attack': {
       const k = def && fs.move ? keyFor(ps, def, fs.move, fs.y > 0.3 || fs.move === 'airLight' || fs.move === 'airHeavy') : undefined;
-      if (!def || !k) { idle(out, id, ps, d, time, breath); break; }
-      attack(out, id, ps, d, fs, def, k, t, time, info);
+      if (!def || !k) { idle(out, id, ps, d, time, breath, info); break; }
+      attack(out, id, ps, d, fs, def, info.other && fs.move === 'airLight' ? ps.airOther : k, t, time, info, from);
       break;
     }
-    case 'walk': case 'intro': {
-      if (fs.state === 'intro' && Math.abs(fs.vx) < 0.2) {
-        const k = ease(t / 18) * (1 - ease((t - 70) / 20));
-        lerpPose(out, ps.stance, ps.salute, k);
-        out[P.chX] += breath * 0.02;
-        info.rate = 11;
+    case 'intro':
+      entrance(out, id, ps.moments, ps.stance, t, info);
+      break;
+    case 'walk': {
+      // Fighting footwork: the leading foot steps, the other closes up behind it; they never cross and the hips stay turned.
+      out.set(ps.stance);
+      if (C) {
+        stride(out, C, walk, fwd / info.size, d, info, 0.5); info.legs = 110; info.rate = 26;
         break;
       }
-      out.set(ps.stance);
-      gait(out, ps, d, walk, STRIDE.walk, id === 'zephyra' ? 0.08 : 0.1); info.legs = 75;
+      gait(out, ps, d, walk, STRIDE.walk, id === 'zephyra' ? 0.06 : 0.075, SHUFFLE.floor, SHUFFLE.gap); info.legs = 80;
       const s = Math.sin(walk), c = Math.cos(walk), back = fwd < 0 ? -1 : 1;
-      out[P.py] -= 0.018 * Math.abs(s);
-      out[P.spX] += 0.05 * back;
-      out[P.pelY] += 0.12 * c; out[P.chY] -= 0.16 * c;   // hips and shoulders swing against each other
-      out[P.pelZ] += 0.05 * s; out[P.spZ] -= 0.05 * s;
-      out[P.aLx] -= 0.12 * c; out[P.aRx] += 0.12 * c;
+      out[P.py] -= 0.012 + 0.016 * c;
+      out[P.px] += 0.03 * back; out[P.spX] += back > 0 ? 0.07 : -0.06;
+      out[P.chY] -= 0.05 * c; out[P.spZ] -= 0.03 * s;
+      out[P.eL] += 0.05 * c; out[P.eR] += 0.05 * s;
       info.rate = 18;
       break;
     }
     case 'crouch':
       out.set(ps.crouch);
       out[P.chX] += breath * 0.025; out[P.py] += breath * 0.006;
-      info.rate = 19;
+      if (C) crouched(out, C, time, 0.45, d, info);
+      info.rate = 24;
       break;
     case 'jump': {
       lerpPose(out, ps.rise, ps.fall, ease(0.45 - fs.vy / 7));
       out[P.tumble] = 0.09 * Math.max(-1.5, Math.min(1.5, fwd / 3));
       if (id === 'zephyra' && fs.vy > 0) { out[P.kL] += 0.35; out[P.kR] += 0.4; out[P.spX] += 0.15; }
       // reach for the floor just before landing
-      if (fs.vy < -3 && fs.y < 0.7) { out[P.kL] *= 0.5; out[P.tRx] += 0.15; }
+      if (fs.vy < -3 && fs.y < 0.7) {
+        out[P.kL] *= 0.5; out[P.tRx] += 0.15;
+        if (!ps.shaft) { out[P.aLz] += 0.25; out[P.aRz] += 0.25; out[P.aLb] += 0.4; out[P.aRb] += 0.4; } // arms out, palms down, ready for the floor
+      }
+      info.handL = info.handR = fs.vy > 2 ? Hand.Ready : fs.vy < -3 ? Hand.Spread : Hand.Guard; info.handRate = 13;
       info.rate = 15; info.planted = false;
+      if (C) { leapt(out, C, t, fs.vy, fs.y, id !== 'ironroot' && id !== 'ramjack', d, info, arms); info.rate = 32; }
       break;
     }
     case 'dash':
       out.set(ps.dash);
+      if (C) { sprint(out, C, walk, d, info, arms, ease(t / 3)); info.legs = 120; info.rate = 45; break; }
       gait(out, ps, d, walk, STRIDE.dash, 0.19); info.legs = 90;
       out[P.pelY] += 0.25 * Math.cos(walk); out[P.chY] -= 0.25 * Math.cos(walk);
       info.rate = 24;
       break;
     case 'backdash':
       out.set(ps.backdash);
+      if (C) { hopped(out, C, t, BACKDASH_TICKS, d, info); info.rate = 45; break; }
       if (t > 9) { legIK(out, 0, ps.lead, 0, d); legIK(out, 1, ps.rear, 0, d); }
       info.rate = 26; info.legs = 45;
       break;
     case 'block':
-      out.set(ps.block);
+      // Pushed back, the guard gives and the feet catch the weight; then it firms up again.
+      lerpPose(out, ps.block, ps.moments.guardHit, clamp01(-fwd / 2.5));
       out[P.chX] += breath * 0.015;
+      if (C) setGuard(out, C, t, 0.5, d, info);
+      else if (fwd < -0.6) { gait(out, ps, d, walk, STRIDE.hit, 0.06); info.legs = 60; }
       info.rate = 34;
       break;
     case 'crouchBlock':
       out.set(ps.crouchBlock);
+      if (C) crouched(out, C, time, 0.45, d, info);
       info.rate = 34;
       break;
     case 'hit': {
-      // Snapped away, then a spring back to guard, stepping back under the push.
-      const H = 0.6 + 0.6 * react.heavy, len = 14 + 12 * react.heavy;
-      const u = Math.max(0, t - 3) / len, k = H * Math.exp(-3.2 * u) * Math.cos(2.4 * u);
-      lerpPose(out, ps.stance, react.low ? ps.hitLow : ps.hit, Math.max(0, Math.min(1, k)));
-      out[P.chY] += react.side * 0.45 * k; out[P.hdY] += react.side * 0.6 * k; out[P.spZ] += react.side * 0.14 * k;
-      if (H > 1) { out[P.spX] += (react.low ? 0.15 : -0.12) * k; out[P.py] -= 0.05 * k; }
-      if (Math.abs(fwd) > 0.6) { gait(out, ps, d, walk, STRIDE.hit, 0.08); info.legs = 60; }
-      info.rate = t < 4 ? 60 : 20; info.look = 0.8 * (1 - clamp01(k));
+      reel(out, ps.moments, ps.stance, t, react, info);
+      if (C) {
+        const hard = react.heavy, off = ease((t - 9 - 8 * hard) / (10 + 6 * hard));
+        if (react.reel === 'body' || react.reel === 'lift') foldedOver(out, C, (0.62 + 0.38 * hard) * (1 - off), d, info, arms);
+        else if (react.reel === 'head') rockedBack(out, C, 2.8 + t * 0.7, (0.7 + 0.15 * hard) * (1 - off), react.side, arms);
+        else if (react.reel === 'spin') rockedBack(out, C, 3.2 + t * 0.5, 0.9 * (1 - ease((t - 3) / 9)), react.side, arms);
+        break;
+      }
+      if (Math.abs(fwd) > 0.6 && react.reel !== 'legs' && react.reel !== 'crumple') { gait(out, ps, d, walk, STRIDE.hit, 0.08); info.legs = 60; }
       break;
     }
+    case 'parry': parry(out, ps.moments, ps.stance, t, info); break;
+    case 'stagger': stagger(out, ps.moments, ps.stance, t, time, STAGGER_TICKS, d, info); if (C) rockedBack(out, C, 2 + t * 0.7, 0.9 * (1 - ease((t - 14) / 12)), 1, arms); break;
+    case 'dodge': dodge(out, id, ps.moments, ps.stance, t, DODGE_TICKS, info);
+      if (C && (id === 'helia' || id === 'ramjack')) { out.set(ps.stance); tumbled(out, C, clamp01((t + 1) / DODGE_TICKS), ((fs as FighterState & { dodgeDir?: number }).dodgeDir ?? fs.facing) * fs.facing, d, info, arms); info.rate = 90; }
+      else if (C && id === 'ironroot') charged(out, C, t, 0.85 * ease(t / 4) * (1 - ease((t - 15) / 7)), d, info);
+      break;
     case 'pulled': {
       out.set(ps.pulled);
       const w = time * 17;
@@ -426,14 +604,26 @@ export function targetPose(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: F
     }
     case 'launched': {
       out.set(ps.launched);
+      // Folded round the blow first, then opened out by the flight.
+      if (react.reel === 'body' || react.reel === 'lift') { const k = (1 - ease((t - 4) / 12)) * (1 - 0.6 * clamp01(react.tip)); for (let i = 0; i < POSE_N; i++) out[i] += (ps.moments.lift[i] - out[i]) * k; }
       // Angular momentum from the blow, then laid out for the fall; limbs trail the motion.
       const spin = Math.min(1.5, Math.max(0.55, Math.abs(fs.vx) * 0.16));
-      out[P.tumble] = -(0.3 + spin * (1 - Math.exp(-t * 0.055)) * 0.95);
+      out[P.tumble] = -Math.min(1.75, 0.3 + react.tip * 0.85 + spin * (1 - Math.exp(-t * 0.055)) * 0.95);
+      // each blow of a juggle jerks the body round it
+      if (react.tip > 0.05) { const j = Math.exp(-t * 0.22); out[P.spX] += 0.5 * j; out[P.tLx] += 0.6 * j; out[P.tRx] += 0.5 * j; out[P.chY] += react.side * 0.45 * j; out[P.hdX] -= 0.4 * j; }
       const drag = Math.max(-1, Math.min(1, -fs.vy / 8));
       out[P.aLx] += drag * 0.9; out[P.aRx] += drag * 0.8; out[P.tLx] += drag * 0.4; out[P.tRx] += drag * 0.35; out[P.kL] += 0.4 * (1 - drag); out[P.hdX] -= drag * 0.15;
       out[P.aLz] += 0.22 * Math.sin(time * 9); out[P.aRz] += 0.22 * Math.sin(time * 8 + 1);
       out[P.spZ] = react.side * 0.15;
-      info.rate = 15; info.planted = false; info.look = 0;
+      info.rate = t < 9 ? 32 : 16; info.planted = false; info.look = 0;
+      if (C) {
+        const jerk = react.tip > 0.05 ? Math.exp(-t * 0.2) : 0;
+        thrownBack(out, C, react.tip > 0.05 ? t + 8 : t, fs.vy, ease(1.15 - fs.y) * ease((2 - fs.vy) / 5), d, info, arms, react.heavy);
+        // the limbs trail the flight; each further blow of a juggle folds him round it again
+        out[P.aLz] += 0.15 * Math.sin(time * 9); out[P.aRz] += 0.15 * Math.sin(time * 8 + 1); out[P.aLx] += drag * 0.4; out[P.aRx] += drag * 0.35;
+        if (jerk > 0) { out[P.chX] += 0.45 * jerk; out[P.tLx] += 0.5 * jerk; out[P.tRx] += 0.4 * jerk; out[P.pelY] += react.side * 0.5 * jerk; out[P.hdX] -= 0.5 * jerk; }
+        info.rate = t < 6 ? 60 : 34;
+      }
       break;
     }
     case 'wallBounce': {
@@ -446,20 +636,19 @@ export function targetPose(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: F
       break;
     }
     case 'down': {
-      out.set(ps.down);
-      const b = Math.exp(-t * 0.13);
-      out[P.py] += 0.13 * b * Math.abs(Math.sin(t * 0.3));
-      out[P.kL] += 0.5 * b; out[P.tLx] += 0.35 * b; out[P.tRx] += 0.25 * b; out[P.aRz] += 0.5 * b * Math.sin(t * 0.3); out[P.aLz] += 0.4 * b * Math.sin(t * 0.3 + 0.6);
-      out[P.chX] += breath * 0.03;
+      lay(out, ps, t, breath);
       info.rate = t < 10 ? 26 : 13; info.planted = false; info.look = 0;
+      if (C) { floored(out, C, t, d, info, arms, true); out[P.chX] += breath * 0.02; info.rate = 60; }
       break;
     }
     case 'getup': {
-      const u = t / 24;
-      if (u < 0.5) lerpPose(out, ps.down, ps.kneel, ease(u / 0.5));
-      else lerpPose(out, ps.kneel, ps.stance, ease((u - 0.5) / 0.5));
-      if (u < 0.5) out[P.chY] += 0.5 * Math.sin(u * 2 * Math.PI);
-      info.rate = 16; info.look = clamp01(u * 1.4 - 0.4); info.planted = u > 0.6;
+      // Quick: a hand to the floor, the knees under, and up (the simulation gives it ten ticks; the springs finish it).
+      const u = t / 10;
+      if (u < 0.45) lerpPose(out, ps.down, ps.kneel, ease(u / 0.45));
+      else lerpPose(out, ps.kneel, ps.stance, ease((u - 0.45) / 0.55));
+      if (u < 0.45) out[P.chY] += 0.5 * Math.sin((u / 0.45) * Math.PI);
+      info.rate = 30; info.look = clamp01(u * 1.4 - 0.4); info.planted = u > 0.6;
+      if (C) { lerpPose(out, ps.down, ps.stance, ease(u)); risen(out, C, t, 10, d, info, arms); info.planted = u > 0.45; info.rate = 48; }
       break;
     }
     case 'thrown': {
@@ -476,15 +665,18 @@ export function targetPose(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: F
       out[P.tLx] += 0.1 * Math.sin(time * 1.6) - 0.15 * lean; out[P.tRx] += 0.07 * Math.sin(time * 1.6 + 1.3) - 0.2 * lean; out[P.kR] += 0.1 * Math.sin(time * 1.6);
       out[P.aLz] += 0.07 * Math.sin(time * 2.1 - 0.7); out[P.aRz] += 0.07 * Math.sin(time * 2.1 - 0.9);
       out[P.pelZ] += 0.04 * Math.sin(time * 1.1);
+      info.handL = b > 0.2 ? Hand.Spread : Hand.Guard; info.handR = Math.sin(time * 2.1 - 0.9) > 0 ? Hand.Spread : Hand.Guard; info.handRate = 5; info.life = 1;
       info.rate = 9; info.planted = false; info.lookX = 0.25;
       break;
     }
     case 'ko': {
       info.look = 0;
+      if (react.lying && fs.y <= 0.25) { lay(out, ps, t, breath * Math.max(0, 1 - t / 200)); info.rate = t < 10 ? 26 : 13; info.planted = false; if (C) { floored(out, C, t, d, info, arms, false); info.rate = 60; } break; }
       if (fs.y > 0.25) {
         out.set(ps.launched);
         out[P.tumble] = -Math.min(1.5, 0.4 + t * 0.05);
         info.rate = 12; info.planted = false;
+        if (C) { thrownBack(out, C, t, fs.vy, ease(1.15 - fs.y) * ease((2 - fs.vy) / 5), d, info, arms, 1); info.rate = 34; }
         break;
       }
       const u = t / 50;
@@ -492,23 +684,62 @@ export function targetPose(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: F
       else lerpPose(out, ps.slump, ps.down, ease((u - 0.3) / 0.55));
       if (u > 0.3) info.planted = false;
       info.rate = 12;
+      if (C) { reel(out, ps.moments, ps.stance, Math.min(t, 6), react, info); dropped(out, C, t, d, info, arms); info.look = 0; info.rate = 45; }
       break;
     }
-    case 'win': {
-      lerpPose(out, ps.stance, ps.win, ease(t / 24));
-      winWiggle(out, id, time, ease(t / 24));
-      info.rate = 11; info.look = 0.25; info.planted = id !== 'zephyra' && id !== 'helia';
+    case 'win': victory(out, id, ps.moments, ps.stance, t, time, info); break;
+    case 'clash': clash(out, ps.acts, id, t, info.shove, info.left, fs.vx || 0, time, d, info); break;
+    case 'burst': burst(out, ps.acts, ps.stance, t, BURST_TICKS, info); break;
+    case 'taunt': taunt(out, ps.acts, id, t, info); break;
+    case 'dazed':
+      if (fs.y > 0.15) { // still on the way down from the last blow
+        out.set(ps.launched); out[P.tumble] = -0.25; out[P.kL] += 0.3; info.handL = info.handR = Hand.Spread; info.rate = 22; info.planted = false; info.look = 0;
+        break;
+      }
+      dazed(out, ps.acts, id, ps.stance, t, d, info); break;
+    case 'grab':
+      if (info.loaded) hurl(out, ps.acts, ps.stance, t, info.lob, info); else pickUp(out, ps.acts, ps.stance, t, info);
+      info.stow = true;
       break;
-    }
     default:
-      idle(out, id, ps, d, time, breath);
+      idle(out, id, ps, d, time, breath, info);
+      if (C) { breathing(out, C, time, 1); if (info.land < 1) { landing(out, C, info.land, d, info); info.rate = 40; } else if (t < 16) info.rate = 26; }
+      restless(out, id, time, ease((t - 24) / 30), info);
   }
+  if (fs.holding >= 0 && fs.state !== 'grab') { laden(out, ps.acts, 1, walk, fs.state === 'walk' ? 1 : 0, time, info); info.stow = true; }
+  if (!info.stow) weaponHands(out, id, ps, info);
   // Never hand NaN to the skeleton.
   for (let i = 0; i < POSE_N; i++) if (!Number.isFinite(out[i])) out[i] = ps.stance[i];
 }
 
+/** A hand with a weapon in it holds the weapon, whatever else is going on; loosely while the weapon turns or runs through it. */
+function weaponHands(out: Pose, id: FighterId, ps: PoseSet, info: AnimInfo) {
+  if (id === 'zephyra') {
+    const turning = (v: number) => { const c = v - Math.floor(v); return c > 0.06 && c < 0.94; };
+    info.handL = turning(out[P.flL]) ? Hand.Slide : Hand.Grip;
+    if (!info.thrown) info.handR = turning(out[P.flR]) ? Hand.Slide : Hand.Grip;
+  } else if (ps.shaft) {
+    info.handR = Hand.Grip;
+    if (out[P.grL] > 0.4) info.handL = Hand.Grip;
+  }
+}
+
+/** On the floor: a bounce, limbs flopping after it, then only breathing. */
+function lay(out: Pose, ps: PoseSet, t: number, breath: number) {
+  out.set(ps.down);
+  const b = Math.exp(-t * 0.13);
+  out[P.py] += 0.13 * b * Math.abs(Math.sin(t * 0.3));
+  out[P.kL] += 0.5 * b; out[P.tLx] += 0.35 * b; out[P.tRx] += 0.25 * b; out[P.aRz] += 0.5 * b * Math.sin(t * 0.3); out[P.aLz] += 0.4 * b * Math.sin(t * 0.3 + 0.6);
+  out[P.chX] += breath * 0.03;
+}
+
+/** How far each heel is off the floor in the stance (m), lead and rear. */
+const TOES: Record<FighterId, [number, number]> = { ironroot: [0, 0.02], zephyra: [0, 0.05], helia: [0.02, 0.045], foldwalker: [0, 0.02], tessel: [0.01, 0.05], ramjack: [0, 0.02], thunderhead: [0, 0.02] };
+/** Steps per second (half cycles in, half out) and how far, in metres. */
+const IDLE_STEP: Record<FighterId, [number, number]> = { ironroot: [0.22, 0.05], zephyra: [0.62, 0.09], helia: [0.36, 0.07], foldwalker: [0.3, 0.09], tessel: [0.46, 0.08], ramjack: [0.26, 0.05], thunderhead: [0.24, 0.07] };
+
 /** Breathing, a slow shift of weight from leg to leg, and each hero's own restlessness. */
-function idle(out: Pose, id: FighterId, ps: PoseSet, d: Dims, time: number, breath: number) {
+function idle(out: Pose, id: FighterId, ps: PoseSet, d: Dims, time: number, breath: number, info: AnimInfo) {
   out.set(ps.stance);
   const slow = Math.sin(time * 0.85), late = Math.sin(time * (id === 'ramjack' ? 1.6 : 2.3) - 0.8);
   out[P.chX] -= breath * 0.03; out[P.spX] += breath * 0.018;
@@ -516,7 +747,11 @@ function idle(out: Pose, id: FighterId, ps: PoseSet, d: Dims, time: number, brea
   out[P.px] += slow * 0.035; out[P.pelZ] += slow * 0.035; out[P.spZ] -= slow * 0.04; out[P.chY] += slow * 0.05;
   out[P.aLx] += late * 0.04; out[P.aRx] += late * 0.035; out[P.aLz] -= breath * 0.02; out[P.aRz] -= breath * 0.02;
   out[P.eL] += late * 0.04; out[P.eR] += late * 0.04; out[P.spP] += late * 0.025 + slow * 0.02;
-  let hop = 0;
+  // The hands are never quite still: each drifts in its own small circle, and the wrists follow late.
+  const cl = Math.sin(time * 1.9 + 0.6), cr = Math.sin(time * 1.53 + 2.2);
+  out[P.aLx] += 0.05 * cl; out[P.eL] += 0.07 * Math.sin(time * 1.9 - 0.5); out[P.aLy] += 0.035 * Math.cos(time * 1.3); out[P.wL] += 0.1 * Math.sin(time * 1.9 - 1.2);
+  if (!ps.shaft) { out[P.aRx] += 0.045 * cr; out[P.eR] += 0.06 * Math.sin(time * 1.53 + 1.2); out[P.aRy] += 0.03 * Math.cos(time * 1.1 + 1); out[P.wR] += 0.1 * Math.sin(time * 1.53 + 0.6); }
+  let hop = 0, float = 0;
   if (id === 'zephyra') {
     // Never still: a quick bounce, blades turning over in her fingers now and then.
     hop = Math.max(0, Math.sin(time * 6.4)) * 0.028;
@@ -527,64 +762,136 @@ function idle(out: Pose, id: FighterId, ps: PoseSet, d: Dims, time: number, brea
     const s = Math.floor(time * 4) / 4;
     out[P.hdY] += Math.sin(s * 1.3) * 0.1; out[P.py] += Math.sin(s * 3) * 0.008;
   } else if (id === 'ironroot') { out[P.spZ] += slow * 0.03; out[P.aRx] += slow * 0.08; }
-  else if (id === 'helia') { out[P.py] += 0.012 * Math.sin(time * 1.4); out[P.aLb] += 0.15 * late; out[P.aRb] += 0.15 * late; }
+  else if (id === 'helia') {
+    // a light bounce; and every so often gravity simply lets go of her for a second or two
+    hop = Math.max(0, Math.sin(time * 5.2)) * 0.016; out[P.py] += hop * 0.8;
+    const c = (time * 0.105 + 0.3) % 1; float = ease((c - 0.62) / 0.07) * (1 - ease((c - 0.86) / 0.08));
+  }
   else if (id === 'foldwalker') { out[P.spW] += 0.03 * Math.sin(time * 1.3); out[P.slide] += 0.02 * slow; }
+  // The vane rides the wind: it leans, and is brought back.
+  else if (id === 'thunderhead') { out[P.spP] += 0.05 * Math.sin(time * 1.1) + 0.02 * Math.sin(time * 2.7); out[P.spW] += 0.06 * Math.sin(time * 0.8 + 1); out[P.spZ] += slow * 0.02; }
   else if (id === 'tessel') { out[P.wR] += Math.sin(time * 1.7) * 0.08; out[P.eL] += 0.1 * Math.max(0, Math.sin(time * 1.1)); }
-  // Feet stay where they are while the body moves over them.
-  legIK(out, 0, ps.lead, hop * 0.5, d); legIK(out, 1, ps.rear, id === 'zephyra' ? 0.05 + hop * 0.5 : 0, d);
+  // Small steps: in, and out again, each hero at their own pace. One foot moves, then the other.
+  const w = IDLE_STEP[id], c = (time * w[0]) % 1, z = (at: number) => w[1] * (ease((c - at) / 0.07) - ease((c - at - 0.5) / 0.07));
+  const zl = z(0.12), zr = z(0.2);
+  out[P.px] += (zl + zr) / 2;
+  // Otherwise the feet stay where they are while the body moves over them.
+  legIK(out, 0, ps.lead + zl, hop * 0.5 + TOES[id][0], d); legIK(out, 1, ps.rear + zr, hop * 0.5 + TOES[id][1], d);
+  if (float > 0) {
+    info.up = 0.06 * float * (1 + 0.25 * Math.sin(time * 3)); info.planted = float < 0.3;
+    out[P.fL] += 0.55 * float; out[P.fR] += 0.65 * float; out[P.tLx] += 0.12 * float; out[P.kL] += 0.2 * float; out[P.kR] += 0.12 * float; out[P.aLz] += 0.1 * float; out[P.aRz] += 0.1 * float;
+  }
 }
 
 /** Half the length of a step, by gait. A foot on the floor covers four of these per cycle at the speed of the body. */
-export const STRIDE = { walk: 0.24, dash: 0.36, hit: 0.18 };
+export const STRIDE = { walk: 0.17, dash: 0.36, hit: 0.18 };
+/** The walking shuffle: the share of a cycle each foot stands, and how far the rear foot runs behind the leading one. */
+export const SHUFFLE = { floor: 0.7, gap: 0.34 };
+/** How long the simulation keeps a fighter in these states (ticks); the view only paces itself by them. */
+const STAGGER_TICKS = 30, DODGE_TICKS = 22, BACKDASH_TICKS = 16, BURST_TICKS = 24;
 
 /** Two steps per cycle: each foot rides back with the floor for half of it, then swings forward clear of it. */
-function gait(out: Pose, ps: PoseSet, d: Dims, phase: number, stride: number, lift: number) {
+function gait(out: Pose, ps: PoseSet, d: Dims, phase: number, stride: number, lift: number, floor = 0.5, gap = 0.5) {
   for (let i = 0; i < 2; i++) {
-    let c = phase / (Math.PI * 2) + i * 0.5; c -= Math.floor(c);
-    const swing = c >= 0.5, u = swing ? (c - 0.5) * 2 : c * 2;
+    let c = phase / (Math.PI * 2) - i * gap; c -= Math.floor(c);
+    const swing = c >= floor, u = swing ? (c - floor) / (1 - floor) : c / floor;
     const z = swing ? -stride + 2 * stride * ease(u) : stride - 2 * stride * u;
     legIK(out, i as 0 | 1, (i ? ps.rear : ps.lead) + z, swing ? Math.sin(u * Math.PI) * lift : 0, d);
   }
 }
 
+/** Coming home from a heavy blow: the weight has to be fetched back, so it takes the whole of the recovery. */
+const fetch = (v: number) => 1 - ease((v - 0.06) / 0.86);
 /** Damped spring from 1 to 0 that swings a little past the end. */
 const settle = (v: number) => (v <= 0 ? 1 : v >= 1 ? 0 : Math.exp(-4.6 * v) * (Math.cos(5 * v) + 0.86 * Math.sin(5 * v)) * (1 - v * v * v));
 
-/** Blend base → a → h → f → base with a separate clock for every channel. */
-function phases(out: Pose, base: Pose, a: Pose, h: Pose, f: Pose, t: number, s: number, act: number, r: number, heavy: boolean) {
-  const snap = Math.min(heavy ? 4.5 : 3, Math.max(2, s * 0.4)), wind = s - snap;
+/**
+ * Blend from → a → h → f (→ r) → base with a separate clock for every channel.
+ * `from` is where the body was when the move began: the stance, or, inside a
+ * string, the end of the blow before, which is then this one's wind-up.
+ */
+function phases(out: Pose, from: Pose, base: Pose, k: AnimKeys, h: Pose, t: number, s: number, act: number, r: number, heavy: boolean) {
+  const { a, f, r: back } = k;
+  const snap = Math.min(heavy ? 4.5 : 3, Math.max(2, s * 0.4)), wind = Math.max(0.5, s - snap);
   const spread = Math.min(1.25, s / 9);
   for (let i = 0; i < POSE_N; i++) {
     const x = t - DELAY[i] * spread, B = base[i], A = a[i], H = h[i], F = f[i];
-    if (x < wind) { const u = ease(x / wind); out[i] = B + (A - B) * u; } else if (x < s) { const u = (x - wind) / snap; out[i] = A + (H - A) * u * u * (1.6 - 0.6 * u); } else {
-      const y = x - s, over = 0.11 * Math.exp(-y * 0.3) * Math.sin(Math.min(Math.PI, y * 0.8));
+    if (x < wind) { const u = ease(x / wind), S = from[i]; out[i] = S + (A - S) * u; } else if (x < s) { const u = (x - wind) / snap; out[i] = A + (H - A) * u * u * (1.6 - 0.6 * u); } else {
+      // it stays on the rival for the tick or two in which the blow is felt, and only then drifts on
+      const y = Math.max(0, x - s - 1.8), over = 0.11 * Math.exp(-y * 0.3) * Math.sin(Math.min(Math.PI, y * 0.8));
       const held = H + (F - H) * ease(y / Math.max(5, act * 0.6 + r * 0.25)) + (H - A) * over;
       const v = (x - s - act - r * 0.06) / (r * 0.94);
-      out[i] = B + (held - B) * settle(v);
+      if (back) {
+        const w = v / 0.34;
+        out[i] = w < 1 ? held + (back[i] - held) * ease(w) : B + (back[i] - B) * settle((v - 0.34) / 0.66);
+      } else out[i] = B + (held - B) * (heavy ? fetch(v) : settle(v));
     }
   }
 }
 
-function attack(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState, def: MoveDef, k: AnimKeys, tick: number, time: number, info: AnimInfo) {
-  const s = Math.max(1, def.startup || 0), a = Math.max(1, def.active || 0), r = Math.max(1, def.recovery || 0);
+/** The turn of a spinning back kick: round with the back to the rival at impact, and on round to the front. */
+function spinYaw(t: number, s: number, act: number, r: number): number {
+  if (t < s) { const u = clamp01(t / s); return 0.22 * Math.sin(Math.min(1, u * 3) * Math.PI) - Math.PI * u * u * (1.7 - 0.7 * u); }
+  const v = clamp01((t - s - act * 0.7) / (act * 0.3 + r * 0.62));
+  return -Math.PI - Math.PI * ease(v);
+}
+
+/** Second and later hits of one move: draw back half way after each and land again on the next tick given. */
+function again(out: Pose, k: AnimKeys, t: number, at: number[]) {
+  for (let n = 1; n < at.length; n++) {
+    const p = at[n - 1], q = at[n];
+    if (t <= p + 1 || t > q) continue;
+    const u = (t - p - 1) / Math.max(1, q - p - 1), w = u < 0.55 ? ease(u / 0.55) : 1 - ((u - 0.55) / 0.45) ** 2;
+    for (let i = 0; i < POSE_N; i++) out[i] += (k.a[i] * 0.6 + k.h[i] * 0.4 - out[i]) * w;
+    return;
+  }
+}
+
+function attack(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState, def: MoveDef, k: AnimKeys, tick: number, time: number, info: AnimInfo, from: Pose | null) {
+  if (fs.move === 'finisher') {
+    const F = ps.finale;
+    info.phase = tick < F.hits[0] ? 0 : tick <= F.hits[F.hits.length - 1] ? 1 : 2; info.u = clamp01(tick / F.len);
+    finale(out, F, id, tick, info);
+    return;
+  }
+  // The blow lands on the tick the simulation says it can.
+  const s = Math.max(1, def.hitTicks?.[0] ?? def.startup ?? 0), a = Math.max(1, (def.startup || 0) + (def.active || 0) - s), r = Math.max(1, def.recovery || 0);
   const slot = fs.move as MoveSlot, anim = def.anim, heavy = !LIGHT_SLOTS.has(slot);
   const crouchSlot = slot === 'crouchLight' || slot === 'crouchHeavy';
   const airSlot = slot === 'airLight' || slot === 'airHeavy', air = airSlot || fs.y > 0.3;
   const base = crouchSlot ? ps.crouch : air ? (id === 'helia' && !airSlot ? ps.hover : ps.fall) : ps.stance;
   info.limb = ANIM_LIMB[anim] ?? Limb.HandR;
-  if (anim === 'sweep' && id === 'foldwalker') info.limb = Limb.HandR;
+  if (ps.shaft && (anim === 'sweep' || anim === 'backfist')) info.limb = Limb.HandR;
+  if (slot === 'light2' && anim === 'slash') info.limb = Limb.HandL;
+  if (anim === 'roundhouse' && LEAD_ROUND.has(id)) info.limb = Limb.FootL;
   if (tick < s) { info.phase = 0; info.u = tick / s; info.swing = info.u < 0.6 ? 0 : (info.u - 0.6) / 0.4; }
   else if (tick < s + a) { info.phase = 1; info.u = (tick - s) / a; info.swing = 1; }
   else { info.phase = 2; info.u = clamp01((tick - s - a) / r); info.swing = 1 - clamp01(info.u / 0.4); }
   info.rate = info.phase === 2 ? 38 : 70;
-  info.planted = !air && anim !== 'kick' && !(anim === 'sweep' && id !== 'foldwalker') && anim !== 'rise' && anim !== 'spin';
-  // Hands: powers come from open ones.
-  const grip = id === 'foldwalker' || id === 'zephyra' || id === 'ironroot';
-  const palm = !grip && (anim === 'cast' || anim === 'crown' || anim === 'throw' || anim === 'eyebeam');
-  info.openL = palm ? 1 : anim === 'blast' ? 0.2 : 0; info.openR = palm || (anim === 'blast' && !grip) ? 1 : 0;
+  info.planted = !air && !OFF_FLOOR.has(anim) && !(anim === 'sweep' && !ps.shaft) && anim !== 'vaultkick' && !(anim === 'polevault' && fs.y > 0.05) && anim !== 'rise' && anim !== 'spin';
+  const hands = HAND_OF[anim];
+  if (hands) {
+    // Loose on the way, shut (or opened) in the last few ticks before contact, and let go again as the arm comes home.
+    const on = (s < 8 || tick >= s - (heavy ? 6 : 4)) && !(info.phase === 2 && info.u > 0.35);
+    info.handL = on ? hands[0] : tick < s ? loaded(hands[0]) : HANDS[id][0];
+    info.handR = on ? hands[1] : tick < s ? loaded(hands[1]) : HANDS[id][1];
+    info.handRate = on ? 40 : tick < s ? 24 : 15;
+  }
+  info.life = 0;
   // The springs answer about two ticks late, so look that far ahead.
   const t = tick + (info.phase === 2 ? 1 : 1.7);
-  phases(out, base, k.a, k.h, k.f, t, s, a, r, heavy);
+  phases(out, from ?? base, base, k, k.h, t, s, a, r, heavy);
+  const more = def.hitTicks && def.hitTicks.length > 1 && anim !== 'flurry' && slot !== 'crownArt' ? def.hitTicks : null;
+  if (id === 'thunderhead') {
+    if (anim === 'polevault' && ps.vault) vault(out, ps.vault, from ?? base, k.a, tick, (fs.vx || 0) * (fs.facing || 1), info);
+    storm(out, anim, slot, tick, s, a, info, time);
+  }
+  if (more && info.phase === 1 && slot !== 'light3') again(out, k, t, more);
+  const body = ps.clips && !air ? bodyOf(id, slot, anim) : undefined;
+  if (body && ps.clips) {
+    strikeBody(out, ps.clips, body, tick + (info.phase === 2 ? 0.8 : 1.1), s, a, r, d, info);
+    if (info.phase < 2) info.rate = 95;
+  }
 
   const y = tick - s; // ticks since it first could hit
   switch (anim) {
@@ -601,6 +908,20 @@ function attack(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState
       info.rate = 60;
       break;
     }
+    case 'spinkick': out[P.yaw] = spinYaw(t, s, a, r); info.look = info.phase === 0 && info.u < 0.5 ? 0.9 : 0.7; break;
+    case 'axekick': case 'roundhouse':
+      // Tessel gets there head over heels: hands to the floor, and the kick comes off the end of the wheel.
+      if (id === 'tessel' && (slot === 'heavy' || slot === 'heavy2') && info.phase === 0) {
+        const u = clamp01(t / s), w = ease(u / 0.2) * (1 - ease((u - 0.6) / 0.22)), q = ps.moments.dodge[0];
+        for (let i = 0; i < POSE_N; i++) out[i] += (q[i] - out[i]) * w;
+        out[P.tumble] = Math.PI * 2 * ease(u / 0.84) + k.h[P.tumble] * u; info.look = 0; info.handL = info.handR = Hand.Brace; info.handRate = 40;
+      }
+      break;
+    case 'headbutt': info.look = info.phase === 2 ? 0.8 * info.u : 0; break;
+    case 'flyknee': case 'leap':
+      // If the simulation does not lift them, the leap itself does, a hand's breadth.
+      if (fs.y > 0.05) out[P.py] = Math.min(out[P.py], 0.05);
+      break;
     case 'spin':
       if (info.phase === 1) out[P.yaw] = y * 0.55;
       else if (info.phase === 2) { const spun = a * 0.55, whole = Math.ceil(spun / (Math.PI * 2)) * Math.PI * 2; out[P.yaw] = spun + (whole - spun) * easeOut(info.u); }
@@ -635,11 +956,16 @@ function attack(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState
       info.look = 1;
       if (slot === 'crownArt') { info.lookX = 0.95 * on - 0.5 * (1 - on) * (info.phase === 0 ? 1 : 0); out[P.py] += 0.03 * Math.sin(time * 2.4); out[P.chY] += on * 0.2 * Math.sin((info.u - 0.5) * 2.6); }
       else info.lookX = (air ? 0.52 : 0.06) * on - (1 - on) * (info.phase === 0 ? 0.25 : 0);
-      // the beam shakes the whole frame and pushes her back
+      // the beam shakes the whole frame and pushes her back; the fingers claw against it
+      info.flexL = on * (0.12 + 0.16 * Math.sin(time * 9)); info.flexR = on * (0.12 + 0.16 * Math.sin(time * 7.7 + 2)); out[P.wL] += on * 0.14 * Math.sin(time * 8); out[P.wR] += on * 0.14 * Math.sin(time * 6.9 + 1);
       out[P.chX] += on * 0.012 * Math.sin(time * 71); out[P.hdZ] += on * 0.01 * Math.sin(time * 83); out[P.px] -= on * 0.05 * clamp01(info.u);
+      if (ps.clips && !air && slot !== 'crownArt') braced(out, ps.clips, 4, 0.55 * on, d, info);
       out[P.aLz] += on * 0.05 * Math.sin(time * 31); out[P.aRz] += on * 0.05 * Math.sin(time * 29 + 1);
       break;
     }
+    case 'slide':
+      if (ps.clips) { out.set(base); slid(out, ps.clips, tick + 1, s, a, r, d, info, ps.shaft ? 0 : Part.Arms); info.rate = 60; info.planted = info.phase === 2 && info.u > 0.75; }
+      break;
     case 'salvo':
       if (info.phase === 1) { const c = (y % 5) / 5, q = Math.exp(-c * 3.2); out[P.py] -= 0.045 * q; out[P.spX] += 0.09 * q; out[P.px] -= 0.03 * q; }
       info.lookX = -0.1;
@@ -665,7 +991,7 @@ function attack(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState
     case 'dive': if (id === 'zephyra' && info.phase > 0) { info.look = 0; out[P.roll] = 0; } break;
   }
   // In a crouch or in the air, an upper-body move keeps the legs it has.
-  const ownLegs = anim === 'sweep' || anim === 'uppercut' || anim === 'vanish' || anim === 'slash' || anim === 'stab';
+  const ownLegs = anim === 'sweep' || anim === 'uppercut' || anim === 'vanish' || anim === 'slash' || anim === 'stab' || anim === 'butt';
   if (crouchSlot && anim === 'kick') {
     // a low poke: folded over the standing leg, foot along the floor
     const e = out[P.tLx] / 1.5;
@@ -675,7 +1001,7 @@ function attack(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState
   } else if (crouchSlot && !ownLegs) copyLegs(out, ps.crouch);
   if (air && !airSlot && (anim === 'toss' || anim === 'cast' || anim === 'summon' || anim === 'blast')) copyLegs(out, ps.fall);
   if (airSlot && anim === 'overhead') { copyLegs(out, ps.fall); out[P.tLx] += 0.5; out[P.kL] += 0.7; }
-  if (air) out[P.py] = Math.max(out[P.py], 0);
+  if (air && anim !== 'slide' && anim !== 'polevault') out[P.py] = Math.max(out[P.py], 0);
 
   // Longer reach than the animation gives: go in further. Spear thrusts really travel.
   const have = anim === 'stab' ? 1.75 : BASE_REACH[anim];
@@ -685,16 +1011,4 @@ function attack(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState
     out[P.px] += Math.min(anim === 'stab' ? 0.75 : 0.35, extra * (anim === 'stab' ? 0.4 : 0.3)) * w;
   }
   if (!heavy && anim !== 'flurry') info.swing *= 0.5;
-}
-
-function winWiggle(out: Pose, id: FighterId, time: number, k: number) {
-  const s = Math.sin(time * 3);
-  switch (id) {
-    case 'ironroot': { const q = Math.max(0, Math.sin(time * 4.2)) ** 6 * (Math.sin(time * 0.9) > 0 ? 1 : 0); out[P.aLz] += 0.35 * q * k; out[P.aRz] += 0.35 * q * k; out[P.chX] += Math.sin(time * 2) * 0.03 * k; break; } // knocks the fists together
-    case 'zephyra': out[P.py] += Math.abs(Math.sin(time * 5)) * 0.03 * k; out[P.wR] += s * 0.25 * k; break;
-    case 'helia': out[P.py] += (0.06 + 0.04 * Math.sin(time * 2)) * k; out[P.aLz] += s * 0.05 * k; out[P.aRz] += s * 0.05 * k; break;
-    case 'foldwalker': out[P.spX] += Math.sin(time * 1.2) * 0.03 * k; break;
-    case 'tessel': out[P.eR] += s * 0.12 * k; break;
-    case 'ramjack': { const q = Math.max(0, Math.sin(time * 6)); out[P.eL] += 0.35 * q * k; out[P.eR] += 0.35 * q * k; out[P.py] -= 0.02 * q * k; break; }
-  }
 }

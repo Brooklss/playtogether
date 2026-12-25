@@ -11,7 +11,8 @@ export type AnchorName =
   | 'back'       // between the shoulder blades (rocket pack)
   | 'handL' | 'handR'
   | 'footL' | 'footR'
-  | 'weaponTip'; // spear point or dagger tip; the right hand when unarmed
+  | 'weaponTip'   // spear point, dagger tip or head of the vane; the right hand when unarmed
+  | 'weaponButt'; // the other end of the vane; the right hand for everyone else
 
 export interface HasAnchors {
   /** World position of an anchor as drawn this frame, written into `out`. */

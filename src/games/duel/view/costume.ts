@@ -227,15 +227,16 @@ class Fitting {
   }
 
   /** A cloth or plate hanging from the belt over angles a0…a1. */
-  tasset(a0: number, a1: number, len: number, mat: Mat, edge: Mat | null, o: { flare?: number; tip?: number; off?: number; th?: number; stiff?: number; skew?: number } = {}) {
+  tasset(a0: number, a1: number, len: number, mat: Mat, edge: Mat | null, o: { flare?: number; tip?: number; off?: number; th?: number; stiff?: number; skew?: number; /** How many pleats, and how deep (m). */ pleats?: [number, number]; na?: number } = {}) {
     const { t, m } = this, top = this.beltY - 0.012, s = new HangSurf(this.hips, top, o.flare ?? 0.12), stiff = o.stiff ?? 0.25;
     t.on((x, y) => {
       const d = smooth(top - 0.02, m.thighY - 0.12, y) * (1 - stiff), l = smooth(-0.045, 0.045, x);
       return [['pelvis', 1 - d], ['thigh_l', d * l], ['thigh_r', d * (1 - l)]];
     });
     const low = (u: number) => top - len + (o.tip ?? 0) * Math.pow(Math.abs(u - 0.5) * 2, 1.3) + (o.skew ?? 0) * (u - 0.5);
-    t.shell(s, mat, { a0, a1, h0: low, h1: top, na: 12, nh: 9, off: o.off ?? 0.008, th: o.th ?? 0.004, lining: true, bevel: 0.0015 });
-    if (edge) t.shell(s, edge, { a0, a1, h0: (u) => low(u) - 0.002, h1: (u) => low(u) + 0.016, na: 12, nh: 3, off: (o.off ?? 0.008) + 0.0025, th: 0.007, bevel: 0.002 });
+    const na = o.na ?? 12, base = o.off ?? 0.008, pl = o.pleats, fold = (u: number, v: number) => (pl ? pl[1] * (1 - v) * (1 - v * 0.4) * (0.5 + 0.5 * Math.sin(u * pl[0] * TAU)) : 0);
+    t.shell(s, mat, { a0, a1, h0: low, h1: top, na, nh: 9, off: pl ? (u, v) => base + fold(u, v) : base, ...(pl ? { shade: (u: number, v: number) => 0.72 + 0.28 * Math.sin(u * pl[0] * TAU) * (1 - v) + 0.2 * v } : {}), th: o.th ?? 0.004, lining: true, bevel: 0.0015 });
+    if (edge) t.shell(s, edge, { a0, a1, h0: (u) => low(u) - 0.002, h1: (u) => low(u) + 0.016, na, nh: 3, off: pl ? (u, v) => base + 0.0025 + fold(u, 0.05 * v) : base + 0.0025, th: 0.007, bevel: 0.002 });
   }
 
   // ---- neck and chest
@@ -292,7 +293,7 @@ const fine = (p: [number, number][], step = 0.018) => p.flatMap((a, i): [number,
 const I = new THREE.Matrix4();
 const ring = (n: number, f: (a: number) => V3): V3[] => Array.from({ length: n }, (_, i) => f((i / n) * TAU));
 
-// ---------------------------------------------------------------- the six costumes
+// ---------------------------------------------------------------- the costumes
 
 function ironroot(f: Fitting) {
   const { t, m, torso } = f;
@@ -343,10 +344,21 @@ function ironroot(f: Fitting) {
     }
     t.lathe([[0.05, -0.105], [0.062, 0.1]], 10, M.stone, place((x0 + wx) / 2, arm.centre(wx - 0.1)[0], arm.centre(wx - 0.1)[1], 0, 0, -PI / 2));
     t.on('hand_l');
-    const hy = m.armY - 0.03, hz = -0.042;
-    t.rock(place(wx + 0.062, hy, hz), [0.078, 0.066, 0.078], M.stone, 40 + s, { detail: 2, square: 0.8, rough: 0.13 });
-    for (let k = 0; k < 4; k++) t.rock(place(wx + 0.125, hy + 0.012, hz - 0.052 + k * 0.035), [0.03, 0.04, 0.021], M.stone, 50 + k + s, { square: 0.75, rough: 0.2 });
-    t.rock(place(wx + 0.08, hy - 0.045, hz + 0.052, 0, -0.5, 0), [0.052, 0.026, 0.024], M.stone, 60 + s, { square: 0.7 });
+    // a slab for the palm, boulders for the knuckles, and a stone on every finger bone, so that the hand can open and close
+    const at = (n: string) => f.scan.src.bone(n), mid = at('middle_01_l'), hy = m.armY - 0.014, hz = at('hand_l')[2];
+    t.rock(place(mix(wx, mid[0], 0.46), hy, hz + 0.001), [0.058, 0.03, 0.05], M.stone, 40 + s, { square: 0.75, rough: 0.14 });
+    t.rock(place(wx + 0.012, hy, hz), [0.03, 0.037, 0.042], M.stone, 44 + s, { square: 0.7, rough: 0.16 });
+    ['index', 'middle', 'ring', 'pinky', 'thumb'].forEach((n, k) => {
+      const th = k === 4;
+      for (let q = 1; q <= 3; q++) {
+        const a = at(`${n}_0${q}_l`), b = at(q < 3 ? `${n}_0${q + 1}_l` : `${n}_04_leaf_l`);
+        const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dy, dz), w = (th ? 0.0185 : k === 3 ? 0.0145 : 0.0158) - q * 0.0008;
+        const X = new THREE.Vector3(dx, dy, dz).normalize(), Z = new THREE.Vector3(0, 1, 0).cross(X).negate().normalize(), Y = Z.clone().cross(X);
+        t.on(th && q === 1 ? 'thumb_01_l' : `${n}_0${q}_l`);
+        t.rock(new THREE.Matrix4().makeBasis(X, Y, Z).setPosition(a[0] + dx * 0.54, a[1] + dy * 0.54, a[2] + dz * 0.54), [L * 0.54, w * 1.08, w], M.stone, 60 + k * 5 + q + s, { square: 0.78, rough: 0.16 });
+      }
+      if (!th) { const a = at(`${n}_01_l`); t.on('hand_l').rock(place(a[0] - 0.004, a[1] + 0.004, a[2]), [0.021, 0.0225, 0.0168], M.stone, 50 + k + s, { square: 0.72, rough: 0.2 }); }
+    });
   });
   f.cuffX = m.elbowX + 0.1; f.hideHands = true;
 }
@@ -686,7 +698,155 @@ function ramjack(f: Fitting) {
   f.cuffX = 9;
 }
 
-const MAKE: Record<string, (f: Fitting) => void> = { ironroot, zephyra, helia, foldwalker, tessel, ramjack };
+/** One scale of lamellar armour: a ridged plate with a pointed foot that stands off the row below. Local x across, y up, z out. */
+function scale(t: Tailor, F: THREE.Matrix4, w: number, h: number, mat: Mat, shade: number, lift = 0.0075) {
+  const x = w / 2, y0 = h / 2, y1 = -h * 0.32, y2 = -h / 2, a = 0.001, b = lift, r = 0.0035, k = b - 0.005;
+  t.polys([
+    [[-x, y0, a], [-x, y1, b], [0, y2, b + r], [0, y0, a + r]], [[0, y0, a + r], [0, y2, b + r], [x, y1, b], [x, y0, a]],
+    [[-x, y1, b], [-x, y1, k], [0, y2, k], [0, y2, b + r]], [[0, y2, b + r], [0, y2, k], [x, y1, k], [x, y1, b]],
+    [[-x, y0, a], [-x, y0, a - 0.003], [-x, y1, k], [-x, y1, b]], [[x, y1, b], [x, y1, k], [x, y0, a - 0.003], [x, y0, a]],
+  ], mat, F, undefined, shade);
+}
+
+/** A plait: a tube that swells and swings from side to side, so that it reads as three strands going over each other. Returns points along it for rings. */
+function plait(t: Tailor, path: V3[], r: number, mat: Mat, pitch = 0.026): (u: number) => THREE.Matrix4 {
+  const curve = new THREE.CatmullRomCurve3(path.map((q) => new THREE.Vector3(...q)), false, 'centripetal'), L = curve.getLength(), turns = Math.round(L / pitch);
+  const n = turns * 3, k = 5, fr = curve.computeFrenetFrames(n, false), P = new Float32Array((n + 1) * k * 3), dirs: V3[] = [], v = new THREE.Vector3(), out = new THREE.Vector3(), side = new THREE.Vector3();
+  for (let i = 0; i <= n; i++) {
+    const u = i / n, w = u * turns * PI, end = Math.min(1, (1 - u) * 9 + 0.35), T = fr.tangents[i];
+    curve.getPointAt(u, v);
+    // across the plait, away from the head's middle line and the tangent
+    out.set(v.x * 0.6, 0.02, -1).normalize(); side.crossVectors(T, out).normalize(); out.crossVectors(side, T).normalize();
+    const swell = r * end * (0.86 + 0.24 * Math.abs(Math.sin(w * 2))), sway = r * 0.42 * end * Math.sin(w * 2 + 0.6);
+    for (let j = 0; j < k; j++) {
+      const a = (j / k) * TAU, c = Math.cos(a), s = Math.sin(a), d: V3 = [side.x * c * 1.25 + out.x * s * 0.85, side.y * c * 1.25 + out.y * s * 0.85, side.z * c * 1.25 + out.z * s * 0.85];
+      P.set([v.x + d[0] * swell + side.x * sway, v.y + d[1] * swell + side.y * sway, v.z + d[2] * swell + side.z * sway], (i * k + j) * 3);
+      dirs.push(d);
+    }
+  }
+  t.sheet(P, k, n + 1, mat, { closed: true, out: (i) => dirs[i], shade: (i) => { const u = Math.floor(i / k) / n; return 0.75 + 0.45 * Math.abs(Math.sin(u * turns * TAU)); } });
+  return (u) => new THREE.Matrix4().compose(curve.getPointAt(u), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), curve.getTangentAt(u).normalize()), new THREE.Vector3(1, 1, 1));
+}
+
+function thunderhead(f: Fitting) {
+  const { t, m, torso, arm, leg } = f;
+  const bronze: Mat = { slot: Slot.Trim, kind: Kind.Brushed, rough: 0.42, metal: 0.72 }, copper: Mat = { ...M.steel, rough: 0.3 };
+  const wool: Mat = M.cloth, fold: Mat = { ...M.cloth, shade: 1.25 }, fur: Mat = { slot: Slot.Extra, kind: Kind.Leather, rough: 0.95, metal: 0 }, hair: Mat = { slot: Slot.Dark, kind: Kind.Knit, rough: 0.6, metal: 0 };
+  const h = (a: number, b: number) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
+
+  // ---- fur-lined boots under bronze greaves
+  const top = mix(m.ankleY, m.kneeY, 0.7);
+  const boot = f.boots({ top, upper: M.leather, accent: M.leather, cuff: 'none', straps: [1.16], toe: M.leather, ease: 0.012, flare: 0.014 });
+  t.both((side) => {
+    t.on(LEG);
+    // two halves of a greave: a keeled front, held by copper straps
+    t.shell(boot, bronze, { a0: (v) => -(62 - 12 * v) * DEG, a1: (v) => (62 - 12 * v) * DEG, h0: (u) => 1.1 - 0.06 * Math.cos((u - 0.5) * PI), h1: (u) => 1.8 + 0.1 * Math.cos((u - 0.5) * PI), na: 13, nh: 9, off: (u) => 0.011 + 0.013 * Math.pow(Math.cos((u - 0.5) * PI), 3), th: 0.012, bevel: 0.004 });
+    for (const y of [1.28, 1.62]) t.shell(boot, copper, { a0: 52 * DEG, a1: 308 * DEG, h0: y - 0.028, h1: y + 0.028, na: 18, nh: 3, off: 0.0075, th: 0.006, bevel: 0.002 });
+    t.box(0.008, 0.075, 0.006, M.trimGlow, t.frame(boot, 0, 1.46, 0.025), { b: 0.002 });
+    // the fur: four ragged rows of locks folded over the top
+    const p: V3 = [0, 0, 0], q: V3 = [0, 0, 0], e: V3 = [0, 0, 0];
+    for (let r = 0; r < 4; r++) for (let i = 0; i < 20; i++) {
+      const a = ((i + r * 0.5) / 20) * TAU, w = 0.2, y = top + 0.02 - r * 0.013, len = 0.036 + 0.016 * h(i + side, r), lean = (h(i, r + 9) - 0.5) * 0.18, o = 0.016 + 0.004 * (3 - r);
+      leg.pt(a - w, y, o, p); leg.pt(a + w, y, o, q); leg.pt(a + lean, y - len, o + 0.013 + 0.006 * h(i, r + 4), e);
+      const mid: V3 = [0, 0, 0]; leg.pt(a, y - len * 0.3, o + 0.012, mid);
+      t.polys([[p, e, mid], [mid, e, q], [p, mid, q]], fur, undefined, undefined, 0.7 + 0.5 * h(i, r + 2));
+    }
+    t.shell(leg, fur, { h0: top - 0.012, h1: top + 0.028, na: 22, nh: 4, off: (_u, v) => 0.02 - 0.006 * v, th: 0.012, bevel: 0.006, lining: true, shade: () => 0.8 });
+  });
+  f.kneePads(bronze, M.leather, 0.82);
+
+  // ---- grey wool: a tunic to the thigh under everything
+  t.on(TORSO).shell(torso, wool, { h0: f.beltY - 0.01, h1: m.armY - 0.03, na: 44, nh: 10, off: 0.006, th: 0.005 });
+  f.tasset(8 * DEG, 166 * DEG, 0.2, wool, M.leather, { flare: 0.13, off: 0.006, na: 20, pleats: [6, 0.012] });
+  // the saffron half-skirt: wrapped round the right side only, from the middle of the back to just past the buckle
+  f.tasset(-190 * DEG, 6 * DEG, 0.36, M.cloth2, bronze, { flare: 0.17, off: 0.014, na: 44, pleats: [13, 0.02], skew: 0.05, stiff: 0.2 });
+  // a drover's girdle with a bronze boss
+  f.belt(M.leather, { h: 0.085, off: 0.019, y: f.beltY + 0.012 });
+  f.belt(copper, { h: 0.01, off: 0.0235, y: f.beltY + 0.046 });
+  f.belt(copper, { h: 0.01, off: 0.0235, y: f.beltY - 0.022 });
+  t.on('pelvis').lathe([[0.046, 0], [0.046, 0.006], [0.038, 0.012], [0.03, 0.01], [0.018, 0.02], [0, 0.023]], 18, bronze, f.onBelt(0, 0.018, 0.012).multiply(place(0, 0, 0, PI / 2)));
+  t.both(() => { for (const a of [38, 74, 112]) t.on('pelvis').lathe([[0.013, 0], [0.012, 0.006], [0, 0.009]], 8, copper, f.onBelt(a * DEG, 0.022, 0.012).multiply(place(0, 0, 0, PI / 2))); });
+
+  // ---- the cuirass: rows of scales, each hanging over the one below
+  t.on(TORSO);
+  const y0 = f.beltY + 0.066, y1 = m.armY - 0.052, rows = 7, dy = (y1 - y0) / (rows - 1);
+  for (let r = 0; r < rows; r++) {
+    const n = 24, y = y0 + r * dy;
+    for (let i = 0; i < n; i++) {
+      const a = ((i + (r % 2) * 0.5) / n) * TAU, w = ((torso.radius(a, y) + 0.014) * TAU) / n * 1.14;
+      scale(t, t.frame(torso, a, y, 0.012), w, dy * 1.55, bronze, 0.5 + 0.4 * h(i, r) + 0.03 * r);
+    }
+  }
+  t.shell(torso, M.leather, { h0: y1 + 0.018, h1: y1 + 0.038, na: 44, nh: 3, off: 0.0175, th: 0.01, bevel: 0.003 });
+  // shoulder straps
+  t.both(() => t.strap([[0.1, m.armY - 0.045, 0.12], [0.112, m.armY + 0.045, 0.045], [0.112, m.armY + 0.05, -0.05], [0.1, m.armY - 0.045, -0.13]], 0.06, M.leather, { off: 0.013, th: 0.009, n: 16 }));
+
+  // ---- the wrap: a broad grey length thrown over the left shoulder, down across the scales and round under the right arm
+  const across = (w: number, o: number, d: number, mt: Mat) => t.strap([[0.1, m.armY + 0.06 + d, 0.02], [0.075, m.emblemY + 0.05 + d, 0.15], [-0.02, m.emblemY - 0.06 + d, 0.17], [-0.12, m.chestY - 0.03 + d, 0.1], [-0.16, m.chestY - 0.055 + d, -0.01], [-0.1, m.chestY - 0.01 + d, -0.14], [0.0, m.emblemY - 0.02 + d, -0.17], [0.08, m.emblemY + 0.08 + d, -0.13]], w, mt, { off: o, th: 0.008, n: 44, closed: true, wrap: torso, across: 6 });
+  across(0.115, 0.027, 0, wool); across(0.062, 0.034, 0.018, fold); across(0.012, 0.037, -0.04, M.cloth2);
+  // its brooch: a weather arrow over a curl of wind
+  t.on('spine_03');
+  const B = t.frame(torso, 24 * DEG, m.emblemY + 0.034, 0.036);
+  t.lathe([[0.043, 0], [0.043, 0.005], [0.036, 0.009], [0.034, 0.006], [0, 0.007]], 20, bronze, B.clone().multiply(place(0, 0, 0, PI / 2)));
+  t.prism([[0.036, 0.006], [0.012, 0.022], [0.016, 0.01], [-0.018, 0.01], [-0.028, 0.02], [-0.036, 0.02], [-0.03, 0.006], [-0.036, -0.008], [-0.028, -0.008], [-0.018, 0.002], [0.016, 0.002], [0.012, -0.01]], 0.005, M.glow, B.clone().multiply(place(0, 0.002, 0.006)), { b: 0.001 });
+  t.tube(Array.from({ length: 8 }, (_, i): V3 => { const a = 1.57 - i * 0.62, r = 0.009; const v = new THREE.Vector3(i ? 0.008 + Math.cos(a) * r : -0.022, i ? -0.021 + Math.sin(a) * r : -0.012, 0.009).applyMatrix4(B); return [v.x, v.y, v.z]; }), 0.0022, copper, { n: 14, sides: 5 });
+  // the rest of it, rolled round the neck
+  t.on({ near: /^(neck_01|spine_03|clavicle_.)$/ });
+  { const n0 = f.neck.radius(PI / 2, m.neckY + 0.02), cz = f.neck.centre(m.neckY + 0.02)[1];
+    for (const [y, r, w, tilt, mt] of [[m.neckY - 0.022, 0.052, 0.027, 0.034, wool], [m.neckY + 0.006, 0.034, 0.022, 0.004, fold]] as const) {
+      const S: Surf = { pt: (a, hh, off, o) => { const c = Math.cos(hh), q = n0 + r + (w + off) * c + 0.004 * Math.sin(a * 4 + hh * 3); o[0] = Math.sin(a) * q * 1.08; o[1] = y - tilt * Math.cos(a) + (w * 0.95 + off) * Math.sin(hh); o[2] = cz + 0.004 + Math.cos(a) * q; } };
+      t.shell(S, mt, { h0: -PI * 0.95, h1: PI * 0.95, na: 28, nh: 9, off: 0, th: 0.001, bevel: 0, shade: (_u, v) => 0.66 + 0.34 * Math.sin(v * PI) });
+    } }
+
+  // ---- shoulders: two tiers of scales on a leather cap
+  const ac = arm.centre(m.shoulderX + 0.05), ar = arm.radius(0, m.shoulderX + 0.07);
+  t.both((side) => {
+    t.on('upperarm_l');
+    const cap = new BallSurf([m.shoulderX + 0.004, ac[0] - 0.012, ac[1]], [0.088, ar + 0.03, ar + 0.028], 'y', 0.92);
+    t.shell(cap, M.leather, { h0: 0.02, h1: 78 * DEG, na: 26, nh: 6, off: 0, th: 0.008, bevel: 0.003, lining: true });
+    for (let r = 3; r >= 0; r--) {
+      const n = [9, 13, 16, 18][r], hh = (20 + r * 19) * DEG;
+      for (let i = 0; i < n; i++) {
+        const a = ((i + (r % 2) * 0.5) / n) * TAU, F = t.frame(cap, a, hh, 0.004), p: V3 = [0, 0, 0], q: V3 = [0, 0, 0];
+        if (F.elements[12] < m.shoulderX - 0.045) continue; // nothing on the side of the neck
+        cap.pt(a - PI / n, hh, 0, p); cap.pt(a + PI / n, hh, 0, q);
+        // frames on the ball run downwards: turn the plate so its foot hangs outwards
+        scale(t, F.multiply(place(0, 0, 0, 0, 0, PI)).multiply(place(0, 0, 0, 0, PI, 0)), Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) * 1.08, 0.043, bronze, 0.5 + 0.4 * h(i + side * 3, r + 20));
+      }
+    }
+    t.lathe([[0.026, 0], [0.026, 0.006], [0.016, 0.012], [0, 0.014]], 12, copper, place(m.shoulderX + 0.004, ac[0] + ar + 0.02, ac[1]));
+    // arm rings, and leather round the wrists
+    t.on({ near: /^(upperarm|lowerarm)_l$/ });
+    for (const [x, w] of [[m.elbowX - 0.062, 0.017], [m.elbowX - 0.038, 0.009], [m.elbowX + 0.07, 0.01]] as const) t.shell(arm, copper, { h0: x, h1: x + w, na: 22, nh: 3, off: 0.0085, th: 0.009, bevel: 0.003 });
+    t.on(FORE);
+    t.shell(arm, M.leather, { h0: m.wristX - 0.052, h1: m.wristX + 0.002, na: 22, nh: 4, off: 0.006, th: 0.006, bevel: 0.002 });
+    for (const x of [m.wristX - 0.047, m.wristX - 0.012]) t.shell(arm, bronze, { h0: x, h1: x + 0.009, na: 22, nh: 3, off: 0.0095, th: 0.006, bevel: 0.002 });
+  });
+
+  // ---- hair: plaits laid back over the skull and hanging between the shoulders, two in front; copper rings on all of them
+  const [hx, hy, hz] = f.headR, hc = f.headC, chin = m.chinY;
+  t.on((_x, y) => { const a = smooth(chin - 0.02, m.neckY + 0.02, y), b = smooth(m.neckY + 0.02, m.armY + 0.03, y); return [['Head', 1 - a], ['neck_01', a * (1 - b)], ['spine_03', b]]; });
+  const scalp = (phi: number, psi: number, off: number): V3 => [Math.sin(phi) * (hx + off), hc[1] + Math.cos(phi) * Math.sin(psi) * (hy + off), hc[2] + Math.cos(phi) * Math.cos(psi) * (hz + off)];
+  const behind = (x: number, y: number, off: number): V3 => { const q: V3 = [0, 0, 0]; torso.pt(PI - Math.atan2(x, 0.13), y, off, q); return q; };
+  const ring = (at: (u: number) => THREE.Matrix4, u: number, r: number, len = 0.012) => t.lathe([[r, -len], [r + 0.003, -len * 0.6], [r + 0.003, len * 0.6], [r, len]], 9, copper, at(u));
+  for (let i = -3; i <= 3; i++) {
+    const phi = i * 17 * DEG, x = i * 0.021, low = m.chestY + 0.075 + 0.02 * Math.abs(i) + 0.018 * h(i, 3);
+    const line: V3[] = [];
+    for (const psi of [52 - Math.abs(i) * 3, 75, 100, 125, 150, 172]) line.push(scalp(phi, psi * DEG, 0.006));
+    line.push([x * 1.15, m.neckY + 0.075, hc[2] - hz - 0.012], [x * 1.4, m.neckY + 0.025, hc[2] - hz - 0.04]);
+    line.push(behind(x * 1.6, m.armY - 0.005, 0.062), behind(x * 1.9, mix(m.armY, low, 0.55), 0.056), behind(x * 2, low, 0.05));
+    const at = plait(t, line, 0.0125, hair);
+    ring(at, 0.57, 0.0155); if (i % 2) ring(at, 0.76, 0.015); else { ring(at, 0.82, 0.015, 0.008); ring(at, 0.86, 0.0145, 0.008); } ring(at, 0.965, 0.0125, 0.016);
+  }
+  t.both(() => {
+    const p: V3 = [0, 0, 0], q: V3 = [0, 0, 0];
+    torso.pt(36 * DEG, m.armY - 0.03, 0.062, p); torso.pt(34 * DEG, m.emblemY + 0.0, 0.058, q);
+    const at = plait(t, [scalp(64 * DEG, 74 * DEG, 0.006), scalp(80 * DEG, 40 * DEG, 0.012), [hx + 0.008, m.eyeY - 0.035, hc[2] + 0.012], [hx - 0.004, chin - 0.01, hc[2] + 0.02], [hx + 0.006, m.neckY + 0.03, hc[2] + 0.05], p, q], 0.0115, hair);
+    ring(at, 0.36, 0.0145); ring(at, 0.62, 0.0145, 0.009); ring(at, 0.67, 0.0145, 0.009); ring(at, 0.955, 0.012, 0.016);
+  });
+}
+
+const MAKE: Record<string, (f: Fitting) => void> = { thunderhead, ironroot, zephyra, helia, foldwalker, tessel, ramjack };
 const cache = new Map<string, Dressed>();
 
 export function dress(info: FighterInfo, scan: BodyScan, marks: Marks, head: THREE.Box3): Dressed {

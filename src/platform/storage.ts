@@ -22,6 +22,11 @@ export interface Settings {
   /** Small FPS counter at the top of the screen. */
   fpsCounter: boolean;
   touchControls: 'auto' | 'on' | 'off';
+  /**
+   * Camera kicks, flashes and screen shake: 'auto' follows the system's
+   * "reduce motion" preference, 'full' always shows them, 'reduced' never does.
+   */
+  screenEffects: 'auto' | 'full' | 'reduced';
   /** Keys and gamepad buttons the player changed. */
   binds: Binds;
   /** Optional TURN relay for networks that block direct P2P. */
@@ -55,6 +60,7 @@ const DEFAULT_SETTINGS: Settings = {
   showFps: false,
   fpsCounter: true,
   touchControls: 'auto',
+  screenEffects: 'auto',
   binds: {},
   turnUrl: import.meta.env?.VITE_TURN_URL ?? '',
   turnUsername: import.meta.env?.VITE_TURN_USERNAME ?? '',

@@ -80,7 +80,7 @@ export class Cape {
 
   reset() { this.fresh = true; }
 
-  /** `facing` = 1 when the hero faces screen right. */
+  /** `facing` = 1 when the hero faces screen right. The hero's world matrices must be up to date. */
   update(dt: number, time: number, facing: number) {
     const { cols, rows, p, q, spec, body } = this;
     const sc = body.scale();
@@ -89,15 +89,15 @@ export class Cape {
     if (this.pinW.length !== cols * 3) this.pinW = new Float32Array(cols * 3);
     const pw = this.pinW;
     for (let c = 0; c < cols; c++) {
-      spec.pins[c].getWorldPosition(_v);
+      _v.setFromMatrixPosition(spec.pins[c].matrixWorld);
       pw[c * 3] = _v.x; pw[c * 3 + 1] = _v.y; pw[c * 3 + 2] = _v.z;
     }
     const mid = (cols >> 1) * 3;
     // Collision planes: chest and hips, pointing forward.
-    body.chest.getWorldPosition(_c);
+    _c.setFromMatrixPosition(body.chest.matrixWorld);
     _m3.setFromMatrix4(body.chest.matrixWorld);
     _n.copy(body.chestFwd).applyMatrix3(_m3).normalize();
-    body.hips.getWorldPosition(_h);
+    _h.setFromMatrixPosition(body.hips.matrixWorld);
     _m3.setFromMatrix4(body.hips.matrixWorld);
     _hn.copy(body.hipsFwd).applyMatrix3(_m3).normalize();
 
@@ -118,7 +118,8 @@ export class Cape {
     // The cloth rides along with most of the body's own motion and only feels the
     // rest as wind, so a dash fills the cape instead of pulling it out like a board.
     const ride = spec.kind === 'scarf' ? 0.55 : 0.72;
-    const mx = (pw[mid] - this.lx) * ride, my = (pw[mid + 1] - this.ly) * ride, mz = (pw[mid + 2] - this.lz) * ride;
+    const mx = (pw[mid] - this.lx) * ride, fall = pw[mid + 1] - this.ly, my = fall * (fall < 0 ? 0.93 : ride), // (a body that sinks into a lunge must not leave it standing up in the air)
+       mz = (pw[mid + 2] - this.lz) * ride;
     this.lx = pw[mid]; this.ly = pw[mid + 1]; this.lz = pw[mid + 2];
     for (let o = 0; o < p.length; o += 3) { p[o] += mx; q[o] += mx; p[o + 1] += my; q[o + 1] += my; p[o + 2] += mz; q[o + 2] += mz; }
     if (dt > 0) {
@@ -136,7 +137,7 @@ export class Cape {
           if (spec.kind === 'scarf') {
             const k = r / rows, w = (7 + 3 * Math.sin(time * 2.3 + r * 0.4)) * k;
             ax = -_hn.x * w; az = -_hn.z * w + Math.sin(time * 3.1 + r * 0.5) * 2 * k;
-            ay = -2.5 + Math.sin(time * 6.5 + r * 0.75) * 7 * k;
+            ay = -7.5 + Math.sin(time * 6.5 + r * 0.75) * 7 * k;
           } else {
             const w = 0.8 + 0.6 * Math.sin(time * 1.3 + r * 0.3);
             ax = -_hn.x * w; az = -_hn.z * w + Math.sin(time * 1.9 + r * 0.6 + c) * 0.4;

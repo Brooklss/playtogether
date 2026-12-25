@@ -52,7 +52,7 @@ export class Reactor extends Base {
       { p: [-12, 6, -12], c: '#8fd8ff', r: 5, k: 1.2 }, { p: [13, 6, -12], c: '#8fd8ff', r: 4, k: 1 }, { p: [-4.4, 0.4, -3], c: '#2ce0c0', r: 1.6, k: 0.9 }, { p: [4.4, 0.4, -3], c: '#2ce0c0', r: 1.6, k: 0.9 }, { p: [DOOR_X, 3, -16], c: '#ffa040', r: 2.6, k: 1.2 }, { p: [DOOR_X, 4, -33], c: '#7a5cff', r: 9, k: 2.4 },
     ];
     const bake: Bake = { sky: '#4a8a98', ground: '#1c6a5c', amb: 0.4, dir: new THREE.Vector3(0.3, -0.8, -0.5), key: '#bfe8ff', keyK: 0.4, lamps };
-    const k = new SetKit(bin, u), steel = P('#64727c', 'panel'), dark = P('#38444e', 'panel'), warn = P('#d8a020', 'panel'), glowT = (v = 2, p = 0.6): Paint => P('#5fffe0', 'plain', v, p), q = rng(14);
+    const k = new SetKit(bin, u, this.low), steel = P('#64727c', 'panel'), dark = P('#38444e', 'panel'), warn = P('#d8a020', 'panel'), glowT = (v = 2, p = 0.6): Paint => P('#5fffe0', 'plain', v, p), q = rng(14);
 
     // ---- the shell: a wall of ribs and machines, with a doorway on the right
     const x0 = DOOR_X - 3, x1 = DOOR_X + 3;
@@ -104,7 +104,7 @@ export class Reactor extends Base {
     this.put(k.build(bake));
 
     // ---- everything that moves
-    const m = new SetKit(bin, u);
+    const m = new SetKit(bin, u, this.low);
     for (let i = 0; i < 3; i++) { // containment rings: segmented, each with its own clamps and lights
       const R = 2.75 + i * 0.5, w = 0.55 - i * 0.08, n = 5 + i; m.now = RING + i;
       for (let j = 0; j < n; j++) { const a0 = (j / n) * 6.283, len = (6.283 / n) * (i === 1 ? 0.94 : 0.8); m.add(new THREE.TorusGeometry(R, 0.2 - i * 0.02, 6, 9, len), i === 1 ? warn : steel, 0, 0, 0, Math.PI / 2, 0, a0, 1, 1, w * 5); const a = a0 + len * 0.5; m.at(Math.cos(a) * R, 0, Math.sin(a) * R, 0, -a, 0, () => { m.box(dark, 0.12, -w * 0.8, 0, 0.5, w * 1.6, 0.8); m.box(glowT(3, 0.5), 0.39, -w * 0.4, 0, 0.03, w * 0.8, 0.4); }); }

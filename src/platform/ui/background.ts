@@ -1,11 +1,11 @@
-/** Full-screen picture of a game (rendered by our own engine) and the logo. */
+/** Pictures of the games, the place every screen is set in, and the logo. */
 import { h } from './dom';
 import type { GameModule } from '../types';
 
 const base = import.meta.env.BASE_URL;
 
 /** `public/hero/<game id>.webp`; games without one show their drawn cover. */
-const HERO_IDS = new Set(['racing', 'rootlight', 'skies']);
+const HERO_IDS = new Set(['racing', 'rootlight', 'skies', 'duel']);
 export const heroSrc = (id: string, small = false) => `${base}hero/${id}${small ? '-s' : ''}.webp`;
 
 export function gamePicture(g: GameModule, small = false): HTMLElement {
@@ -21,30 +21,19 @@ export function gamePicture(g: GameModule, small = false): HTMLElement {
   return box;
 }
 
-/** Backdrop used by the menu and the lobby. `show()` cross-fades to a game. */
-export function backdrop(games: GameModule[], first: string) {
-  const layers = new Map<string, HTMLElement>();
-  const el = h('div', { class: 'backdrop', 'aria-hidden': 'true' });
-  const show = (id: string) => {
-    const g = games.find((x) => x.id === id) ?? games[0];
-    if (!layers.has(g.id)) {
-      const pic = gamePicture(g);
-      layers.set(g.id, pic);
-      el.appendChild(pic);
-    }
-    requestAnimationFrame(() => {
-      for (const [k, pic] of layers) pic.classList.toggle('on', k === g.id);
-    });
-  };
-  show(first);
-  layers.get(games.find((x) => x.id === first)?.id ?? games[0].id)?.classList.add('on');
-  return { el, show };
+/**
+ * The place a screen is set in: the arena (home) or the tunnel that leads to it
+ * (lobby, loading). A still picture, plus a second plate with only the coloured
+ * lights in it, which takes the colour of the game that is on.
+ */
+export function backdrop(place: 'arena' | 'tunnel' = 'arena'): HTMLElement {
+  return h('div', { class: `backdrop ${place}`, 'aria-hidden': 'true' }, h('i', { class: 'bd-pic' }), h('i', { class: 'bd-light' }), h('i', { class: 'bd-sweep' }), h('i', { class: 'bd-shade' }));
 }
 
-const LOGO_MARK = '<svg viewBox="0 0 40 40" width="32" height="32"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff3d6e"/><stop offset="1" stop-color="#ff9a3d"/></linearGradient></defs><rect x="2" y="2" width="36" height="36" rx="11" fill="url(#lg)"/><path d="M15 12.5v15l12-7.5z" fill="#fff"/></svg>';
+const LOGO_MARK = '<svg viewBox="0 0 40 40" width="34" height="34"><defs><linearGradient id="lg" x2="0" y2="1"><stop offset="0" stop-color="#f4f6f8"/><stop offset=".5" stop-color="#aab2bc"/><stop offset=".52" stop-color="#8b94a0"/><stop offset="1" stop-color="#d5dae0"/></linearGradient><linearGradient id="lg2" x2="0" y2="1"><stop offset="0" stop-color="#2a2f38"/><stop offset="1" stop-color="#0c0e12"/></linearGradient></defs><path d="M9 2h22l7 7v22l-7 7H9l-7-7V9z" fill="url(#lg)"/><path d="M10.6 5h18.8L35 10.6V29.4L29.4 35H10.6L5 29.4V10.6z" fill="url(#lg2)"/><path d="M14.5 11.5v17l15-8.5z" class="logo-play"/></svg>';
 
 export function logo(): HTMLElement {
   const mark = h('span', { class: 'logo-mark' });
   mark.innerHTML = LOGO_MARK;
-  return h('div', { class: 'logo' }, mark, h('span', { class: 'logo-text' }, 'PlayTogether'));
+  return h('div', { class: 'logo' }, mark, h('span', { class: 'logo-text' }, 'Play', h('b', {}, 'Together')));
 }

@@ -74,7 +74,7 @@ export class Rooftops extends Base {
       { p: [-9, 1.0, -1.5], c: '#ff5a48', r: 1.8, k: 1.2 }, { p: [9, 1.0, -1.5], c: '#ff5a48', r: 1.8, k: 1.2 }, { p: [-7.5, 5.5, -2], c: '#6f9dff', r: 4, k: 0.8 },
     ];
     const bake: Bake = { sky: '#5a78c8', ground: '#5c2f5e', amb: 0.42, dir: new THREE.Vector3(0.5, -0.8, -0.5), key: '#9db8ff', keyK: 0.5, lamps };
-    const k = new SetKit(bin, u);
+    const k = new SetKit(bin, u, this.low);
     k.box(P('#4a5068', 'brick'), 0, 0, -7.4, 44, 0.72, 0.4); k.box(P('#6b7390'), 0, 0.72, -7.4, 44, 0.12, 0.6);
     // Stair house, away to the right; a lamp over its door.
     k.box(P('#565b73', 'brick'), 12.4, 0, -6.1, 3.4, 3.0, 2.2); k.box(P('#787f98'), 12.4, 3.0, -6.1, 3.8, 0.18, 2.6); k.box(P('#2a3042', 'panel'), 12.1, 0, -4.96, 1.05, 2.15, 0.08); k.box(P('#ffb468', 'plain', 5), 12.1, 2.42, -4.9, 0.5, 0.1, 0.14);
@@ -105,7 +105,7 @@ export class Rooftops extends Base {
     this.put(k.build(bake));
 
     // ---- everything that moves
-    const m = new SetKit(bin, u);
+    const m = new SetKit(bin, u, this.low);
     m.now = TRAIN;
     for (let i = 0; i < CARS; i++) {
       const x = (i - (CARS - 1) / 2) * CAR;

@@ -23,7 +23,11 @@ function seg<T extends string | number>(values: [T, string][], current: T, set: 
 }
 
 function slider(value: number, set: (v: number) => void) {
-  return h('input', { type: 'range', min: 0, max: 1, step: 0.05, value, oninput: (e: Event) => set(Number((e.target as HTMLInputElement).value)) });
+  const el = h('input', { type: 'range', min: 0, max: 1, step: 0.05, value, style: `--v:${value}`, oninput: () => {
+    el.style.setProperty('--v', el.value); // lights the fader's track up to the knob
+    set(Number(el.value));
+  } });
+  return el;
 }
 
 function setting(label: string, control: HTMLElement, note?: string) {
@@ -49,8 +53,8 @@ export function openSettings(root: HTMLElement, d: SettingsDeps) {
   };
   for (const i of [turnUrl, turnUser, turnCred]) i.addEventListener('change', saveTurn);
 
-  const box = h('div', { class: 'panel modal' },
-    h('h2', {}, 'Settings'),
+  const box = h('div', { class: 'panel modal settings' },
+    h('h2', { class: 'readout' }, 'Settings'),
     h('h3', {}, 'Graphics'),
     setting('Quality', seg<QualitySetting>([['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], s.quality, (v) => { s.quality = v; commit(); }),
       `Auto picked "${d.detected}" for your GPU (${d.gpu.slice(0, 60)}). Shadows and detail changes apply from the next race.`),
@@ -59,6 +63,8 @@ export function openSettings(root: HTMLElement, d: SettingsDeps) {
       'Lowers the render resolution a little when the frame rate drops.'),
     setting('FPS counter', seg<string>([['on', 'Show'], ['off', 'Hide']], s.fpsCounter ? 'on' : 'off', (v) => { s.fpsCounter = v === 'on'; commit(); })),
     setting('Detailed stats', seg<string>([['on', 'Show'], ['off', 'Hide']], s.showFps ? 'on' : 'off', (v) => { s.showFps = v === 'on'; commit(); }), 'Toggle any time with F3.'),
+    setting('Screen effects', seg<string>([['auto', 'Auto'], ['full', 'Full'], ['reduced', 'Reduced']], s.screenEffects ?? 'auto', (v) => { s.screenEffects = v as Settings['screenEffects']; commit(); }),
+      'Camera kicks, flashes and screen shake. Auto follows your system\'s "reduce motion" setting; Full always shows them.'),
     h('h3', {}, 'Audio'),
     setting('Master', slider(s.masterVolume, (v) => { s.masterVolume = v; commit(); })),
     setting('Music', slider(s.musicVolume, (v) => { s.musicVolume = v; commit(); })),

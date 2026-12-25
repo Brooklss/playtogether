@@ -62,13 +62,67 @@ export function unpackInput(b: number): FighterInput {
  *  summon     arm raised, calling something down from the sky
  *  blast      open palm thrust forward        rise       shooting straight up, fist first
  *  salvo      hunched, firing from the back
+ *
+ * Close combat (hands, elbows, knees, feet):
+ *  cross      rear-hand straight, hips through   hook       short arcing punch to the head
+ *  backfist   whipping back of the fist          elbow      stepping horizontal elbow
+ *  palm       open-hand thrust to the chest      shoulder   short shoulder barge
+ *  headbutt   grab-range head strike             knee       rising knee to the body
+ *  frontkick  straight push kick                 roundhouse turning kick to the ribs or head
+ *  spinkick   spinning back kick                 axekick    leg lifted high, heel dropped
+ *  flyknee    leaping knee                       slide      low sliding kick along the floor
+ *  leap       leaping overhand punch
+ *
+ * Two-handed polearm (the storm vane):
+ *  butt       short jab with the butt end            arc        wide level swing, head first
+ *  arcback    the swing brought back, rising         scoop      from behind, under and up
+ *  crossram   charge behind the level shaft          vaultkick  both feet, hanging off the planted shaft
+ *  polevault  up and over on the planted shaft, coming down with an overhead
  */
 export type AnimId = 'jab' | 'strike' | 'kick' | 'sweep' | 'uppercut' | 'overhead' | 'lunge' | 'spin' | 'slam' | 'cast' | 'throw' | 'airkick' | 'dive' | 'flurry' | 'vanish' | 'crown'
-  | 'slash' | 'stab' | 'toss' | 'eyebeam' | 'tether' | 'summon' | 'blast' | 'rise' | 'salvo';
+  | 'slash' | 'stab' | 'toss' | 'eyebeam' | 'tether' | 'summon' | 'blast' | 'rise' | 'salvo'
+  | 'cross' | 'hook' | 'backfist' | 'elbow' | 'palm' | 'shoulder' | 'headbutt' | 'knee' | 'frontkick' | 'roundhouse' | 'spinkick' | 'axekick' | 'flyknee' | 'slide' | 'leap'
+  | 'butt' | 'arc' | 'arcback' | 'scoop' | 'crossram' | 'vaultkick' | 'polevault';
 
-/** Which move a fighter is doing. Every fighter has all of them. */
-export type MoveSlot = 'light' | 'heavy' | 'crouchLight' | 'crouchHeavy' | 'airLight' | 'airHeavy' | 'throw' | 'special1' | 'special2' | 'crownArt';
-export const MOVE_SLOTS: MoveSlot[] = ['light', 'heavy', 'crouchLight', 'crouchHeavy', 'airLight', 'airHeavy', 'throw', 'special1', 'special2', 'crownArt'];
+/**
+ * Which move a fighter is doing. Every fighter has all of them.
+ *
+ *  light → light2 → light3   pressing Light again during a light continues the string
+ *  heavy → heavy2            pressing Heavy again during a heavy adds the ender
+ *  forwardLight              toward + Light: a stepping strike that closes distance
+ *  forwardHeavy              toward + Heavy out of throw range: a slow, big hit that breaks a guard
+ *  dashAttack                Light or Heavy during a dash
+ *  throw / backThrow         toward / away + Heavy up close; backThrow swaps sides
+ */
+export type MoveSlot =
+  | 'light' | 'light2' | 'light3' | 'heavy' | 'heavy2' | 'forwardLight' | 'forwardHeavy'
+  | 'crouchLight' | 'crouchHeavy' | 'airLight' | 'airHeavy' | 'dashAttack'
+  | 'throw' | 'backThrow' | 'special1' | 'special2' | 'crownArt'
+  | 'finisher'; // the match-ending blow, only in the 'finale' phase
+export const MOVE_SLOTS: MoveSlot[] = [
+  'light', 'light2', 'light3', 'heavy', 'heavy2', 'forwardLight', 'forwardHeavy',
+  'crouchLight', 'crouchHeavy', 'airLight', 'airHeavy', 'dashAttack',
+  'throw', 'backThrow', 'special1', 'special2', 'crownArt', 'finisher',
+];
+
+/**
+ * What a throw does with the rival, so the view can move both bodies together.
+ *
+ *  slam      lifted overhead and driven into the floor in front
+ *  toss      hauled over the hip and thrown away
+ *  suplex    clasped from the front, arched over backwards and dropped behind
+ *  shoulder  loaded across the shoulders, spun and dumped
+ *  knees     held by the neck for two knees, then shoved off
+ *  spin      swung round by the arm and released
+ */
+export type ThrowStyle = 'slam' | 'toss' | 'suplex' | 'shoulder' | 'knees' | 'spin';
+
+/**
+ * Where a hit landed, for the reaction: head snaps back, body folds over the
+ * hit, legs are taken away, the whole body is spun round, crumples on the
+ * spot (stun), or is lifted off the floor.
+ */
+export type ReelKind = 'none' | 'head' | 'body' | 'legs' | 'spin' | 'crumple' | 'lift';
 
 /** Where a hit lands: `low` must be blocked crouching, `high` (jump-ins, overheads) standing, `mid` either way. */
 export type HitLevel = 'low' | 'mid' | 'high';
@@ -92,6 +146,13 @@ export interface MoveDef {
   level: HitLevel;
   /** Kind of the projectile it creates, if any. */
   projectile?: ProjectileKind;
+  /** Throws only: what happens to the rival, and the tick (from the move's start) they are let go or hit the floor. */
+  throwStyle?: ThrowStyle;
+  releaseTick?: number;
+  /** Ticks (from the move's start) at which each hit of the move can land, for multi-hit moves; the view times its strikes to them. */
+  hitTicks?: number[];
+  /** Specials only: ticks before the same special can be used again (shown as a recharge on the HUD). */
+  recharge?: number;
 }
 
 // ------------------------------------------------------------------ state
@@ -109,6 +170,14 @@ export type FighterStateName =
   | 'hover'      // hanging in the air (heroes that fly)
   | 'pulled'     // being hauled in by a tether
   | 'wallBounce' // thrown back off the edge of the stage, open to one more hit
+  | 'parry'      // just turned a hit aside (blocked at the last moment); free to act almost at once
+  | 'stagger'    // off balance and open: was parried, or had the guard broken
+  | 'dodge'      // slipping through an attack; cannot be hit
+  | 'clash'      // locked against the rival after two heavy blows met; both mash to win the shove
+  | 'burst'      // breaking out of a combo with a shockwave (costs meter)
+  | 'taunt'      // showing off: open to attack, gains meter if it finishes
+  | 'grab'       // picking up, holding or throwing a stage object
+  | 'dazed'      // beaten and swaying in the 'finale' phase, waiting for the final blow
   | 'ko' | 'win';
 
 export interface FighterState {
@@ -132,6 +201,14 @@ export interface FighterState {
   stateTicks: number;
   /** Hits landed in the current combo (0 or 1 = no combo to show). */
   combo: number;
+  /** How the last hit landed on this fighter; set when entering 'hit', 'launched' or 'stagger', 'none' otherwise. */
+  reel: ReelKind;
+  /** Ticks until special1 and special2 can be used again (0 = ready). */
+  recharge: [number, number];
+  /** 0…100: how varied this fighter's recent offence has been. High style fills the meter faster; repeating one move drops it. */
+  style: number;
+  /** Id of the stage object in hand, or -1. */
+  holding: number;
   /** Rounds won this match. */
   wins: number;
 }
@@ -145,7 +222,9 @@ export type ProjectileKind =
   | 'swarm'   // Tessel: drone tiles that follow
   | 'hive'    // Tessel: the wide wall of tiles of Full Mosaic
   | 'blast'   // Ramjack: a bolt from his palm
-  | 'rocket'; // Ramjack: a rocket from his back, arcing down
+  | 'rocket'  // Ramjack: a rocket from his back, arcing down
+  | 'bolt'    // Thunderhead: a mark on the floor at `x` that lightning strikes; `size` = how far it has built (0…1; it strikes at 1)
+  | 'storm';  // Thunderhead: the storm cell of The Herd Arrives, which makes bolts; it touches nobody itself
 
 export interface Projectile {
   /** Unique within a round, so the view can keep its mesh. */
@@ -162,7 +241,8 @@ export interface Projectile {
   /**
    * Kind-specific length in metres: how far a beam reaches from `x` (along
    * `vx`'s sign, or downward at an angle when `vy` is not 0), how tall a
-   * spike has grown. 0 for everything else.
+   * spike has grown. For a bolt, how far its mark has built (0…1). 0 for
+   * everything else.
    */
   size: number;
 }
@@ -170,9 +250,48 @@ export interface Projectile {
 export type DuelPhase =
   | 'intro'      // "Round 2" … both walk on, nobody can act
   | 'fight'
+  | 'finale'     // the match is won: the loser is 'dazed' and the winner has a few seconds to land a 'finisher'
   | 'ko'         // the last hit landed; slow motion, nobody can act
   | 'roundEnd'   // the winner's pose
   | 'matchEnd';  // somebody has enough rounds
+
+/**
+ * Things on the stage that fighters can use. What each one looks like is up
+ * to the stage (`skin`); how it behaves is its `kind`:
+ *
+ *  throwable  lies on the floor; picked up with Light+Heavy together, then thrown with Light (straight) or Heavy (lobbed)
+ *  explosive  struck by any attack it slides away along the floor and blows up on the first fighter it meets, or when its fuse runs out
+ *  hazard     a fixed spot that comes alive now and then (a warning first), hurting anyone standing in it
+ */
+export type PropKind = 'throwable' | 'explosive' | 'hazard';
+/** How the stage dresses a prop: each stage uses a couple of these. */
+export type PropSkin = 'dish' | 'steamvent' | 'cardoor' | 'barrel' | 'canister' | 'coil' | 'speaker' | 'sparkjet';
+
+export interface StageProp {
+  /** Unique within a round. */
+  id: number;
+  kind: PropKind;
+  skin: PropSkin;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  /**
+   * idle     waiting on the floor (a hazard: asleep)
+   * held     in a fighter's hands (`owner`)
+   * flying   thrown or sliding; can hit
+   * warning  a hazard about to fire
+   * active   a hazard firing
+   * broken   used up; fades and comes back later in the round, or not at all
+   */
+  state: 'idle' | 'held' | 'flying' | 'warning' | 'active' | 'broken';
+  /** Who holds or last launched it (-1 = nobody). */
+  owner: -1 | 0 | 1;
+  /** Ticks in the current `state`. */
+  ticks: number;
+  /** Half-width in metres of the area a hazard covers; 0 for the others. */
+  reach: number;
+}
 
 export interface DuelState {
   tick: number;
@@ -191,13 +310,46 @@ export interface DuelState {
   matchWinner: -1 | 0 | 1;
   /** Ticks both fighters stay frozen after a hit (the simulation counts it down itself). */
   hitstop: number;
+  /** Stage objects in play this round. */
+  props: StageProp[];
+  /**
+   * The shove while both fighters are in 'clash': -1 = fighter 0 is being
+   * pushed over, 1 = fighter 1 is, 0 = level. `clashTicks` counts down to the
+   * moment it is decided (0 = no clash).
+   */
+  clash: number;
+  clashTicks: number;
 }
 
 // ------------------------------------------------------------------ events
 
 /** Things that happened during a tick, for sound, sparks, camera shake and the announcer. */
 export type DuelEvent =
-  | { type: 'hit'; by: 0 | 1; x: number; y: number; damage: number; heavy: boolean; blocked: boolean; projectile: boolean }
+  | { type: 'hit'; by: 0 | 1; x: number; y: number; damage: number; heavy: boolean; blocked: boolean; projectile: boolean; /** Landed while the rival was starting an attack. */ counter?: boolean }
+  /** A hit was turned aside at the last moment; the attacker is staggered. */
+  | { type: 'parry'; by: 0 | 1; x: number; y: number }
+  /** A guard was broken by a forwardHeavy. */
+  | { type: 'guardBreak'; who: 0 | 1; x: number; y: number }
+  | { type: 'dodge'; who: 0 | 1; x: number }
+  /** Two heavy blows met; the shove begins. `clashEnd` names who won it (2 = nobody: they broke apart). */
+  | { type: 'clash'; x: number; y: number }
+  | { type: 'clashEnd'; winner: 0 | 1 | 2; x: number; y: number }
+  /** A fighter broke out of a combo. */
+  | { type: 'burst'; who: 0 | 1; x: number; y: number }
+  /** A taunt finished (meter gained) or was started. */
+  | { type: 'taunt'; who: 0 | 1; done: boolean }
+  /** A throw was escaped. */
+  | { type: 'throwEscape'; who: 0 | 1; x: number; y: number }
+  /** A special was pressed while still recharging. */
+  | { type: 'notReady'; who: 0 | 1; slot: 'special1' | 'special2' }
+  /** Stage objects: picked up, thrown, struck into motion, blown up or broken, and a hazard warning / firing. */
+  | { type: 'propGrab' | 'propThrow'; who: 0 | 1; id: number }
+  | { type: 'propKick'; who: 0 | 1; id: number; x: number; y: number }
+  | { type: 'propBreak'; id: number; x: number; y: number; explosion: boolean }
+  | { type: 'hazard'; id: number; x: number; stage: 'warning' | 'active' }
+  /** The match-winning hit landed: the finale begins. Then the final blow itself, if the winner takes it. */
+  | { type: 'finale'; winner: 0 | 1 }
+  | { type: 'finisher'; by: 0 | 1 }
   | { type: 'swing'; by: 0 | 1; slot: MoveSlot }
   | { type: 'special'; by: 0 | 1; slot: 'special1' | 'special2' }
   | { type: 'crownArt'; by: 0 | 1 }
@@ -206,7 +358,7 @@ export type DuelEvent =
   | { type: 'jump' | 'land' | 'dash' | 'knockdown'; who: 0 | 1; x: number }
   /** A fighter slammed into the edge of the stage, or was driven into the floor and bounced. */
   | { type: 'wallBounce' | 'groundBounce'; who: 0 | 1; x: number; y: number }
-  /** A projectile hit the floor or the wall and broke (boulder, spike, rocket, knife). */
+  /** A projectile hit the floor or the wall and broke (boulder, spike, rocket, knife), or a bolt struck its mark. */
   | { type: 'impact'; kind: ProjectileKind; x: number; y: number }
   | { type: 'round'; n: number }
   | { type: 'fight' }
@@ -225,6 +377,10 @@ export interface DuelOptions {
   /** Length of a round in seconds. */
   roundSeconds: number;
   seed: number;
+  /** Which stage the fight is on (index into the stage list), so the right objects are placed. Default 0. */
+  stage?: number;
+  /** Practice: nobody can be knocked out, health and meter refill, the clock stands still. */
+  practice?: boolean;
 }
 
 /**
