@@ -14,6 +14,7 @@ import { STAGE_LIST } from '../config/stages';
 import { MOVES } from '../sim/moves';
 import { STAGE_HALF, type DuelEvent, type DuelState, type DuelViewOptions, type FighterState, type AnimId, type IDuelView, type MoveDef, type MoveSlot } from '../sim/types';
 import type { AnchorName, HasAnchors } from './anchors';
+import { packReal } from './realkit';
 import { paintFronts } from './scenery';
 import { paintSurface } from './stagekit';
 import { buildArena, type Arena, type ArenaFrame } from './arena';
@@ -32,7 +33,7 @@ import { PROP_TIMES } from './proptimes';
 export const STAGES: { name: string; blurb: string }[] = STAGE_LIST.map((s) => ({ name: s.name, blurb: s.blurb }));
 
 /** Paint what all stages have in common, one piece per call, while a loading screen shows. True when all is done. */
-export function paintAhead(i: number): boolean { if (i === 0) paintSurface(); else paintFronts(); return i > 0; }
+export function paintAhead(i: number): boolean { if (i === 0) paintSurface(); else if (i === 1) paintFronts(); else return packReal(); return false; }
 
 const HEAVY_SLOTS = new Set<MoveSlot>(['light3', 'heavy', 'heavy2', 'forwardHeavy', 'crouchHeavy', 'airHeavy', 'dashAttack', 'special1', 'special2', 'crownArt', 'throw', 'backThrow', 'finisher']);
 const BIG_SLOTS = new Set<MoveSlot>(['special1', 'special2', 'crownArt', 'finisher']);
@@ -45,7 +46,7 @@ const TILT: Partial<Record<AnimId, number>> = {
   overhead: -0.95, axekick: -1.15, slam: -1.1, dive: -0.7, airkick: -0.45, leap: -0.6, hook: -0.12, backfist: 0.08, headbutt: -0.3, strike: -0.2,
   butt: 0.05, arc: -0.05, arcback: 0.5, scoop: 1.2, crossram: 0.1, vaultkick: 0.05, polevault: -0.95,
 };
-/** Seconds an impact frame stays up, and the least time between two (well under three flashes a second). */
+/** Seconds the lamps dip under a heavy blow, and the least time between two (well under three a second). */
 const PANEL = 0.05, PANEL_GAP = 0.6;
 /** Ticks the throw camera lingers after the rival is let go. */
 const LINGER = 16;
@@ -128,20 +129,20 @@ export class DuelView implements IDuelView {
     scene.add(this.camera);
     const palette = options.fighters.map((f) => FIGHTERS[f] ?? FIGHTERS[0]), glows = palette.map((f) => stageColour(f.palette.glow, f.id === 'thunderhead' ? f.palette.glow : f.palette.accent)) as [THREE.Color, THREE.Color]; // bronze would only muddy his light
     this.mood = new Mood(glows, options.roundsToWin ?? 2);
-    this.arena = buildArena(core, options.stage, { marks: [palette[0].costume.emblem, palette[1].costume.emblem], colours: glows });
+    this.arena = buildArena(core, options.stage, { marks: [palette[0].costume.emblem, palette[1].costume.emblem], colours: glows, names: [palette[0].name, palette[1].name] });
     const look = this.arena.look;
     scene.add(this.arena.group);
     this.hues = [look.rimColor, look.hot?.rim ?? look.rimColor, look.edge, look.hot?.edge ?? look.edge].map((c) => new THREE.Color(c));
     scene.background = new THREE.Color(look.background);
-    const env = core.skyEnvironment(look.env[0], look.env[1], look.env[2]);
+    const env = this.arena.light.env;
     scene.environment = env;
-    if (env) scene.environmentIntensity = 0.6;
+    if (env) scene.environmentIntensity = look.envK;
     this.dust = new THREE.Color(look.dust);
     this.spark = new THREE.Color(look.spark);
 
     // These lights are for the heroes only; the set has its own light baked in.
-    const boost = env ? 1 : 1.25;
-    this.shadows = core.preset.shadows === 'csm'; // high and ultra; below that the floor draws soft contact shadows
+    const boost = env ? 1 : 1.35;
+    this.shadows = core.preset.shadows !== 'none'; // on Low the floor draws soft contact shadows only
     this.hemiK = look.hemiIntensity * boost; this.keyK = look.keyIntensity * boost;
     this.hemi = new THREE.HemisphereLight(look.sky, look.ground, this.hemiK);
     this.key = new THREE.DirectionalLight(look.keyColor, this.keyK);
@@ -150,15 +151,15 @@ export class DuelView implements IDuelView {
     this.back = new THREE.DirectionalLight(look.rimColor, this.rimK);
     scene.add(this.hemi, this.key, this.key.target, this.back, this.back.target, this.spot);
     if (this.shadows) {
+      const size = core.preset.shadows === 'csm' ? 1536 : 512;
       this.key.castShadow = true;
-      this.key.shadow.mapSize.set(1024, 1024);
+      this.key.shadow.mapSize.set(size, size);
       const s = this.key.shadow.camera;
-      s.left = -7.5; s.right = 7.5; s.top = 6; s.bottom = -5; s.near = 1; s.far = 60;
+      s.left = -4.6; s.right = 4.6; s.top = 3.6; s.bottom = -3.2; s.near = 1; s.far = 50;
       s.updateProjectionMatrix();
-      this.key.shadow.bias = -0.0006; this.key.shadow.normalBias = 0.03;
-      const catcher = new THREE.Mesh(this.bin.add(new THREE.PlaneGeometry(26, 9).rotateX(-Math.PI / 2)), this.bin.add(new THREE.ShadowMaterial({ opacity: 0.5 })));
-      catcher.position.set(0, 0.006, -1); catcher.receiveShadow = true; catcher.renderOrder = 1;
-      scene.add(catcher);
+      this.key.shadow.bias = -0.0008; this.key.shadow.normalBias = 0.02; this.key.shadow.radius = 1.6;
+      // (the floor looks into the same shadow picture: see `floor` in stagekit.ts)
+      this.arena.u.uShadK.value.set(0.92, 1 / 150);
     }
 
     this.rim = makeRim();
@@ -339,6 +340,8 @@ export class DuelView implements IDuelView {
   }
   private lastT = [0, 0];
 
+  /** What a blow lands on: armour plate, stone, or cloth and leather. */
+  private struck(who: number) { const c = this.models[who].info.costume; return c.armor === 'heavy' ? HIT.steel : c.weapon === 'stonefists' ? HIT.stone : 0; }
   private shake(k: number) { this.trauma = Math.min(1, this.trauma + k); }
   /** Punch the picture in for a few frames. */
   private punchIn(k: number) { if (!this.core.reducedMotion) this.snap = Math.max(this.snap, k); }
@@ -346,17 +349,15 @@ export class DuelView implements IDuelView {
   private knock(x: number, y: number) { if (!this.core.reducedMotion) { this.kickX = x; this.kickY = y; } }
   private slowly(seconds: number, k: number) { this.slowT = seconds; this.slowK = k; }
 
-  /** One comic-panel frame behind the fighters, if the last one was long enough ago. */
-  private panel(x: number, y: number, dir: number, who: number) {
+  /** The lamps dip for a moment, if the last time was long enough ago. */
+  private panel() {
     if (this.core.reducedMotion || this.panelWait > 0 || this.koT > 0 || this.crownT > 0 || this.mood.crown > 0.3) return;
     this.panelT = PANEL; this.panelWait = PANEL_GAP;
-    this.fx.aimPanel(x, y, dir, this.power[who]);
   }
   private impactFrame(dt: number) {
     this.panelWait = Math.max(0, this.panelWait - dt);
-    // On Low there is no backdrop, only a dip in the light. Always on screen for at least one drawn frame.
-    this.panelOn = this.panelT > 0 ? (this.core.preset.name === 'low' ? 0.55 : 1) : 0;
-    this.fx.panelK = this.panelOn;
+    this.panelOn = this.panelT > 0 ? 1 : 0;
+    this.fx.dip = this.panelOn;
     this.panelT = Math.max(0, this.panelT - dt);
   }
 
@@ -467,13 +468,13 @@ export class DuelView implements IDuelView {
         const by = fs[e.by], slot = e.projectile ? null : by.move;
         if (slot === 'finisher') break; // drawn by watchFinale
         const big = e.projectile ? e.heavy || e.damage >= 60 : !!slot && BIG_SLOTS.has(slot);
-        this.c1.copy(this.power[e.by]).lerp(this.spark, e.projectile || big ? 0.1 : 0.25);
+        this.c1.copy(this.power[e.by]).lerp(this.spark, e.projectile || big ? 0.35 : 0.8);
         // The blow drives away from whoever threw it, along the path of the strike.
         const dir = Math.sign(fs[1 - e.by].x - by.x) || by.facing, def = e.projectile ? undefined : this.moveOf(e.by, by), tilt = (def && TILT[def.anim]) || 0;
         // Straight through a guard: the 'guardBreak' that comes with it draws the picture.
         if (slot === 'forwardHeavy' && !e.blocked && fs[1 - e.by].state === 'stagger') break;
         const ender = !e.blocked && !!slot && ENDERS.has(slot), counter = !e.blocked && !!e.counter, low = !e.projectile && (e.y < 0.7 || def?.level === 'low');
-        fx.hit(e.x, e.y, dir, tilt, (e.heavy ? HIT.heavy : 0) | (e.blocked ? HIT.blocked : 0) | (big && !e.blocked ? HIT.big : 0) | (ender ? HIT.ender : 0) | (counter ? HIT.counter : 0) | (low && !e.blocked ? HIT.low : 0), this.c1);
+        fx.hit(e.x, e.y, dir, tilt, (e.heavy ? HIT.heavy : 0) | (e.blocked ? HIT.blocked : 0) | (big && !e.blocked ? HIT.big : 0) | (ender ? HIT.ender : 0) | (counter ? HIT.counter : 0) | (low && !e.blocked ? HIT.low : 0) | this.struck(1 - e.by), this.c1);
         this.shake(e.blocked ? (e.heavy ? 0.2 : 0.08) : Math.min(0.7, (e.heavy ? 0.36 : 0.14) + (ender ? 0.12 : 0) + (counter ? 0.12 : 0) + e.damage / 500));
         // The storm vane lets go of its charge: the second bite of the third swing, and the end of the leap.
         if (!e.projectile && this.models[e.by].id === 'thunderhead' && ((slot === 'light3' && by.stateTicks >= (def?.hitTicks?.[1] ?? 99)) || slot === 'special2')) fx.shock(e.by, e.x, e.y, slot === 'special2' ? 1.3 : 1);
@@ -482,7 +483,7 @@ export class DuelView implements IDuelView {
         if (!e.blocked) {
           if (hard) this.punchIn(0.035 + (ender ? 0.02 : 0) + (counter ? 0.025 : 0));
           if (e.heavy) { this.punch = Math.max(this.punch, Math.min(0.06, e.damage / 1500)); if (e.damage >= 70) { this.arena.shake(e.x, 0.6, f); this.arena.cue('blow', e.x, f); } }
-          if (counter || (ender && (e.heavy || by.combo >= 3))) this.panel(e.x, e.y, dir, e.by);
+          if (counter || (ender && (e.heavy || by.combo >= 3))) this.panel();
           if (counter) this.slowly(0.07, 0.35);
         }
         break;
@@ -517,7 +518,7 @@ export class DuelView implements IDuelView {
         fx.wallSlam(e.x + side * 0.35, e.y, side, this.power[1 - e.who]);
         this.arena.bump(side, e.y + 0.9, f); this.arena.shake(e.x * 0.85, 1.2, f);
         this.shake(0.7); this.punch = Math.max(this.punch, 0.08); this.punchIn(0.05); this.knock(side * 0.2, 0);
-        this.panel(e.x + side * 0.35, Math.max(0.5, e.y + 0.9), -side, 1 - e.who);
+        this.panel();
         break;
       }
       case 'groundBounce': if (state.tick - this.landed < 10) break; if (this.thrownDown(e.x, 1 - e.who, state)) break; fx.floorSlam(e.x, this.power[1 - e.who], 1.15); this.arena.shake(e.x, 0.9, f); this.shake(0.6); break;
@@ -537,7 +538,7 @@ export class DuelView implements IDuelView {
       case 'clash': fx.clashStart(e.x, Math.max(1, e.y)); this.shake(0.6); this.punchIn(0.09); this.slowly(0.16, 0.25); this.lastPush = 0; this.arena.shake(e.x, 0.8, f); this.arena.cue('blow', e.x, f); break;
       case 'clashEnd': {
         const w = e.winner, dir = w === 2 ? 0 : Math.sign(fs[1 - w].x - fs[w].x) || fs[w].facing;
-        fx.clashBreak(e.x, Math.max(1, e.y), dir || 1, w); if (w !== 2) { this.forces.dome(w, e.x, 0); this.panel(e.x, Math.max(1, e.y), dir, w); }
+        fx.clashBreak(e.x, Math.max(1, e.y), dir || 1, w); if (w !== 2) { this.forces.dome(w, e.x, 0); this.panel(); }
         this.shake(0.85); this.knock(dir * 0.3, 0.04); this.snap = this.core.reducedMotion ? 0 : -0.08; this.arena.shake(e.x, 1.3, f); this.arena.cue('blow', e.x, f);
         break;
       }
@@ -723,21 +724,29 @@ export class DuelView implements IDuelView {
     for (const g of this.ghosts) g.clear();
   }
 
+  private odd = false;
   private lights() {
-    const t = this.key.target.position, look = this.arena.look, dim = Math.min(1, this.arena.u.uDim.value / (1 - 0.8 * this.fx.hush)); // the finale's hush dims the set, not the two in the spotlight
+    const t = this.key.target.position, look = this.arena.look, dim = Math.min(1, this.arena.u.uDim.value / (1 - 0.8 * this.fx.hush)) * this.arena.key; // the finale's hush dims the set, not the two in the spotlight
     t.set(Math.round(this.camX * 2) / 2, 0, 0);
     this.key.position.copy(t).addScaledVector(this.keyDir, -30);
+    // The two of them stand in a pool of it, wherever they go.
+    const wide = 2.1 + Math.abs(this.heroX[0] - this.heroX[1]) * 0.55; this.arena.u.uPool.value.set((this.heroX[0] + this.heroX[1]) / 2, wide, 2.0, look.pool * dim); this.arena.u.uPoolC.value.copy(this.key.color);
+    if (this.shadows) { // the shadow picture covers what the camera sees of the fight, no more
+      const u = this.arena.u, c = this.key.shadow.camera, w = Math.max(3, Math.min(11, Math.ceil(this.view * this.camera.aspect + 1.5) / 2));
+      if (c.right !== w) { c.left = -w; c.right = w; c.top = Math.max(3.4, w * 0.75); c.bottom = -Math.max(3, w * 0.55); c.updateProjectionMatrix(); u.uShadK.value.y = 0.034 / (2 * w); }
+      // (drawn every other frame: nobody can tell, and it is the dearest part of having a shadow)
+      this.key.shadow.autoUpdate = false; if ((this.odd = !this.odd) || !this.key.shadow.map) this.key.shadow.needsUpdate = true;
+      u.uShad.value = this.key.shadow.map?.depthTexture ?? null; u.uShadM.value = this.key.shadow.matrix;
+    }
     this.back.target.position.set(this.camX, 1, 0);
     this.back.position.set(this.camX, 1, 0).addScaledVector(look.rimDir, -30);
     // The lights on the heroes follow the stage as the fight heats up.
     const h = Math.max(0, Math.min(1, (this.mood.heat - 0.5) / 1.5)), c = this.hues;
     this.back.color.copy(c[0]).lerp(c[1], h); this.rim.color.value.copy(c[2]).lerp(c[3], h);
     this.key.intensity = this.keyK * (0.5 + 0.5 * dim) * (1 + this.gain); this.hemi.intensity = this.hemiK * (0.45 + 0.55 * dim);
-    // Impact frame: the fighters are cut out of the dark by their edges.
-    const p = this.panelOn; this.rim.strength.value = look.edgeStrength * (1 + p * 4); this.back.intensity = this.rimK * (1 + p * 1.6);
-    if (p > 0) this.key.intensity *= 1.25;
+    this.rim.strength.value = look.edgeStrength; this.back.intensity = this.rimK * (0.4 + 0.6 * dim);
     const b = this.fx.best;
-    this.spot.color.copy(b.c); this.spot.position.set(b.x, Math.max(0.6, b.y), b.z + 0.7); this.spot.intensity = Math.min(9, b.k * 1.9);
+    this.spot.color.copy(b.c); this.spot.position.set(b.x, Math.max(0.6, b.y), b.z + 0.7); this.spot.intensity = Math.min(14, b.k * 3);
   }
 
   private snapAll(state: DuelState) {

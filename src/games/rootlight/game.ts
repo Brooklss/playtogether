@@ -100,7 +100,7 @@ export class RootlightGame implements GameInstance {
     net.on('go', (d: Start, from: string) => { if (!net.isHost() && from === net.hostId()) { this.heard = true; this.mate = from; this.mode = 'online'; void this.begin(d); } });
     net.on('map', (d: { open: number; best: Save['best']; burr: string }, from: string) => { if (net.isHost() || from !== net.hostId()) return; this.heard = true; this.mate = from; this.mode = 'online'; this.burrIs = String(d?.burr ?? ''); this.toMenu(); this.menus.map({ save: { ...this.save, open: Math.min(LEVELS.length - 1, Number(d?.open) || 0), best: d?.best ?? {}, at: null }, play: null, crew: this.crew(), swap: null, waitFor: this.nameOf(from) }); });
     net.on('story', (d: { m: number; end: boolean }, from: string) => { if (net.isHost() || from !== net.hostId()) return; this.heard = true; this.toMenu(); this.showStory(Number(d?.m) || 0, !!d?.end, null); });
-    net.on('k', (d: unknown, from: string) => { const b = toBytes(d); if (b && from === this.mate) this.rb?.receive(b, net.ping()); });
+    net.on('k', (d: unknown, from: string) => { const b = toBytes(d); if (b && from === this.mate) this.rb?.receive(b); });
     net.on('resync', (_d: unknown, from: string) => { if (net.isHost() && from === this.mate && this.phase !== 'menu') this.shareState(); });
 
     loading.progress(0.6, 'Lighting the lamps');

@@ -159,7 +159,7 @@ export class Rollback {
     this.send(b.finish());
   }
 
-  receive(bytes: Uint8Array, pingMs: number) {
+  receive(bytes: Uint8Array) {
     if (bytes.byteLength < 24) return;
     const r = new BinReader(bytes);
     if (r.u8() !== (this.epoch & 255)) return;
@@ -167,7 +167,9 @@ export class Rollback {
     if (n > MAX_KEYS || r.remaining < n * 3 + 8 || last > this.frame + RING / 2) return;
     this.acked = Math.max(this.acked, Math.min(ack, this.frame + DELAY));
     this.theirLead = theirLead;
-    const ahead = this.frame - (theirFrame + (pingMs / 2) * 0.06);
+    // The message was on its way for a while. Both of us overrate our lead by that same time, so it cancels out
+    // when the leads are compared. (Subtracting the ping did not: only the guest knows it, so the guest ran ahead.)
+    const ahead = this.frame - theirFrame;
     this.lead += (ahead - this.lead) * 0.12;
     for (let f = last - n; f < last; f++) {
       const k = (r.u16() | (r.u8() << 16)) & KEY_MASK;

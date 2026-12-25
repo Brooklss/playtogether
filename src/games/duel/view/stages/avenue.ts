@@ -1,18 +1,19 @@
 /**
- * Broken Avenue: downtown at dusk after the last fight went through it. Behind
- * the crossing: a skyway torn in two, a street of ruined fronts, blue lights
- * far down the road, and beyond the roofs the Strider, a harbour crane that
- * got up and walked.
- *   calm    smoke and sunset; the Strider passes far away
+ * Broken Avenue: a downtown crossing on the night after the last fight went
+ * through it. One street lamp still burns over the crossing, a car is on fire;
+ * behind them a footbridge torn in two, a street of damaged fronts, the blue
+ * lights of the crews far down the road, and beyond the roofs the Strider, a
+ * harbour crane that got up and walked.
+ *   calm    smoke and drizzled asphalt; the Strider passes far away
  *   tense   fires take hold, more ash in the air, a tower starts to go
  *   climax  the street burns and the Strider comes close, its lamp on the fight
  */
 import * as THREE from 'three';
 import type { RenderCore } from '../../../../platform/render/renderCore';
 import type { ArenaFrame, ArenaLook, Cast, Cue } from '../arena';
-import { BLINK, City, along, haze, markStrip, panels, plumes, type Beacon, type Plumes } from '../scenery';
+import { BLINK, City, haze, markStrip, panels, plumes, type Beacon, type Plumes } from '../scenery';
 import { CELL, rng } from '../sprites';
-import { SetKit, sky, tex, type Bake, type Lamp } from '../stagekit';
+import { SetKit, sky, tex, type Bake, type Lamp, type Paint } from '../stagekit';
 import { Base, BURST, C, EMBER, FAR_DUST, FAR_FIRE, FAR_SPARK, FLAME, GLASS, MIST, P, Parts, SPRAY, between, finish, step01, times } from './base';
 
 const BODY = 0, LEG = 1, BOOM = 9, HOOK = 10, SLAB = 11, VAN = 12, SIGN = 13, PARTS = 14;
@@ -23,15 +24,16 @@ const GAIT = [0, 0.5, 0.75, 0.25];
 
 export class Avenue extends Base {
   look: ArenaLook = {
-    keyDir: new THREE.Vector3(-0.55, -0.6, -0.65), keyColor: '#ffd2a0', keyIntensity: 2.7,
-    sky: '#8a86c8', ground: '#7a3a20', hemiIntensity: 1.0,
-    rimDir: new THREE.Vector3(0.35, -0.3, 0.9), rimColor: '#ff8a3c', rimIntensity: 4,
-    edge: '#ffa25c', edgeStrength: 0.75, background: '#2a1830',
-    env: ['#4a3f78', '#ff9a58', '#2c1a18'], finish: finish({ warmth: 0.08, bloom: 0.6 }), exposure: 1.05, dust: '#a08a78', spark: '#ffc27a',
+    keyDir: new THREE.Vector3(0.95, -1.0, -0.42), keyColor: '#ffdcae', keyIntensity: 5.6,
+    sky: '#8a92a0', ground: '#4c3a2a', hemiIntensity: 0.08,
+    rimDir: new THREE.Vector3(-0.8, -0.35, 0.75), rimColor: '#ff9450', rimIntensity: 10,
+    edge: '#ffd0a0', edgeStrength: 0.05, background: '#0a0908',
+    place: 'hansaplatz', grade: { turn: 0.5, sat: 0.35, sky: '#b8c6dc', ground: '#26221e', contrast: 1.15, max: 60 }, envK: 0.13,
+    finish: finish({ warmth: 0.02 }), exposure: 1.15, pool: 0.8, dust: '#6f665c', spark: '#ffd09a',
     intro: { from: [7, 9, 10], at: [-7, 9, -60] },
   };
   private parts = new Parts(PARTS);
-  private fire = C('#ff7a22'); private fireHot = C('#ffc45c'); private lampC = C('#ffd9a0'); private red = C('#ff3b2a'); private blue = C('#4a8cff'); private water = C('#b8c8e8'); private sunC = C('#ff9a4c'); private dustC = C('#7a5450'); private glass = C('#cfe4ff'); private amber = C('#ffb040');
+  private fire = C('#ff7a22'); private fireHot = C('#ffc45c'); private lampC = C('#ffd9a0'); private red = C('#ff3b2a'); private blue = C('#5a90ff'); private water = C('#8f9aa8'); private dustC = C('#3a3430'); private glass = C('#cfe4ff'); private amber = C('#ffd9a0');
   private flows: Plumes; private paper: ReturnType<Base['drift']>; private embers: ReturnType<Base['drift']>;
   private walk = { x: -26, z: -92, dir: 1, t: 0, look: 0, feet: new Float32Array(16) };
   private slab = { t: 5, y: -1, x: 0, v: 0, r: 0 };
@@ -41,154 +43,173 @@ export class Avenue extends Base {
 
   constructor(core: RenderCore, cast: Cast) {
     super(core, cast);
-    const { bin, u, low } = this;
-    this.fog('#a85e58', 24, 0.0085, '#b04a28'); u.uHot.value.set('#ffb890');
-    this.shed = { y: 5.5, z: -3.5, sparks: 7, dust: C('#8a7568'), spark: C('#ffb050') };
-    this.put(sky(bin, u, { top: '#1c2458', mid: '#6a4684', low: '#ff8f50', cloud: '#6a3a58', cloudK: 0.85, drift: 0.002, hot: ['#1c0a18', '#5c1c24', '#ff5a24', '#3a1418'], sun: { x: 5, y: 17, c: '#ffb060', r: 13 } }));
+    const { bin, u, low } = this, place = this.daylight();
+    this.fog('#16161a', 10, 0.016, '#28160c'); u.uHot.value.set('#ffd8b8');
+    this.shed = { y: 5.5, z: -3.5, sparks: 5, dust: C('#6a6258'), spark: C('#ffb050') };
+    this.put(sky(bin, u, { top: '#050507', mid: '#0d0b0b', low: '#241c18', cloud: '#201d1c', cloudK: 0.95, drift: 0.002, hot: ['#080505', '#1a0f0b', '#6a2c12', '#3a1f14'] }));
 
     // ---- the street, and what is left of the city around it
-    const r = rng(12), tones = ['#3a2c48', '#432f46', '#34304e', '#4a3444', '#2e3050'], tone = () => tones[Math.floor(r() * tones.length)];
-    const city = new City(bin, { windows: ['#ffcf8a', '#ff9d4f', '#ffd9a8'], lit: 0.13, street: '#c0502c', streetH: 7, key: '#ff9a58', keyX: 0, mirror: ['#ff9a5c', '#4a3a74'], cell: 1.35, ruins: true }, 21);
+    const r = rng(12), tones = ['#39332f', '#403732', '#32312f', '#453a32', '#2f3032'], tone = () => tones[Math.floor(r() * tones.length)];
+    const city = new City(bin, { windows: ['#e8b070', '#d89050', '#d8c8a8'], lit: 0.07, street: '#b06a34', streetH: 7, key: '#7a5a44', keyX: 0, mirror: ['#3a2c22', '#14110f'], cell: 1.35, ruins: true }, 21);
     // Left side stands, mostly; the right side was hit hard, so the sky opens there.
-    for (let z = -15, i = 0; z > -62; i++) { const d = 8 + r() * 4, h = 15 + r() * 9 - i; city.tower(-17 - r() * 1.4, z, 12, h, d - 0.5, tone(), { face: (i % 4) as 0, ruin: i % 2 ? 3.5 : 0, tiers: 1, top: i % 2 ? 'none' : 'tank', escape: i % 2 === 0, sign: i === 1 ? '#ff5a3c' : undefined }); z -= d; }
-    for (let z = -15, i = 0; z > -62; i++) { const d = 8 + r() * 4, h = [9, 5.5, 11, 7, 6][i % 5] + r() * 2; city.tower(17.5 + r() * 1.4, z, 12, h, d - 0.5, tone(), { face: ((i + 2) % 4) as 0, ruin: 3 + r() * 2, tiers: 1, sign: i === 2 ? '#6fc4ff' : undefined }); z -= d; }
+    for (let z = -15, i = 0; z > -62; i++) { const d = 8 + r() * 4, h = 15 + r() * 9 - i; city.tower(-17 - r() * 1.4, z, 12, h, d - 0.5, tone(), { face: (i % 4) as 0, ruin: i % 2 ? 3.5 : 0, tiers: 1, top: i % 2 ? 'none' : 'tank', escape: i % 2 === 0 }); z -= d; }
+    for (let z = -15, i = 0; z > -62; i++) { const d = 8 + r() * 4, h = [9, 5.5, 11, 7, 6][i % 5] + r() * 2; city.tower(17.5 + r() * 1.4, z, 12, h, d - 0.5, tone(), { face: ((i + 2) % 4) as 0, ruin: 3 + r() * 2, tiers: 1 }); z -= d; }
     // Farther out: towers with small windows, so the thing that walks between them looks its size.
-    const far = new City(bin, { windows: ['#ffcf8a', '#ff9d4f', '#ffd9a8'], lit: 0.12, street: '#ff7a3c', streetH: 9, key: '#ff9a58', keyX: 0, mirror: ['#ff9a5c', '#5a3a64'], cell: 0.7, ruins: true }, 33);
+    const far = new City(bin, { windows: ['#e8b070', '#d89050', '#d8c8a8'], lit: 0.06, street: '#8a4a20', streetH: 9, key: '#5a463a', keyX: 0, mirror: ['#33261c', '#14110f'], cell: 0.7, ruins: true }, 33);
     const field = (z: number, half: number, step: number, lo: number, hi: number, gap: number) => { for (let x = -half; x < half; x += step * (0.8 + r() * 0.6)) { if (Math.abs(x - 3) < gap) continue; const w = step * (0.5 + r() * 0.35), h = lo + (hi - lo) * Math.pow(r(), 1.6); far.tower(x, z - r() * 8, w, h, w, tone(), { ruin: r() < 0.55 ? 2 + r() * 5 : 0, lit: 0.8 }); } };
     field(-72, 48, 8, 4, 14, 9); if (!low) field(-122, 80, 11, 8, 34, 10); field(-165, 105, 15, 14, 48, 9);
     this.put(city.build(u)); this.put(far.build(u));
 
-    const points: Beacon[] = [{ p: [4.05, 0.55, -2.5], c: '#ffd9a0', s: 3, k: 0.7, mode: BLINK.bad }, { p: [0.75, 4.65, -6.2], c: '#ff3b2a', s: 2, k: 1, mode: BLINK.bad }];
-    for (const s of [-1, 1]) for (const z of [-14, -26, -40, -56]) if (!(s > 0 && z === -26)) points.push({ p: [s * 7.3, 6.35, z], c: '#ffd9a0', s: 2.6, k: 0.8, mode: z === -14 ? BLINK.bad : 0 });
+    const points: Beacon[] = [{ p: [4.05, 0.55, -2.5], c: '#ffd9a0', s: 1.4, k: 0.6, mode: BLINK.bad }, { p: [0.75, 4.65, -6.2], c: '#ff3b2a', s: 0.8, k: 0.9, mode: BLINK.bad }, { p: [-9.0, 6.55, -5.7], c: '#ffd2a0', s: 2.6, k: 0.6 }];
+    for (const s of [-1, 1]) for (const z of [-14, -26, -40, -56]) if (!(s > 0 && z === -26)) points.push({ p: [s * 7.3, 6.35, z], c: '#ffc890', s: 1.6, k: 0.6, mode: z === -14 ? BLINK.bad : 0 });
     // Emergency crews, far down the street.
-    for (const [x, z] of [[-5.4, -46], [-1.2, -52], [5.6, -48], [2.4, -60], [-3.4, -62]]) points.push({ p: [x - 0.5, 1.9, z], c: '#3a7cff', s: 5.5, k: 1.6, mode: BLINK.siren }, { p: [x + 0.6, 1.9, z], c: '#ff3420', s: 5.5, k: 1.6, mode: BLINK.siren }, { p: [x, 0.8, z + 1], c: '#ffe8c0', s: 2, k: 0.8 });
+    for (const [x, z] of [[-5.4, -46], [-1.2, -52], [5.6, -48], [2.4, -60], [-3.4, -62]]) points.push({ p: [x - 0.5, 1.9, z], c: '#4a80ff', s: 2.6, k: 1.1, mode: BLINK.siren }, { p: [x + 0.6, 1.9, z], c: '#ff3420', s: 2.2, k: 0.8, mode: BLINK.siren }, { p: [x, 0.8, z + 1], c: '#ffe8c0', s: 1.1, k: 0.7 });
 
     const lamps: Lamp[] = [
-      { p: [-4.6, 1.6, -4.4], c: '#ff7a22', r: 3.4, k: 3 }, { p: [5.2, 0.7, -2.7], c: '#ffd9a0', r: 1.6, k: 1.6 }, { p: [3.2, 4.0, -6.4], c: '#ff3b2a', r: 1.3, k: 1.4 },
-      { p: [-11.5, 2.4, -5.4], c: '#ffb765', r: 3, k: 1.8 }, { p: [11.8, 2.4, -5.4], c: '#7fd0ff', r: 3, k: 1.3 }, { p: [0, 7, -30], c: '#ff8a44', r: 12, k: 1.2 }, { p: [-7, 2, -15], c: '#ff7a22', r: 4, k: 1.4 },
+      { p: [-8.9, 6.4, -5.6], to: [-1.6, 0, 0.4], cone: 34, c: '#ffd09a', r: 7, k: 2.3, size: 0.3, haze: 0.7 }, { p: [5.2, 0.6, -2.6], c: '#ffd9a0', r: 1.3, k: 0.9, size: 0.1 },
+      { p: [9.4, 5.6, -3.0], to: [3.6, 0, 0.4], cone: 34, c: '#dfe8f4', r: 5.4, k: 1.5, size: 0.3, haze: 0.5 }, { p: [-11.5, 2.2, -5.8], c: '#e8b878', r: 2.0, k: 0.6 },
+      { p: [-4.6, 1.7, -4.4], c: '#fff', r: 3.6, k: 2.2, b: true, size: 0.8 }, { p: [7, 1.4, -13], c: '#fff', r: 4.2, k: 0.9, b: true }, { p: [-7, 3, -24], c: '#fff', r: 9, k: 0.9, b: true }, { p: [9, 3, -21], c: '#fff', r: 7, k: 0.7, b: true },
     ];
-    const bake: Bake = { sky: '#6a7ccc', ground: '#4a3048', amb: 0.6, dir: new THREE.Vector3(-0.35, -0.55, 0.75), key: '#ff9a58', keyK: 0.95, lamps };
-    const k = new SetKit(bin, u, this.low), q = rng(31);
-    // Corner blocks with smashed shop windows, facing the crossing.
+    const bake: Bake = { place, amb: 0.022, dir: this.look.keyDir, key: '#ffd9ac', keyK: 0.03, lamps, haze: 0.25 };
+    const k = new SetKit(bin, u, this.low), q = rng(31), brick = P('#8a6c5c', 'brick'), stone = P('#7d766c', 'concrete'), steel = P('#565a5c', 'steel'), black = P('#191a1b', 'steel'), galv = { ...P('#8c9092', 'metal'), rough: 0.5 }, glassP = P('#0e1112', 'glass'), rust = P('#6a4c3a', 'rust');
+    // Corner blocks with boarded and broken shop windows, facing the crossing.
     for (const s of [-1, 1]) {
       const x = s * 15.2;
-      k.box(P('#6a5058', 'brick'), x, 3.6, -9.3, 10.4, s < 0 ? 9 : 5.2, 5); k.box(P('#8a7670'), x, 3.3, -9.2, 10.8, 0.35, 5.3); if (s < 0) k.box(P('#8a7670'), x, 12.5, -9.2, 10.9, 0.5, 5.4);
-      else for (let i = 0; i < 9; i++) k.box(P('#6a5058', 'brick'), x - 4.8 + i * 1.2, 8.7, -9.3 + (q() - 0.5) * 2, 1.25, q() * 1.9, 2.6);
-      for (let i = 0; i < 4; i++) k.box(P('#75625e'), x - 5 + i * 3.33, 0, -7.1, 0.6, 3.4, 0.6);
-      k.box(P('#1a1216'), x, 0, -8, 10, 3.4, 0.2); k.box(P(s < 0 ? '#ffb765' : '#6fc4ff', 'plain', 0.55, 0.6), x, 0.9, -7.88, 9.6, 1.9, 0.02);
-      for (let i = 0; i < 7; i++) k.box(P('#241a20'), x - 4.4 + q() * 8.8, 0.3, -7.8, 0.3 + q() * 0.9, 0.5 + q() * 1.6, 0.3);
-      for (let i = 0; i < 16; i++) k.add(new THREE.ConeGeometry(0.12 + q() * 0.16, 0.5 + q() * 0.9, 3), P('#a8c0d8', 'plain', 0.35), x - 4.6 + q() * 9.2, q() < 0.6 ? 0.55 : 3.05, -7.4, q() < 0.6 ? 0 : Math.PI, q() * 3, (q() - 0.5) * 0.5);
-      for (let j = 0; j < (s < 0 ? 2 : 1); j++) for (let i = 0; i < 4; i++) { const lit = q() < 0.35; k.box(P('#94807a'), x - 3.9 + i * 2.6, 4.55 + j * 3.6, -6.79, 1.56, 2.26, 0.03); k.box(lit ? P('#ffc27a', 'plain', 1.1) : P('#1c1722', 'plain'), x - 3.9 + i * 2.6, 4.7 + j * 3.6, -6.77, 1.3, 2.0, 0.04); k.box(P('#4a3c40'), x - 3.9 + i * 2.6, 5.68 + j * 3.6, -6.74, 1.3, 0.06, 0.03); k.box(P('#94807a'), x - 3.9 + i * 2.6, 4.5 + j * 3.6, -6.7, 1.6, 0.16, 0.3); }
-      k.box(P(s < 0 ? '#9a2f2c' : '#2c6a78'), x - s * 1.2, 2.95, -6.3, 5, 0.08, 1.7, 0.42, 0, s * 0.1);
-      k.box(P('#6e6468'), s * 13, 0, -5.4, 8, 0.16, 7); // pavement
+      k.box(brick, x, 3.6, -9.3, 10.4, s < 0 ? 9 : 5.2, 5); k.box(stone, x, 3.2, -9.2, 10.7, 0.42, 5.3); k.box(stone, x, 3.62, -6.62, 10.7, 0.08, 0.3); if (s < 0) k.box(stone, x, 12.5, -9.2, 10.9, 0.5, 5.4);
+      else for (let i = 0; i < 12; i++) k.box(brick, x - 4.9 + i * 0.9, 8.7, -9.3 + (q() - 0.5) * 1.4, 0.95, q() * 1.7, 2.8, 0, 0, (q() - 0.5) * 0.12);
+      for (let i = 0; i < 4; i++) { k.box(stone, x - 5 + i * 3.33, 0, -7.0, 0.55, 3.3, 0.6); k.box(P('#4a4641', 'concrete'), x - 5 + i * 3.33, 0, -6.72, 0.65, 0.42, 0.2); }
+      k.box(P('#0a0a0a', 'plain'), x, 0, -9.4, 10, 3.3, 0.1); k.box(P('#3a3632', 'concrete'), x, 0, -8.4, 10, 0.1, 2.2);
+      for (let b = 0; b < 3; b++) { // one bay lit from the back room, one boarded up, one open to the street
+        const X = x - 3.33 + b * 3.33, kind = (b + (s < 0 ? 0 : 1)) % 3; k.box(black, X, 0.42, -7.12, 2.8, 0.1, 0.12); k.box(black, X, 2.9, -7.12, 2.8, 0.1, 0.12); for (const e of [-1.38, 0, 1.38]) k.box(black, X + e, 0.42, -7.12, 0.07, 2.5, 0.12); k.box(stone, X, 0, -7.1, 2.9, 0.42, 0.24);
+        if (kind === 0) { k.box(P('#e8b070', 'plain', 0.34, 0.6), X, 0.5, -9.3, 2.6, 2.2, 0.02); for (let i = 0; i < 4; i++) k.box(P('#1a1614', 'plain'), X - 1.1 + i * 0.7, 0.42, -8.6 + q() * 0.6, 0.4 + q() * 0.3, 0.6 + q() * 1.0, 0.3); k.box(glassP, X - 0.7, 0.52, -7.12, 1.32, 2.36, 0.02); }
+        else if (kind === 1) for (let i = 0; i < 5; i++) k.box(P(i % 2 ? '#7a6248' : '#8a6f50', 'plain'), X + (q() - 0.5) * 0.1, 0.5 + i * 0.48, -7.02, 2.75, 0.4, 0.03, 0, 0, (q() - 0.5) * 0.05);
+        else for (let i = 0; i < 9; i++) k.add(new THREE.ConeGeometry(0.1 + q() * 0.16, 0.3 + q() * 0.8, 3), glassP, X - 1.3 + q() * 2.6, q() < 0.6 ? 0.7 : 2.75, -7.12, q() < 0.6 ? 0 : Math.PI, q() * 3, (q() - 0.5) * 0.4, 1, 1, 0.12);
+      }
+      for (let j = 0; j < (s < 0 ? 2 : 1); j++) for (let i = 0; i < 4; i++) { const X = x - 3.9 + i * 2.6, Y = 4.55 + j * 3.6, lit = q() < 0.25; k.box(stone, X, Y - 0.1, -6.72, 1.7, 0.14, 0.34); k.box(stone, X, Y + 2.15, -6.76, 1.8, 0.24, 0.16); k.box(lit ? P('#e8b070', 'plain', 0.5) : glassP, X, Y + 0.04, -6.79, 1.3, 2.1, 0.03); for (const e of [-0.66, 0, 0.66]) k.box(P('#5c5a54', 'steel'), X + e, Y + 0.04, -6.76, 0.07, 2.1, 0.06); for (const e of [0.04, 1.05, 2.1]) k.box(P('#5c5a54', 'steel'), X, Y + e, -6.76, 1.38, 0.06, 0.06); }
+      k.bar(galv, [s * 10.3, 0.2, -6.72], [s * 10.3, 12, -6.72], 0.055, 8); // a downpipe
+      k.box(P('#6d2b26', 'plain'), x - s * 1.2, 2.86, -6.2, 5, 0.03, 1.5, 0.42, 0, s * 0.05); for (const e of [-2.3, 0, 2.3]) k.bar(black, [x - s * 1.2 + e, 2.6, -6.9], [x - s * 1.2 + e, 2.55, -5.6], 0.015, 4);
+      k.box(P('#77726a', 'concrete'), s * 13, 0, -5.4, 8, 0.15, 7); k.box(P('#8d877d', 'concrete'), s * 9.05, 0, -5.4, 0.18, 0.16, 7); // pavement and kerb
     }
-    // The skyway that used to cross the avenue: one end hangs, the other stands.
-    const deck = P('#7a6660', 'panel'), dark = P('#3a2e34', 'panel');
-    k.at(-9.4, 6.4, -14, 0, 0, -0.16, () => { k.box(deck, 2.2, 0, 0, 8, 0.5, 2.6); k.box(dark, 1.9, 2.2, 0, 7.4, 0.3, 2.6); for (let i = 0; i < 6; i++) { k.box(dark, -1.2 + i * 1.25, 0.5, 1.2, 0.14, 1.8, 0.14, 0, 0, i > 4 ? 0.3 : 0); if (i < 5) k.box(P(i % 2 ? '#ffb060' : '#2a2430', 'plain', i % 2 ? 0.7 : 0.4, 0.8), -0.58 + i * 1.25, 0.6, 1.0, 1.05, 1.5, 0.03); } for (let i = 0; i < 9; i++) k.bar(P('#5a3a30'), [6.1, 0.1 + q() * 0.4, -1 + i * 0.26], [6.7 + q() * 1.2, -0.3 - q() * 1.1, -1 + i * 0.26], 0.03, 4); });
-    k.at(9.2, 5.9, -14, 0, 0, 0.06, () => { k.box(deck, -0.4, 0, 0, 3.4, 0.5, 2.6); for (let i = 0; i < 6; i++) k.bar(P('#5a3a30'), [-2.0, 0.1 + q() * 0.4, -1 + i * 0.4], [-2.6 - q(), -0.2 - q() * 0.8, -1 + i * 0.4], 0.03, 4); });
-    k.box(deck, 1.4, -0.6, -15.4, 7, 0.5, 2.6, 0.1, 0.35, -0.24); k.box(deck, -2.8, 0, -16, 3.4, 0.4, 2.4, 0.3, -0.5, 0.35);
-    // The burning wreck.
-    k.at(-4.7, 0, -4.9, 0, 0.35, 0.05, () => {
-      const body = P('#54464a', 'panel'), black = P('#120e10');
-      k.box(body, 0, 0.35, 0, 4.1, 0.42, 1.75); k.box(body, -0.2, 0.75, 0, 3.3, 0.14, 1.6); k.box(black, -0.1, 0.9, 0, 2.1, 0.5, 1.5, 0, 0, 0.03); k.box(body, -0.1, 1.38, 0, 1.9, 0.08, 1.45, 0, 0, 0.06);
-      for (const x of [-1.05, 0, 0.95]) for (const z of [-0.72, 0.72]) k.bar(body, [x * 1.1, 0.88, z * 1.08], [x * 0.92, 1.42, z], 0.045);
-      k.box(body, 1.75, 0.95, 0.1, 1.2, 0.05, 1.5, 0, 0, 0.75); for (const x of [-1.3, 1.3]) for (const z of [-0.85, 0.85]) { k.cyl(P('#17131a'), x, 0.1, z, 0.36, 0.36, 0.24, 16, Math.PI / 2); k.cyl(P('#8a7a78', 'panel'), x, 0.1, z + Math.sign(z) * 0.02, 0.17, 0.17, 0.24, 8, Math.PI / 2); }
-      k.box(P('#ff6a1c', 'plain', 2.4, 0.4), -0.1, 0.92, 0, 1.9, 0.3, 1.35); k.box(P('#ff9a3c', 'plain', 2, 0.7), 2.02, 0.5, 0, 0.06, 0.12, 1.2);
-    });
+    // The lamp over the crossing that still works, on the left; a tripod work light the crews left, on the right.
+    k.cyl(black, -10.4, 0, -6.0, 0.17, 0.12, 0.9, 12); k.bar(black, [-10.4, 0.8, -6], [-10.4, 6.4, -6], 0.065, 10); k.cable(black, [-10.4, 6.35, -6], [-9.0, 6.7, -5.75], -0.12, 0.045); k.box(black, -8.95, 6.58, -5.7, 0.7, 0.12, 0.3); k.box(P('#ffd9a8', 'plain', 5), -8.93, 6.55, -5.7, 0.5, 0.03, 0.2);
+    k.at(9.7, 0, -3.6, 0, 0, 0, () => { for (let i = 0; i < 3; i++) k.bar(galv, [Math.cos(i * 2.1) * 0.7, 0, Math.sin(i * 2.1) * 0.7], [0, 1.5, 0], 0.022, 6); k.bar(galv, [0, 0.8, 0], [0, 5.4, 0], 0.035, 8); k.box(black, 0, 5.4, 0, 0.9, 0.05, 0.05); for (const e of [-0.32, 0.32]) k.at(e, 5.55, 0.08, 0.7, -0.7, 0, () => { k.box(P('#c08a2a', 'steel'), 0, -0.14, 0, 0.4, 0.28, 0.14); k.box(P('#eef4ff', 'plain', 5), 0, -0.11, 0.075, 0.34, 0.22, 0.01); }); });
+    // The footbridge that used to cross the avenue: one end hangs, the other stands.
+    const deck = P('#76706a', 'concrete');
+    k.at(-9.4, 6.4, -14, 0, 0, -0.16, () => { k.box(deck, 2.2, 0, 0, 8, 0.3, 2.6); for (const z of [-1.2, 1.2]) k.beam(rust, [-1.8, -0.2, z], [6.1, -0.2, z], 0.5); for (let i = 0; i < 12; i++) k.bar(galv, [-1.6 + i * 0.66, 0.3, 1.25], [-1.6 + i * 0.66, 1.4, 1.25], 0.02, 4); for (const y of [0.85, 1.4]) k.bar(galv, [-1.8, y, 1.25], [6.0, y, 1.25], 0.028, 5); for (let i = 0; i < 14; i++) k.cable(rust, [6.1, 0.05 + q() * 0.25, -1.2 + i * 0.18], [6.7 + q() * 1.0, -0.3 - q() * 1.2, -1.2 + i * 0.18], 0.15, 0.012); });
+    k.at(9.2, 5.9, -14, 0, 0, 0.06, () => { k.box(deck, -0.4, 0, 0, 3.4, 0.3, 2.6); for (const z of [-1.2, 1.2]) k.beam(rust, [-2.0, -0.2, z], [1.3, -0.2, z], 0.5); for (let i = 0; i < 10; i++) k.cable(rust, [-2.0, 0.05 + q() * 0.25, -1.2 + i * 0.26], [-2.7 - q(), -0.2 - q() * 0.9, -1.2 + i * 0.26], 0.15, 0.012); });
+    for (const x of [-8.6, 9.6]) k.box(stone, x, 0, -14, 0.8, 5.9, 1.6);
+    k.box(deck, 1.4, -0.6, -15.4, 7, 0.4, 2.6, 0.1, 0.35, -0.24); k.box(deck, -2.8, 0, -16, 3.4, 0.35, 2.4, 0.3, -0.5, 0.35);
+    // Cars: a floorpan, bonnet, cabin and boot with real slopes, wheels in arches.
+    const saloon = (paint: string, burnt: boolean) => {
+      const body: Paint = { ...P(paint, burnt ? 'rust' : 'steel'), rough: burnt ? 0.85 : 0.28 }, trim = P('#121213', 'rubber'), gl = burnt ? P('#050505', 'plain') : glassP;
+      const slab = (pts: [number, number][], z: number, w: number, p: Paint) => { const sh = new THREE.Shape(); pts.forEach(([a, b2], i) => (i ? sh.lineTo(a, b2) : sh.moveTo(a, b2))); const g = new THREE.ExtrudeGeometry(sh, { depth: w - 0.12, bevelEnabled: true, bevelSize: 0.05, bevelThickness: 0.06, bevelSegments: 2, steps: 1, curveSegments: 4 }); k.add(g, p, 0, 0, z - w / 2 + 0.06); };
+      const arch = (x: number): [number, number][] => Array.from({ length: 7 }, (_, i) => { const a2 = Math.PI - i / 6 * Math.PI; return [x + Math.cos(a2) * 0.4, 0.3 + Math.sin(a2) * 0.4]; });
+      slab([[-2.15, 0.3], [-2.2, 0.62], [-2.05, 0.86], [-1.3, 0.93], [0.85, 0.93], [1.95, 0.78], [2.18, 0.6], [2.2, 0.3], ...arch(1.35).reverse(), ...arch(-1.35).reverse()], 0, 1.74, body);
+      slab([[-1.45, 0.9], [-0.95, 1.36], [0.25, 1.38], [0.98, 0.9]], 0, 1.46, body); slab([[-1.3, 0.93], [-0.88, 1.3], [0.2, 1.32], [0.82, 0.93]], 0, 1.56, gl);
+      k.box(body, -0.35, 0.92, 0, 0.09, 0.42, 1.6); k.box(trim, 2.2, 0.36, 0, 0.1, 0.2, 1.6); k.box(trim, -2.2, 0.36, 0, 0.1, 0.2, 1.6); k.box(P('#c8c8c0', 'glass'), 2.1, 0.6, 0.58, 0.14, 0.14, 0.32); k.box(P('#c8c8c0', 'glass'), 2.1, 0.6, -0.58, 0.14, 0.14, 0.32); k.box(P('#6a1410', 'glass'), -2.17, 0.66, 0.6, 0.08, 0.12, 0.3);
+      for (const x of [-1.35, 1.35]) for (const z of [-0.76, 0.76]) { k.cyl(P('#141414', 'rubber'), x, 0.21, z, 0.32, 0.32, 0.2, 20, Math.PI / 2); k.cyl(P(burnt ? '#5a4a40' : '#8a8c8e', 'metal'), x, 0.21, z + Math.sign(z) * 0.012, 0.19, 0.19, 0.2, 10, Math.PI / 2); }
+    };
+    k.at(-4.7, 0, -4.9, 0, 0.35, 0.03, () => { saloon('#5a4438', true); k.box(P('#ff7a28', 'plain', 1.6, 0.4), -0.2, 0.86, 0, 1.4, 0.12, 1.1); });
+    k.at(5.6, 0, -9.6, 0, -0.5, 0, () => saloon('#6c7478', false)); k.at(-8.0, 0, -11.5, 0, 1.3, 0, () => saloon('#59262a', false));
     // The toppled street lamp, still trying; the leaning signal; the hydrant.
-    k.at(5.2, 0, -3.3, 0, 0.25, 0, () => { k.cyl(P('#6a6470'), 4.2, 0, 0, 0.3, 0.24, 0.6, 10); k.bar(P('#7a7480', 'panel'), [4.1, 0.55, 0], [-0.2, 0.42, 0.5], 0.09, 8); k.bar(P('#7a7480', 'panel'), [-0.2, 0.42, 0.5], [-0.9, 0.62, 0.62], 0.07, 8); k.box(P('#4c4854'), -1.15, 0.5, 0.66, 0.6, 0.2, 0.32); k.box(P('#ffe0b0', 'plain', 6, 1), -1.18, 0.44, 0.7, 0.5, 0.08, 0.27); });
-    k.at(2.6, 0, -6.6, 0, 0, 0.2, () => { k.cyl(P('#57525e', 'panel'), 0, 0, 0, 0.12, 0.08, 4.6, 10); k.bar(P('#57525e'), [0, 4.4, 0], [-1.7, 4.5, 0.2], 0.05); });
-    k.at(-7.6, 0, -2.9, 0, 0.4, 0.08, () => { const red = P('#b8392c', 'panel'); k.cyl(red, 0, 0, 0, 0.2, 0.18, 0.65, 12); k.cyl(red, 0, 0.62, 0, 0.23, 0.2, 0.1, 12); k.cyl(red, 0, 0.02, 0, 0.26, 0.26, 0.07, 12); k.bar(red, [-0.32, 0.42, 0], [0.32, 0.42, 0], 0.09, 8); });
-    // The crater where the main broke, slabs pushed up around it, rubble.
-    for (let i = 0; i < 9; i++) { const a = i / 9 * 6.28; k.box(P('#5a545c'), 7.4 + Math.cos(a) * 1.3, -0.1, -5.2 + Math.sin(a) * 0.8, 0.9, 0.18, 0.7, Math.sin(a) * 0.6, a, -Math.cos(a) * 0.6); }
-    for (let i = 0; i < (low ? 26 : 64); i++) { const heap = i % 3, a = q() * 6.28, d = 2.2 + q() * 1.6, x = heap ? (q() - 0.5) * 24 : Math.cos(a) * d + 0.4, z = heap ? -5.6 - q() * 5 : -5 + Math.sin(a) * 0.7, s = 0.12 + q() * q() * (heap ? 0.55 : 0.6), b = q() < 0.3; k.add(new THREE.DodecahedronGeometry(s, 0), P(b ? '#75584e' : '#6c6468', b ? 'brick' : 'concrete'), x, s * 0.35, z, q() * 3, q() * 3, q() * 3, 1.2, 0.6, 1); }
-    for (let i = 0; i < 10; i++) { const x = (q() - 0.5) * 14, z = -7 - q() * 5; k.bar(P('#6a4438'), [x, 0, z], [x + (q() - 0.5) * 1.2, 0.5 + q() * 0.9, z + q() * 0.4], 0.025, 4); }
-    // Cars and a truck down the road, the crews beyond them, lamps, wires.
-    const car = (x: number, z: number, ry: number, c: string, tall = 0, rz = 0) => k.at(x, 0, z, 0, ry, rz, () => { k.box(P(c, 'panel'), 0, 0.3, 0, 4, 0.6 + tall, 1.7); k.box(P('#1c1620', 'panel'), tall ? 1.5 : -0.2, 0.9, 0, tall ? 1 : 2.1, 0.55 + tall * 0.4, 1.72); for (const s of [-1, 1]) k.cyl(P('#120e14'), s * 1.25, 0, 0.75, 0.33, 0.33, 0.24, 10, Math.PI / 2); });
-    car(4.9, -20, 0.5, '#8a7470', 0.8, 0.06); car(-5.2, -24, -0.5, '#6a3a34', 0, 0.04); car(6.4, -31, 0.2, '#4a4a66'); car(-6.3, -36, 1.2, '#5a5048');
-    for (const [x, z] of [[-5.4, -46], [-1.2, -52], [5.6, -48], [2.4, -60], [-3.4, -62]]) car(x, z, 0.3, '#b8b0b0', 0.9);
-    for (const s of [-1, 1]) for (const z of [-14, -26, -40, -56]) { const lean = s > 0 && z === -26 ? 0.5 : 0; k.bar(P('#4a444e'), [s * 9.2, 0, z], [s * (9.2 - lean * 5), 6.2 - lean * 3, z], 0.09); k.bar(P('#4a444e'), [s * (9.2 - lean * 5), 6.2 - lean * 3, z], [s * (7.4 - lean * 6), 6.5 - lean * 5, z], 0.06); }
-    k.cable(P('#1a161c'), [-10, 8.2, -8], [10, 7.4, -8], 1.0, 0.03); k.cable(P('#1a161c'), [-10, 9.4, -20], [10, 9.6, -20], 1.2, 0.03);
+    k.at(5.2, 0, -3.3, 0, 0.25, 0, () => { k.cyl(stone, 4.2, 0, 0, 0.3, 0.24, 0.5, 14); k.bar(black, [4.1, 0.55, 0], [-0.2, 0.42, 0.5], 0.075, 12); k.bar(black, [-0.2, 0.42, 0.5], [-0.9, 0.62, 0.62], 0.05, 10); k.box(black, -1.15, 0.5, 0.66, 0.62, 0.14, 0.3); k.box(P('#ffe0b0', 'plain', 5, 1), -1.18, 0.48, 0.7, 0.46, 0.03, 0.2); });
+    k.at(2.6, 0, -6.6, 0, 0, 0.2, () => { k.cyl(steel, 0, 0, 0, 0.1, 0.07, 4.6, 14); k.cyl(steel, 0, 0, 0, 0.17, 0.15, 0.5, 14); k.bar(steel, [0, 4.4, 0], [-1.7, 4.5, 0.2], 0.04, 8); });
+    k.at(-7.6, 0, -2.9, 0, 0.4, 0.08, () => { const red: Paint = { ...P('#8e2a20', 'steel'), rough: 0.45 }; k.cyl(red, 0, 0, 0, 0.15, 0.135, 0.56, 18); k.cyl(red, 0, 0.03, 0, 0.2, 0.2, 0.05, 18); k.cyl(red, 0, 0.54, 0, 0.17, 0.17, 0.04, 18); k.add(new THREE.SphereGeometry(0.15, 16, 8, 0, 6.3, 0, 1.57), red, 0, 0.58, 0); k.cyl(red, 0, 0.7, 0, 0.035, 0.035, 0.07, 6); k.bar(red, [-0.24, 0.4, 0], [0.24, 0.4, 0], 0.06, 12); k.bar(red, [0, 0.36, 0], [0, 0.36, 0.22], 0.075, 12); });
+    // The crater where the main broke, slabs of road pushed up around it, rubble in heaps with bent rods.
+    const tar = P('#3c3a38', 'asphalt'), chunk = (sz: number, p: Paint, x: number, y: number, z: number) => { const g = new THREE.IcosahedronGeometry(sz, 1), A = g.getAttribute('position'), h = q() * 99; for (let i = 0; i < A.count; i++) { const n = Math.sin(Math.round(A.getX(i) / sz * 9) * 1.7 + Math.round(A.getY(i) / sz * 9) * 3.1 + Math.round(A.getZ(i) / sz * 9) * 5.3 + h) * 0.22 + 0.9; A.setXYZ(i, A.getX(i) * n, A.getY(i) * n, A.getZ(i) * n); } g.computeVertexNormals(); k.add(g, p, x, y, z, q() * 3, q() * 3, q() * 3, 1.25, 0.65, 1); };
+    for (let i = 0; i < 9; i++) { const a = i / 9 * 6.28; k.box(tar, 7.4 + Math.cos(a) * 1.3, -0.1, -5.2 + Math.sin(a) * 0.8, 0.9, 0.18, 0.7, Math.sin(a) * 0.6, a, -Math.cos(a) * 0.6); }
+    for (let i = 0; i < (low ? 40 : 110); i++) { const heap = i % 3, a = q() * 6.28, d = 2.2 + q() * 1.6, x = heap ? (q() - 0.5) * 24 : Math.cos(a) * d + 0.4, z = heap ? -5.6 - q() * 5 : -5.2 + Math.sin(a) * 0.6, sz = 0.06 + q() * q() * (heap ? 0.5 : 0.4); chunk(sz, q() < 0.35 ? brick : stone, x, sz * 0.3, z); }
+    for (let i = 0; i < 12; i++) { const x = (q() - 0.5) * 14, z = -7 - q() * 5; k.cable(rust, [x, 0, z], [x + (q() - 0.5) * 1.4, 0.5 + q() * 0.9, z + q() * 0.4], -0.12, 0.014); }
+    // Traffic cones, a police barrier, cars and a truck down the road, the crews beyond them, lamps, wires.
+    for (const [x, z] of [[-1.6, -6.2], [0.4, -7.0], [6.3, -4.4]] as const) { k.box(P('#1c1c1c', 'rubber'), x, 0, z, 0.36, 0.04, 0.36); k.cyl(P('#c2501c', 'plain'), x, 0.03, z, 0.13, 0.03, 0.62, 16); k.cyl(P('#c8c4b8', 'plain'), x, 0.3, z, 0.088, 0.066, 0.13, 16); }
+    k.at(-1.2, 0, -8.2, 0, 0.12, 0, () => { for (const e of [-1.1, 1.1]) { k.bar(steel, [e, 0, -0.3], [e, 1.0, 0], 0.025, 5); k.bar(steel, [e, 0, 0.3], [e, 1.0, 0], 0.025, 5); } for (let i = 0; i < 8; i++) k.box(P(i % 2 ? '#c8c4b8' : '#a03020', 'plain'), -1.05 + i * 0.3, 0.76, 0.04, 0.3, 0.24, 0.03); });
+    const car = (x: number, z: number, ry: number, c: string, tall = 0, rz = 0) => k.at(x, 0, z, 0, ry, rz, () => { k.box(P(c, 'steel'), 0, 0.3, 0, 4, 0.55 + tall, 1.7); k.box(glassP, tall ? 1.5 : -0.2, 0.85, 0, tall ? 1 : 2.0, 0.5 + tall * 0.4, 1.62); for (const s of [-1, 1]) k.cyl(P('#141414', 'rubber'), s * 1.25, 0, 0.75, 0.33, 0.33, 0.24, 12, Math.PI / 2); });
+    car(4.9, -20, 0.5, '#6a6864', 0.8, 0.06); car(-5.2, -24, -0.5, '#4a3230', 0, 0.04); car(6.4, -31, 0.2, '#3a4048'); car(-6.3, -36, 1.2, '#4a4844');
+    for (const [x, z] of [[-5.4, -46], [-1.2, -52], [5.6, -48], [2.4, -60], [-3.4, -62]]) car(x, z, 0.3, '#8a8a88', 0.9);
+    for (const s of [-1, 1]) for (const z of [-14, -26, -40, -56]) { const lean = s > 0 && z === -26 ? 0.5 : 0; k.bar(black, [s * 9.2, 0, z], [s * (9.2 - lean * 5), 6.2 - lean * 3, z], 0.07); k.bar(black, [s * (9.2 - lean * 5), 6.2 - lean * 3, z], [s * (7.4 - lean * 6), 6.5 - lean * 5, z], 0.045); }
+    k.cable(P('#0e0e0f', 'rubber'), [-10, 8.2, -8], [10, 7.4, -8], 1.0, 0.018); k.cable(P('#0e0e0f', 'rubber'), [-10, 9.4, -20], [10, 9.6, -20], 1.2, 0.02);
     this.put(k.build(bake));
 
     // ---- everything that moves
-    const m = new SetKit(bin, u, this.low), hull = P('#6a4c58', 'panel'), rust = P('#8a5a44', 'panel'), iron = P('#3c2c38', 'panel');
+    const m = new SetKit(bin, u, this.low), hull = P('#5c5a54', 'rust'), iron = P('#2c2b29', 'steel');
     m.now = BODY; // a gantry on its feet: a long beam, a slung cab, stacks, a counterweight, three lamps on one side
     m.box(hull, 0, HIP_Y - 0.4, 0, 15, 1.8, 3.4); m.box(rust, 0, HIP_Y + 1.4, 0, 13, 0.5, 2.2); m.box(iron, -8.4, HIP_Y - 1.6, 0, 3, 3.4, 3.8);
-    m.box(rust, 3.6, HIP_Y - 3.0, 0, 4.2, 2.6, 2.8); m.box(hull, 5.9, HIP_Y - 2.7, 0, 1, 1.7, 2.2); for (let i = 0; i < 3; i++) m.box(P('#ffb040', 'plain', 4.5), 6.45, HIP_Y - 2.5 + i * 0.5, 0.6 - i * 0.5, 0.12, 0.36, 0.5);
-    for (let i = 0; i < 4; i++) m.box(P('#ffb060', 'plain', 1.8), 2.2 + i * 0.75, HIP_Y - 1.6, 1.42, 0.45, 0.5, 0.04);
+    m.box(rust, 3.6, HIP_Y - 3.0, 0, 4.2, 2.6, 2.8); m.box(hull, 5.9, HIP_Y - 2.7, 0, 1, 1.7, 2.2); for (let i = 0; i < 3; i++) m.box(P('#ffe2b0', 'plain', 4.5), 6.45, HIP_Y - 2.5 + i * 0.5, 0.6 - i * 0.5, 0.12, 0.36, 0.5);
+    for (let i = 0; i < 4; i++) m.box(P('#ffd098', 'plain', 1.0), 2.2 + i * 0.75, HIP_Y - 1.6, 1.42, 0.45, 0.5, 0.04);
     for (let i = 0; i < 3; i++) m.cyl(iron, -4.6 + i * 1.5, HIP_Y + 1.8, 0, 0.42, 0.34, 2.2 + i * 0.5, 8);
     for (const s of [-1, 1]) for (let i = 0; i < 7; i++) m.bar(iron, [-7 + i * 2, HIP_Y - 0.4, s * 1.75], [-6 + i * 2, HIP_Y + 1.4, s * 1.75], 0.12, 4);
     m.bar(iron, [2, HIP_Y + 1.6, 0], [2.6, HIP_Y + 6.2, 0], 0.3, 5); m.cyl(rust, -1.5, HIP_Y + 1.9, 0, 1.3, 1.1, 0.8, 10);
     for (let l = 0; l < 4; l++) {
-      m.now = LEG + l * 2; m.box(l % 2 ? hull : rust, 0, -BONE, 0, 0.95, BONE, 1.1); m.cyl(iron, 0, -0.9, 0, 1.05, 1.05, 1.5, 12, Math.PI / 2); m.bar(P('#c8b0a0', 'panel'), [0.75, -1, 0], [0.6, -BONE + 1, 0], 0.17, 6); m.box(iron, 0, -BONE * 0.62, 0, 1.3, 0.8, 1.35);
-      m.now = LEG + l * 2 + 1; m.box(l % 2 ? rust : hull, 0, -BONE + 0.6, 0, 0.7, BONE - 0.6, 0.8); m.cyl(iron, 0, -0.75, 0, 0.85, 0.85, 1.4, 12, Math.PI / 2); m.cyl(iron, 0, -BONE, 0, 1.6, 0.9, 0.9, 10); m.bar(P('#c8b0a0', 'panel'), [-0.6, -0.6, 0], [-0.7, -BONE + 1.4, 0], 0.13, 6);
+      m.now = LEG + l * 2; m.box(l % 2 ? hull : rust, 0, -BONE, 0, 0.95, BONE, 1.1); m.cyl(iron, 0, -0.9, 0, 1.05, 1.05, 1.5, 12, Math.PI / 2); m.bar(P('#8a8a86', 'metal'), [0.75, -1, 0], [0.6, -BONE + 1, 0], 0.17, 6); m.box(iron, 0, -BONE * 0.62, 0, 1.3, 0.8, 1.35);
+      m.now = LEG + l * 2 + 1; m.box(l % 2 ? rust : hull, 0, -BONE + 0.6, 0, 0.7, BONE - 0.6, 0.8); m.cyl(iron, 0, -0.75, 0, 0.85, 0.85, 1.4, 12, Math.PI / 2); m.cyl(iron, 0, -BONE, 0, 1.6, 0.9, 0.9, 10); m.bar(P('#8a8a86', 'metal'), [-0.6, -0.6, 0], [-0.7, -BONE + 1.4, 0], 0.13, 6);
     }
     m.now = BOOM; for (const [a, b] of [[0.5, 0.5], [0.5, -0.5], [-0.5, 0]]) m.bar(rust, [0, a, b], [13, a * 0.3, b * 0.3], 0.16, 4); for (let i = 0; i < 9; i++) { const w = 0.5 * (1 - i / 9 * 0.7), v = 0.5 * (1 - (i + 1) / 9 * 0.7); m.bar(iron, [i * 1.44, w, w], [(i + 1) * 1.44, -v, 0], 0.08, 3); m.bar(iron, [i * 1.44, -w, 0], [(i + 1) * 1.44, v, v], 0.08, 3); } m.cyl(iron, 0, -0.8, 0, 0.9, 0.9, 1.6, 10);
     m.now = HOOK; m.bar(iron, [0, 0, 0], [0, -5.4, 0], 0.07, 4); m.box(rust, 0, -6.4, 0, 1.3, 1, 1); for (const s of [-1, 1]) { m.bar(iron, [s * 0.5, -6.2, 0], [s * 1.3, -7.4, 0], 0.22, 5); m.bar(iron, [s * 1.3, -7.4, 0], [s * 0.3, -8.5, 0], 0.18, 5); }
-    m.now = SLAB; m.box(P('#5c4448', 'panel'), 0, -1, 0, 3.4, 2.2, 0.7); m.box(P('#241a20'), -0.7, -0.6, 0.36, 0.8, 1, 0.04); m.box(P('#241a20'), 0.8, -0.6, 0.36, 0.8, 1, 0.04);
-    m.now = VAN; m.box(P('#c8c0c0', 'panel'), 0, 0.5, 0, 5, 2, 2); m.box(P('#c03a2c', 'plain', 0.5), 0, 1.1, 1.01, 5, 0.3, 0.02); m.box(P('#20202c', 'panel'), 1.9, 1.5, 0, 1.22, 0.8, 2.03); for (const s of [-1, 1]) m.cyl(P('#120e14'), s * 1.6, 0.06, 0.9, 0.42, 0.42, 0.3, 12, Math.PI / 2); m.box(P('#ffe8c0', 'plain', 5), 2.52, 0.8, 0.5, 0.06, 0.25, 0.4);
-    m.now = SIGN; m.box(P('#c89a2c', 'panel'), 0, -1.15, 0, 0.42, 1.15, 0.3); m.box(P('#ff3b2a', 'plain', 5, 1), 0, -0.35, 0.16, 0.24, 0.24, 0.03); m.box(P('#3a2c10'), 0, -0.69, 0.16, 0.24, 0.24, 0.03); m.box(P('#10301c'), 0, -1.03, 0.16, 0.24, 0.24, 0.03);
-    this.put(m.build({ ...bake, lamps: [{ p: [6, HIP_Y - 3, 3], c: '#ffb040', r: 3, k: 0.8 }], free: true, amb: 0.5, key: '#ffb070', keyK: 1.3, dir: new THREE.Vector3(-0.3, -0.4, 0.4) }, undefined, this.parts.m));
+    m.now = SLAB; m.box(P('#5c564e', 'concrete'), 0, -1, 0, 3.4, 2.2, 0.7); m.box(P('#141210'), -0.7, -0.6, 0.36, 0.8, 1, 0.04); m.box(P('#141210'), 0.8, -0.6, 0.36, 0.8, 1, 0.04);
+    m.now = VAN; m.box(P('#a8a8a4', 'steel'), 0, 0.5, 0, 5, 2, 2); m.box(P('#8a2a20', 'plain'), 0, 1.1, 1.01, 5, 0.3, 0.02); m.box(P('#0e1112', 'glass'), 1.9, 1.5, 0, 1.22, 0.8, 2.03); for (const s of [-1, 1]) m.cyl(P('#120e14'), s * 1.6, 0.06, 0.9, 0.42, 0.42, 0.3, 12, Math.PI / 2); m.box(P('#ffe8c0', 'plain', 5), 2.52, 0.8, 0.5, 0.06, 0.25, 0.4);
+    m.now = SIGN; m.box(P('#8a6a24', 'steel'), 0, -1.12, 0, 0.36, 1.1, 0.24); for (const [y, c, g] of [[-0.24, '#ff3b2a', 4], [-0.57, '#1c1408', 0], [-0.9, '#0a140e', 0]] as const) { m.cyl(P(c, 'plain', g, g ? 1 : 0), 0, y - 0.01, 0.12, 0.105, 0.105, 0.02, 18, Math.PI / 2); m.add(new THREE.CylinderGeometry(0.13, 0.13, 0.17, 14, 1, true, 1.57, 3.14).rotateX(Math.PI / 2), P('#141414', 'steel'), 0, y, 0.2, 0, 0, 1.57); }
+    this.put(m.build({ ...bake, occ: undefined, lamps: [{ p: [6, HIP_Y - 3, 3], c: '#ffd9a0', r: 3, k: 0.8 }], free: true, amb: 0.16, key: '#c89468', keyK: 0.35, dir: new THREE.Vector3(-0.3, 0.6, -0.4) }, undefined, this.parts.m));
 
     // ---- a cracked advertising screen that will not die
     this.put(panels(bin, u, [{ p: [11.4, 6.5, -6.72], w: 3.6, h: 2.5, mode: 0, seed: 0 }], BROKEN, { uMarks: { value: markStrip(bin, cast.marks) }, uShow: this.screen }, false, 'uniform sampler2D uMarks; uniform vec4 uShow;'));
 
     // Smoke columns between the ruins, fires that grow, water from the broken main.
-    const black = '#150f14', warm = '#5a3034';
+    const soot = '#0c0a09', warm = '#2c1c14';
     this.flows = this.put(plumes(bin, u, [
-      { p: [-26, 5, -76], w: 20, h: 42, foot: 0.22, lo: '#4a2420', hi: '#2a1a24', a: 0.9, v: 3.2, lean: 9 }, { p: [24, 5, -70], w: 15, h: 34, foot: 0.2, lo: '#6a2c1c', hi: '#2c1a22', a: 0.9, v: 3, lean: 8 },
-      { p: [-4.8, 1.2, -5.4], w: 3.4, h: 6.5, foot: 0.3, lo: warm, hi: black, a: 0.75, v: 2.2, lean: 1.2 }, { p: [9.5, 4.5, -29], w: 6, h: 13, foot: 0.3, lo: warm, hi: '#241820', a: 0.85, v: 2.4, lean: 3 },
+      { p: [-26, 5, -76], w: 20, h: 42, foot: 0.22, lo: '#33201a', hi: '#14110f', a: 0.85, v: 3.2, lean: 9 }, { p: [24, 5, -70], w: 15, h: 34, foot: 0.2, lo: '#3c2016', hi: '#15110f', a: 0.85, v: 3, lean: 8 },
+      { p: [-4.8, 1.2, -5.4], w: 3.4, h: 6.5, foot: 0.3, lo: warm, hi: soot, a: 0.6, v: 2.2, lean: 1.2 }, { p: [9.5, 4.5, -29], w: 6, h: 13, foot: 0.3, lo: warm, hi: '#14100e', a: 0.8, v: 2.4, lean: 3 },
       { p: [-11.5, 0, -26], w: 5, h: 7, foot: 0.5, lo: '#ffa030', hi: '#c02808', a: 0.9, v: 5, light: 1 }, { p: [11, 0, -21], w: 6, h: 6.5, foot: 0.5, lo: '#ffa030', hi: '#c02808', a: 0.9, v: 5, light: 1 },
       { p: [-3, 0, -34], w: 8, h: 5, foot: 0.6, lo: '#ff9828', hi: '#b02408', a: 0.9, v: 4, light: 1 }, { p: [6.5, 0, -12.5], w: 4, h: 3.6, foot: 0.6, lo: '#ffb040', hi: '#d03008', a: 0.9, v: 4, light: 1 },
-      { p: [7.4, 0, -5.2], w: 1.5, h: 4.6, foot: 0.25, lo: '#cfdcf4', hi: '#8f9cc0', a: 0.42, v: 7, light: 0.35 },
+      { p: [7.4, 0, -5.2], w: 1.5, h: 4.6, foot: 0.25, lo: '#6a7078', hi: '#4a4e54', a: 0.4, v: 7, light: 0.1 },
     ]));
-    if (!low) this.put(haze(bin, u, [{ y: 0, z: -130, w: 270, h: 24, c: '#ff8a50', a: 0.6, v: 0.002 }, { y: 0, z: -66, w: 140, h: 9, c: '#d87058', a: 0.55, v: 0.004 }, { y: 0, z: -22, w: 60, h: 3.4, c: '#a86058', a: 0.45, v: 0.008 }]));
+    if (!low) this.put(haze(bin, u, [{ y: 0, z: -130, w: 270, h: 24, c: '#4a2e1c', a: 0.6, v: 0.002 }, { y: 0, z: -66, w: 140, h: 9, c: '#33241a', a: 0.55, v: 0.004 }, { y: 0, z: -22, w: 60, h: 3.4, c: '#2a211b', a: 0.45, v: 0.008 }]));
     this.lights(points);
 
+    // Both ends: concrete road blocks, one behind the other, with a wrecked bus shelter and lamps on them.
     this.barriers(bake, (b, side) => {
-      for (let i = 0; i < 5; i++) b.at(0, 0, -5.2 + i * 2.1, 0, (i % 2 ? 0.08 : -0.06), 0, () => { b.box(P('#9a9298'), 0, 0, 0, 0.62, 0.3, 2); b.box(P('#a8a0a4'), 0, 0.3, 0, 0.34, 0.62, 2); b.box(i % 2 ? P('#e8842c') : P('#e8e0d8'), -side * 0.175, 0.5, 0, 0.02, 0.24, 1.9); });
-      b.box(P('#4a4650', 'panel'), side * 0.7, 0, -2, 0.5, 2.2, 7, 0, 0, side * -0.1);
-      for (const z of [-3.1, 1.1]) { b.bar(P('#e8842c'), [0, 0.9, z], [0, 1.35, z], 0.03); b.box(P('#ff9a2c', 'plain', 5, 0.8), 0, 1.35, z, 0.2, 0.2, 0.1); }
+      const jersey = (p: Paint, z: number, t: number) => { const sh = new THREE.Shape(); ([[-0.3, 0], [-0.3, 0.12], [-0.18, 0.34], [-0.1, 0.84], [0.1, 0.84], [0.18, 0.34], [0.3, 0.12], [0.3, 0]] as const).forEach(([a, h], i) => (i ? sh.lineTo(a, h) : sh.moveTo(a, h))); b.add(new THREE.ExtrudeGeometry(sh, { depth: 2, bevelEnabled: false, steps: 3 }), p, 0, 0, z - 1, 0, t, 0); };
+      for (let i = 0; i < 5; i++) { jersey(P('#8f8a80', 'concrete'), -5.2 + i * 2.1, i % 2 ? 0.05 : -0.04); b.box(P(i % 2 ? '#a8501e' : '#b8b2a4', 'plain'), -side * 0.135, 0.5, -5.2 + i * 2.1, 0.012, 0.2, 1.9, 0, 0, side * -0.16); }
+      for (const z of [-3.1, 1.1]) { b.box(black, 0, 0.84, z, 0.16, 0.12, 0.16); b.cyl(P('#ff9a2c', 'plain', 3, 0.8), 0, 0.96, z, 0.07, 0.07, 0.12, 12); }
     });
 
-    const road = tex(bin, 1024, 1024, (g, w, h) => {
-      const q2 = rng(9); g.fillStyle = '#58545c'; g.fillRect(0, 0, w, h);
-      for (let i = 0; i < 22000; i++) { const v = 40 + q2() * 90; g.fillStyle = `rgba(${v},${v},${v + 6},.35)`; g.fillRect(q2() * w, q2() * h, 1 + q2() * 3, 1 + q2() * 3); }
-      for (let i = 0; i < 14; i++) { g.fillStyle = `rgba(20,18,24,${0.12 + q2() * 0.2})`; g.beginPath(); g.ellipse(q2() * w, q2() * h, 40 + q2() * 120, 30 + q2() * 60, q2() * 3, 0, 7); g.fill(); }
-      g.fillStyle = 'rgba(216,206,196,.62)'; for (let i = 0; i < 8; i++) g.fillRect(i * w / 8 + 22, h * 0.08, 68, h * 0.26); // crossing stripes, worn
-      g.globalCompositeOperation = 'source-atop'; for (let i = 0; i < 1500; i++) { g.fillStyle = 'rgba(80,76,84,.6)'; g.fillRect(q2() * w, h * 0.06 + q2() * h * 0.3, 2 + q2() * 12, 2 + q2() * 6); }
-      g.globalCompositeOperation = 'source-over'; g.lineCap = 'round';
-      for (let i = 0; i < 26; i++) { let x = q2() * w, y = q2() * h, a = q2() * 6.28; for (let j = 0; j < 22; j++) { a += (q2() - 0.5) * 1.1; const nx = x + Math.cos(a) * 20, ny = y + Math.sin(a) * 20; g.strokeStyle = 'rgba(12,10,14,.9)'; g.lineWidth = 5 - j * 0.18; g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke(); x = nx; y = ny; } }
-    });
-    this.ground({ map: road, tile: [10, 10], tint: '#b4bcd4', gloss: 0.1, puddles: 0.6, rough: 0.12, sheen: '#6a3c3c', zFar: -130, mirrors: [
-      { p: [3, 11, -120], c: '#ff9a4c', r: 10, k: 0.9 }, { p: [-4.7, 1.3, -4.6], c: '#ff7a22', r: 0.9, k: 2.4 }, { p: [4.0, 0.6, -2.6], c: '#ffe0b0', r: 0.35, k: 2 }, { p: [1.0, 4.2, -6.4], c: '#ff3b2a', r: 0.3, k: 2 }, { p: [-15, 2, -7.8], c: '#ffb765', r: 2, k: 0.8 }, { p: [15, 2, -7.8], c: '#6fc4ff', r: 2, k: 0.7 },
+    const lines = tex(bin, 1024, 512, (g, W, H) => { // what is painted on the road, and what has been spilled on it
+      const q2 = rng(9); g.clearRect(0, 0, W, H);
+      g.fillStyle = 'rgba(176,172,160,.8)'; for (let i = 0; i < 13; i++) g.fillRect(i * W / 13 + 14, H * 0.1, 44, H * 0.4); g.fillRect(0, H * 0.62, W, 16);
+      g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 3600; i++) { g.fillStyle = `rgba(0,0,0,${q2() * 0.8})`; g.fillRect(q2() * W, H * 0.08 + q2() * H * 0.6, 1 + q2() * 11, 1 + q2() * 6); }
+      g.globalCompositeOperation = 'source-over';
+      for (let i = 0; i < 16; i++) { const x = q2() * W, y = q2() * H, R = 20 + q2() * 70, gr = g.createRadialGradient(x, y, 0, x, y, R); gr.addColorStop(0, 'rgba(8,7,6,.7)'); gr.addColorStop(1, 'rgba(8,7,6,0)'); g.fillStyle = gr; g.fillRect(x - R, y - R, 2 * R, 2 * R); }
+      g.lineCap = 'round'; for (const [x, y, a] of [[300, 300, 0.2], [420, 330, 0.25], [700, 200, -0.3]] as const) for (let k2 = 0; k2 < 2; k2++) { g.strokeStyle = 'rgba(6,6,6,.5)'; g.lineWidth = 9; g.beginPath(); g.moveTo(x, y + k2 * 52); g.quadraticCurveTo(x + 160, y + k2 * 52 + a * 200, x + 330, y + k2 * 52 + a * 520); g.stroke(); }
+      for (let i = 0; i < 16; i++) { let x = q2() * W, y = q2() * H, a = q2() * 6.28; for (let j2 = 0; j2 < 26; j2++) { a += (q2() - 0.5) * 1.1; const nx = x + Math.cos(a) * 14, ny = y + Math.sin(a) * 10; g.strokeStyle = 'rgba(5,5,5,.85)'; g.lineWidth = 3.4 - j2 * 0.1; g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke(); x = nx; y = ny; } }
+    }, false);
+    this.ground({ surf: 'worn_asphalt', size: 2.2, tint: '#3e3e3f', rough: 0.9, sheen: 0.8, wet: 0.5, puddles: 0.8, print: { map: lines, w: 22, d: 11, x: 0, z: -1.6, rough: 0.8 }, zFar: -130, open: true, mirrors: [
+      { p: [-8.93, 6.5, -5.7], c: '#ffcf98', r: 0.24, k: 260 }, { p: [-4.7, 1.2, -4.6], c: '#ff8a3c', r: 0.7, k: 7 }, { p: [9.7, 5.55, -3.5], c: '#e4ecf8', r: 0.2, k: 260 }, { p: [4.0, 0.55, -2.6], c: '#ffe0b0', r: 0.12, k: 120, b: 2 }, { p: [1.0, 4.2, -6.4], c: '#ff3b2a', r: 0.1, k: 160, b: 2 }, { p: [3, 9, -120], c: '#a85a28', r: 9, k: 0.3 },
     ] }, bake);
-    this.embers = this.drift({ n: 190, c: '#ff8a30', k: 4, box: [-11, 0, -7, 11, 7, 3], v: [0.7, 0.9, 0.1], swirl: 0.3, size: 0.05 });
-    this.paper = this.drift({ n: 90, c: '#fff', k: 0.75, box: [-13, 0, -9, 13, 7, 2], v: [1.8, -0.25, 0.1], swirl: 0.5, size: 0.2, flakes: ['#3a3236', '#8a7a74', '#c8b8a4'] });
+    this.embers = this.drift({ n: 150, c: '#ff8a30', k: 4, box: [-11, 0, -7, 11, 7, 3], v: [0.7, 0.9, 0.1], swirl: 0.3, size: 0.022 });
+    this.paper = this.drift({ n: 90, c: '#fff', k: 0.4, box: [-13, 0, -9, 13, 7, 2], v: [1.8, -0.25, 0.1], swirl: 0.5, size: 0.09, flakes: ['#1c1a18', '#5a544c', '#8a8070'] });
 
-    this.foreground([...along([{ cell: 1, y: -1.05, w: 0.75, h: 2.1, rate: 1.6 }, { cell: 2, y: -1.1, w: 0.9, h: 1.2, rate: 1.7 }], 1.9), ...along([{ cell: 0, y: -1.1, w: 1.5, h: 0.42, rate: 1.9, edge: 'low' }, { cell: 2, y: -1.12, w: 1.3, h: 0.42, rate: 1.9, edge: 'low' }], 2.8), { cell: 3, x: -1.8, y: 0.3, w: 1.2, h: 0.85, rate: 1.4, edge: 'top', sway: 1.3 }, { cell: 3, x: 2, y: 0.3, w: 1.2, h: 0.85, rate: 1.4, edge: 'top', sway: 1.3, flip: true }], '#ff9a5c', FORE);
   }
 
   protected live(f: ArenaFrame) {
     const { glow, soft, dim, time: t, dt, mood } = f, worse = step01(0.3, 1.9, mood.heat), P2 = this.parts, m = this.low ? 0.45 : 1;
     const fl = 0.8 + 0.2 * Math.sin(t * 13) * Math.sin(t * 7.3), bad = Math.sin(t * 23) * Math.sin(t * 5.1) > -0.25 && Math.sin(t * 1.3) > -0.7 ? 1 : 0.08;
     this.u.uPulse.value = bad;
+    // Everything that burns lights the street: it grows with the fight, and never holds still.
+    this.u.uLampB.value.copy(this.fire).lerp(this.fireHot, 0.25).multiplyScalar(fl * (0.16 + 0.42 * worse) * (1 - 0.6 * mood.hush)); this.u.uMain.value = 1 - 0.25 * worse; this.key = 1 - 0.1 * worse;
     const on = this.flows.on, gust = 0.8 + 0.2 * Math.sin(t * 0.9);
     on[4] = 0.35 + 0.65 * worse; on[5] = 0.12 + 0.88 * worse; on[6] = worse * gust; on[7] = step01(0.8, 1.9, mood.heat) * gust; on[8] = 0.75 + 0.25 * Math.sin(t * 2.7) * Math.sin(t * 1.1);
     this.embers.amount = 0.35 + 0.65 * worse; this.paper.amount = 0.45 + 0.55 * worse; this.paper.v.x = 1.8 + 3 * worse; this.embers.v.x = 0.7 + 1.6 * worse;
     // Fire on the wreck.
-    if (dim > 0.5) { glow.emit(FLAME, -4.9, 1.1, -4.8, times((22 + 14 * worse) * m, dt), this.fire); glow.emit(FLAME, -4.7, 1.3, -4.7, times(12 * m, dt), this.fireHot, Math.PI / 2, 0.6); glow.emit(EMBER, -4.8, 1.8, -4.7, times(9 * m, dt), this.fire); }
+    if (dim > 0.5) { glow.emit(FLAME, -4.9, 1.1, -4.8, times((22 + 14 * worse) * m, dt), this.fire, 0); glow.emit(FLAME, -4.7, 1.3, -4.7, times(12 * m, dt), this.fireHot, 0, 0.6); glow.emit(EMBER, -4.8, 1.8, -4.7, times(9 * m, dt), this.fire); }
     // The hydrant arcs over the pavement; the main throws a fountain.
     glow.emit(SPRAY, -7.5, 0.7, -2.9, times(60 * m, dt), this.water, 0.35); glow.emit(SPRAY, 7.4, 0.3, -5, times(46 * m, dt), this.water, 1.9); soft.emit(MIST, -5.2, 0.2, -2.9, times(4 * m, dt), this.water); soft.emit(MIST, 7.4, 0.4, -4.6, times(5 * m, dt), this.water);
-    glow.put(CELL.dot, -4.8, 1.5, -4.4, 7.5 * fl, 6 * fl, 0, this.fire, 0.42 * dim); if (worse > 0.02) { glow.put(CELL.dot, 9, 2, -20, 18, 11, 0, this.fire, 0.3 * worse * fl * dim); glow.put(CELL.dot, -9, 3, -25, 20, 14, 0, this.fire, 0.35 * worse * fl * dim); }
-    glow.put(CELL.dot, 4, 13, -150, 110, 70, 0, this.sunC, 0.32 * dim);
+    glow.put(CELL.dot, -4.8, 1.5, -4.4, 4.5 * fl, 3.6 * fl, 0, this.fire, 0.2 * dim); if (worse > 0.02) { glow.put(CELL.dot, 9, 2, -20, 14, 9, 0, this.fire, 0.12 * worse * fl * dim); glow.put(CELL.dot, -9, 3, -25, 16, 11, 0, this.fire, 0.14 * worse * fl * dim); }
     if (bad < 0.5 && Math.random() < dt * 9) glow.emit(BURST, 4.05, 0.5, -2.5, 7, this.lampC, Math.PI / 2, 0.45);
     // The signal hangs from one wire.
     this.swingV += (-this.swing * 18 - this.swingV * 0.9 + Math.sin(t * 1.1) * 0.7 * (1 + worse)) * dt; this.swing += this.swingV * dt;
     P2.set(SIGN, 0.75, 4.95, -6.2, 0, 0, this.swing - 0.1);
     this.screen.value.set(mood.crown > 0.2 ? 1 + mood.crownWho : 0, bad, worse, 0);
 
+    this.beams.add(-8.93, 6.5, -5.7, 0.2, -1.6, 0, 0.4, 2.6, this.amber, 0.11 * dim, 1.1); this.beams.add(9.6, 5.5, -3.5, 0.2, 3.6, 0, 0.4, 2.0, this.glass, 0.08 * dim, 1.1);
     this.falling(f, worse);
     this.crews(f);
     this.stride(f, worse);
@@ -210,7 +231,7 @@ export class Avenue extends Base {
     const v = this.van, { glow, dt, dim, time: t } = f;
     if (Math.abs(v.x) > 30) { this.parts.hide(VAN); if ((v.t -= dt) < 0) { v.dir = Math.random() < 0.5 ? 1 : -1; v.x = -v.dir * 29; v.t = between(9, 18); } return; }
     v.x += v.dir * dt * 13; this.parts.set(VAN, v.x, 0.04 * Math.abs(Math.sin(t * 9)), -29.5, 0, v.dir > 0 ? 0 : Math.PI, 0);
-    const s = Math.sin(t * 16) > 0; glow.put(CELL.flare, v.x + (s ? -0.7 : 0.7), 2.75, -28.8, 9, 6, 0, s ? this.blue : this.red, 0.5 + 0.5 * dim, 3); glow.put(CELL.dot, v.x, 1.6, -29, 13, 7, 0, s ? this.blue : this.red, 0.4 * dim); this.beams.add(v.x + v.dir * 2.6, 1, -28.6, 0.2, v.x + v.dir * 12, 0.4, -27, 1.6, this.lampC, 0.35 * dim, 1);
+    const s = Math.sin(t * 16) > 0; glow.put(CELL.dot, v.x + (s ? -0.7 : 0.7), 2.75, -28.8, 2.6, 2.6, 0, s ? this.blue : this.red, 0.5 + 0.5 * dim, 2.4); glow.put(CELL.dot, v.x, 1.6, -29, 9, 5, 0, s ? this.blue : this.red, 0.12 * dim); this.beams.add(v.x + v.dir * 2.6, 1, -28.6, 0.2, v.x + v.dir * 12, 0.4, -27, 1.6, this.lampC, 0.14 * dim, 1);
   }
 
   /** The Strider walks: feet stay where they are planted, knees follow, every footfall is felt. */
@@ -238,8 +259,8 @@ export class Avenue extends Base {
     // Its lamps: they turn to the fight when it gets close, or when somebody calls down a Crown Art.
     w.look += ((worse > 0.7 || mood.crown > 0.3 || Math.sin(t * 0.13) > 0.75 ? 1 : 0) - w.look) * Math.min(1, dt * 0.9);
     const ex = w.x + 6.6 * cs, ey = HIP_Y - 2 + y, L = w.look;
-    this.beams.add(ex, ey, w.z + 1, 0.5, ex + (cs * 34) * (1 - L) + (mood.crownX * mood.crown * 2 - ex) * L, 4 * (1 - L), (w.z + 10) * (1 - L) - 12 * L, 4, this.amber, 0.45 * (0.4 + 0.6 * dim), 0.7);
-    glow.put(CELL.flare, ex, ey, w.z + 2.4, 12 + 8 * L, 7 + 4 * L, 0, this.amber, 0.8, 2.2); if (Math.sin(t * 3) > 0.7) glow.put(CELL.dot, w.x + 2.6 * cs, HIP_Y + 6.4 + y, w.z, 3, 3, 0, this.red, 1, 3);
+    this.beams.add(ex, ey, w.z + 1, 0.5, ex + (cs * 34) * (1 - L) + (mood.crownX * mood.crown * 2 - ex) * L, 4 * (1 - L), (w.z + 10) * (1 - L) - 12 * L, 4, this.amber, 0.15 * (0.4 + 0.6 * dim), 0.9);
+    glow.put(CELL.dot, ex, ey, w.z + 2.4, 5 + 5 * L, 4.4 + 4.5 * L, 0, this.amber, 0.6, 2); if (Math.sin(t * 3) > 0.7) glow.put(CELL.dot, w.x + 2.6 * cs, HIP_Y + 6.4 + y, w.z, 1.6, 1.6, 0, this.red, 1, 2.5);
     if (!this.low) for (let i = 0; i < 3; i++) soft.emit(FAR_DUST, w.x + (-4.6 + i * 1.5) * cs, HIP_Y + 4.4 + y, w.z, times(0.8, dt), SOOT, 1.57, 0.45);
   }
 
@@ -252,27 +273,12 @@ export class Avenue extends Base {
   bump(side: number, y: number, f: ArenaFrame) { super.bump(side, y, f); this.swingV += side * 8; f.glow.emit(GLASS, side * 10.5, 2.6, -5.6, this.low ? 12 : 30, this.glass, side < 0 ? 0.4 : 2.7, 1.1); }
   play(i: number) { if (i === 0) { this.walk.x = -6; this.walk.dir = 1; } else if (i === 1) this.slab.t = 0; else if (i === 2) { this.van.x = 99; this.van.t = 0; } }
 }
-const SOOT = C('#2a1c24');
+const SOOT = C('#171412');
 
-/** An advertisement with half its rows gone: rolling bands, blocks of noise, somebody's mark during an art. */
+/** An advertising panel with half its rows gone: a washed-out picture, dead cells, somebody's mark during an art. */
 const BROKEN = /* glsl */ `
-  float t = uTime, row = floor(q.y * 14.0), dead = step(0.72, hash1(row * 3.1 + floor(t * 0.7))); q.x += (hash1(row + floor(t * 11.0)) - 0.5) * 0.25 * step(0.8, hash1(row * 1.3 + floor(t * 5.0)));
-  vec3 c = mix(vec3(0.1, 0.02, 0.05), vec3(0.9, 0.25, 0.1), smoothstep(-1.0, 1.0, q.y)); float d = length(q * vec2(0.8, 1.0));
-  c = mix(c, vec3(1.0, 0.8, 0.4), ring(d - 0.5, 0.05) + fill(d - 0.28)); c = mix(c, vec3(0.1, 0.5, 0.6), fill(abs(q.y + 0.55 + 0.12 * sin(q.x * 4.0 + t)) - 0.1));
-  if (uShow.x > 0.5) { vec2 p = q * 0.5 + 0.5; float m = texture2D(uMarks, vec2((clamp(p.x, 0.0, 1.0) + uShow.x - 1.0) * 0.25, p.y)).a; c = vec3(0.03) + uCrown.rgb * m * 3.0; }
-  vec2 g = fract(q * vec2(36.0, 36.0)); c *= 0.45 + 0.55 * step(0.15, g.x) * step(0.15, g.y); c *= mix(1.0, 0.06, dead) * (0.35 + 0.65 * uShow.y);
-  float cr = abs(texture2D(uNoise, q * 0.11 + 0.2).r - 0.5); c *= smoothstep(0.0, 0.012, cr); return c * 1.5;`;
-
-/** Rubble with bent rods, a leaning post with a torn plate, a broken wall, hanging wires. */
-function FORE(g: CanvasRenderingContext2D, cell: number) {
-  const dark = '#000', lit = '#b0b0b0', r = rng(cell * 17 + 3);
-  const poly = (p: number[][], c = dark) => { g.fillStyle = c; g.beginPath(); for (const [x, y] of p) g.lineTo(x, y); g.closePath(); g.fill(); };
-  const rod = (x0: number, y0: number, x1: number, y1: number, w: number) => { g.strokeStyle = dark; g.lineWidth = w; g.lineCap = 'round'; g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(x0 + (x1 - x0) * 0.2, (y0 + y1) / 2, x1, y1); g.stroke(); };
-  switch (cell) {
-    case 0: for (let i = 0; i < 7; i++) { const x = -0.95 + i * 0.28, y = 0.55 - Math.sin((i / 6) * 3.14) * 0.75, s = 0.3 + r() * 0.2; poly([[x - s, 1.2], [x - s * 0.8, y + 0.25], [x - s * 0.1, y], [x + s * 0.8, y + 0.15], [x + s, 1.2]]); poly([[x - s * 0.8, y + 0.25], [x - s * 0.1, y], [x + s * 0.8, y + 0.15], [x + s * 0.7, y + 0.2], [x - s * 0.1, y + 0.06]], lit); } for (let i = 0; i < 5; i++) rod(-0.5 + i * 0.25, 0.3, -0.7 + i * 0.32 + r() * 0.2, -0.75 - r() * 0.25, 0.035); break;
-    case 1: g.strokeStyle = dark; g.lineWidth = 0.17; g.beginPath(); g.moveTo(-0.1, 1.2); g.lineTo(0.2, -1); g.stroke(); g.strokeStyle = lit; g.lineWidth = 0.025; g.beginPath(); g.moveTo(-0.17, 1.2); g.lineTo(0.13, -1); g.stroke(); poly([[-0.5, -0.75], [0.75, -0.6], [0.62, -0.02], [0.15, -0.2], [-0.1, 0.02], [-0.6, -0.12]]); poly([[-0.5, -0.75], [0.75, -0.6], [0.745, -0.56], [-0.5, -0.71]], lit); break;
-    case 2: poly([[-1, 1.2], [-1, -0.7], [-0.7, -0.6], [-0.62, -0.15], [-0.3, -0.2], [-0.25, 0.25], [0.2, 0.2], [0.3, 0.6], [0.8, 0.55], [1, 1.2]]); poly([[-1, -0.7], [-0.7, -0.6], [-0.62, -0.15], [-0.3, -0.2], [-0.25, 0.25], [0.2, 0.2], [0.2, 0.26], [-0.3, 0.3], [-0.36, -0.13], [-0.68, -0.08], [-0.75, -0.55], [-1, -0.64]], lit); break;
-    case 3: for (let i = 0; i < 6; i++) { g.strokeStyle = dark; g.lineWidth = 0.024; g.lineCap = 'round'; const x = -0.8 + i * 0.3; g.beginPath(); g.moveTo(x, -1.1); g.bezierCurveTo(x + 0.1, -0.5, x - 0.25 + r() * 0.3, 0, x + (r() - 0.5) * 0.4, 0.2 + r() * 0.7); g.stroke(); } poly([[-1, -1.1], [1, -1.1], [0.7, -0.85], [0.1, -0.7], [-0.4, -0.82]]); break;
-    default: break;
-  }
-}
+  float t = uTime, row = floor(q.y * 14.0), dead = step(0.6, hash1(row * 3.1 + floor(t * 0.5))); q.x += (hash1(row + floor(t * 9.0)) - 0.5) * 0.2 * step(0.86, hash1(row * 1.3 + floor(t * 5.0)));
+  vec3 c = mix(vec3(0.05, 0.07, 0.09), vec3(0.32, 0.28, 0.22), smoothstep(-1.0, 1.0, q.y)); float d = length(q * vec2(0.8, 1.0)); c = mix(c, vec3(0.5, 0.42, 0.3), fill(d - 0.42)); c = mix(c, vec3(0.08, 0.1, 0.1), fill(abs(q.y + 0.6) - 0.12));
+  if (uShow.x > 0.5) { vec2 p = q * 0.5 + 0.5; float m = texture2D(uMarks, vec2((clamp(p.x, 0.0, 1.0) + uShow.x - 1.0) * 0.25, p.y)).a; c = vec3(0.02) + uCrown.rgb * m * 1.4; }
+  vec2 g = fract(q * vec2(36.0, 36.0)); c *= 0.45 + 0.55 * step(0.15, g.x) * step(0.15, g.y); c *= mix(1.0, 0.03, dead) * (0.25 + 0.75 * uShow.y);
+  float cr = abs(texture2D(uNoise, q * 0.11 + 0.2).r - 0.5); c *= smoothstep(0.0, 0.012, cr); return c * 1.1;`;

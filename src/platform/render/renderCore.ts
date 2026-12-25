@@ -260,7 +260,7 @@ export class RenderCore {
     const p = this.preset, film = this.film;
     this.film = null;
     // Without the film pass (Low) the picture goes straight to the screen.
-    this.renderer.toneMapping = this.finish?.paint ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    this.renderer.toneMapping = this.finish?.paint ? THREE.NoToneMapping : this.finish?.curve === 'soft' ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
     // (A game that is already running keeps it: without it every shader would have to be made anew, a freeze in the middle of play.)
     const running = !!film && this.filmed === this.scene;
     if (this.finish && this.scene && this.camera && !this.split && (p.name !== 'low' || running)) {

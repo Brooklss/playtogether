@@ -1,17 +1,18 @@
 /**
- * Halden Rooftops: a wet roof at night. Behind it, from near to far: the roofs
- * next door with a hologram over them, the elevated line, three rows of towers
- * around the Spire, a patrol airship between them, and the storm.
+ * Halden Rooftops: a wet flat roof at night, forty metres up. Behind the
+ * parapet: the roofs next door with a floodlit hoarding, the elevated line,
+ * then rows of towers around the Spire, a patrol airship between them, and
+ * low cloud lit from below by the city.
  *   calm    drizzle; trains and the airship go about their business
- *   tense   the wind gets up, the airship's light finds the roof
- *   climax  a full thunderstorm
+ *   tense   the wind gets up, the airship's searchlight finds the roof
+ *   climax  a thunderstorm, and the power starts to fail
  */
 import * as THREE from 'three';
 import type { RenderCore } from '../../../../platform/render/renderCore';
 import type { ArenaFrame, ArenaLook, Cast, Cue } from '../arena';
-import { BLINK, City, along, FACE, haze, markStrip, panels, type Beacon } from '../scenery';
+import { BLINK, City, FACE, haze, markStrip, panels, wordAt, words, type Beacon } from '../scenery';
 import { CELL, rng } from '../sprites';
-import { SetKit, sky, tex, type Bake, type Lamp } from '../stagekit';
+import { SetKit, sky, type Bake, type Lamp } from '../stagekit';
 import { Base, BURST, C, FAR_SPARK, GLASS, JET, P, Parts, SIDES, STEAM, WALL, between, finish, step01, times } from './base';
 
 const TRAIN = 0, SHIP = 1, DISH = 2, FAN0 = 3, FAN1 = 4, SIGN = 5, PARTS = 6;
@@ -19,16 +20,17 @@ const RAIL_Z = -24, RAIL_Y = 3.7, CAR = 9.4, CARS = 5;
 
 export class Rooftops extends Base {
   look: ArenaLook = {
-    keyDir: new THREE.Vector3(0.45, -0.75, -0.65), keyColor: '#cfe0ff', keyIntensity: 2.5,
-    sky: '#6f8fd8', ground: '#5a2c58', hemiIntensity: 1.0,
-    rimDir: new THREE.Vector3(-0.7, -0.35, 0.8), rimColor: '#ff5fb0', rimIntensity: 3.2,
-    edge: '#7fb4ff', edgeStrength: 0.7, background: '#0a1024',
-    env: ['#22356e', '#8a4a86', '#141a2c'], finish: finish({ warmth: -0.05, bloom: 0.6 }), exposure: 1.05, dust: '#8d95aa', spark: '#cfe4ff',
+    keyDir: new THREE.Vector3(0.95, -0.95, -0.45), keyColor: '#dce8fa', keyIntensity: 5.2,
+    sky: '#8fa0b8', ground: '#4a4238', hemiIntensity: 0.08,
+    rimDir: new THREE.Vector3(-0.85, -0.45, 0.7), rimColor: '#ffb06a', rimIntensity: 9,
+    edge: '#cfd8e6', edgeStrength: 0.05, background: '#07090d',
+    place: 'rooftop_night', grade: { turn: 0.06, sat: 0.3, sky: '#a8bce0', ground: '#2a2724', contrast: 1.25, max: 40 }, envK: 0.13,
+    finish: finish({ warmth: -0.02 }), exposure: 1.15, pool: 0.75, dust: '#6f7378', spark: '#ffe0b0',
     intro: { from: [-9, 7.2, 9], at: [8, 7, -40] },
   };
   private parts = new Parts(PARTS);
-  private lampC = C('#ffb468'); private neon = C('#ff4fa0'); private beamC = C('#cfe2ff'); private steamC = C('#8fa3cc'); private boltC = C('#cfdcff'); private hot = C('#ffd9a0'); private red = C('#ff4030'); private white = C('#ffffff');
-  private rain: ReturnType<Base['drift']>;
+  private lampC = C('#ffb468'); private beamC = C('#d6e2f4'); private steamC = C('#6a727c'); private boltC = C('#dfe6ff'); private hot = C('#ffd9a0'); private red = C('#ff4030'); private white = C('#ffffff');
+  private rain: ReturnType<Base['drift']>; private splash: ReturnType<Base['drift']>;
   private train = -200; private trainDir = 1; private trainGo = 3;
   private ship = -34; private shipDir = 1; private aim = 0; private aimZ = 0; private hunt = 0;
   private bolt = { next: 4, t: 0, x: 0, r: 0, far: 1, thunder: -1, power: 0 };
@@ -37,138 +39,132 @@ export class Rooftops extends Base {
   /** Share of lit windows: the storm puts some out, a direct strike nearly all of them. */
   private power!: THREE.IUniform<number>; private dark = 0;
   private swing = 0; private swingV = 0;
-  private holo = { value: new THREE.Vector4(0, 1, 0, 0) };
+  private poster = { value: new THREE.Vector4(1, 0, 0, 0) };
 
   constructor(core: RenderCore, cast: Cast) {
     super(core, cast);
-    const { bin, u, low } = this;
-    this.fog('#22305e', 20, 0.0085, '#2c3a58'); u.uHot.value.set('#a8b8e8');
-    this.shed = { y: 5.2, z: -4.5, sparks: 5, dust: C('#7f88a0'), spark: C('#ffd9a0') };
-    this.put(sky(bin, u, { top: '#060a1c', mid: '#1c2a5c', low: '#7a3f7e', cloud: '#5a62a0', cloudK: 0.85, drift: 0.004, hot: ['#04060e', '#111a36', '#3c4a78', '#39456e'], sun: { x: 52, y: 62, c: '#a8b8e8', r: 5 } }));
+    const { bin, u, low } = this, place = this.daylight();
+    this.fog('#141a24', 11, 0.0145, '#10151c'); u.uHot.value.set('#c4d2ea');
+    this.shed = { y: 5.2, z: -4.5, sparks: 4, dust: C('#5c6066'), spark: C('#ffd9a0') };
+    this.put(sky(bin, u, { top: '#04060a', mid: '#0b1018', low: '#2c2722', cloud: '#232629', cloudK: 0.9, drift: 0.003, hot: ['#030406', '#080b10', '#1a1c20', '#1c2126'], sun: { x: 52, y: 62, c: '#8f98a8', r: 3.4 } }));
 
     // ---- the city, three rows deep, with the Spire
-    const r = rng(4), tones = ['#141d42', '#1a2450', '#20204a', '#122848', '#2a2250'], tone = () => tones[Math.floor(r() * tones.length)];
-    const city = new City(bin, { windows: ['#ffcf8a', '#ffb060', '#8fc8ff'], lit: 0.34, street: '#a8467c', streetH: 9, key: '#5a74c8', keyX: 1, mirror: ['#4a3a78', '#16224e'], cell: 1.25 }, 7);
+    const r = rng(4), tones = ['#23242a', '#2b2926', '#1f2329', '#332d28', '#262a2c'], tone = () => tones[Math.floor(r() * tones.length)];
+    const city = new City(bin, { windows: ['#e0a868', '#d8c8a0', '#b8c8d8'], lit: 0.2, street: '#a87848', streetH: 8, key: '#5c6a80', keyX: 0.7, mirror: ['#262522', '#0c1016'], cell: 1.25 }, 7);
     // Next door: an old brick house on the left, close enough to see people in, and lower roofs on the right.
-    city.tower(-14.5, -14.5, 8.6, 13.5, 9, '#4a3040', { face: FACE.brick, top: 'tank', tiers: 1, lit: 1.5, escape: true });
-    city.tower(7.5, -14.6, 15, 1.9, 7, '#2c3050', { face: FACE.concrete, top: 'none', tiers: 1, lit: 1.3 }, -6);
-    city.tower(19, -17, 8, 8.5, 9, '#33283f', { face: FACE.deco, top: 'wedge', tiers: 1, sign: '#40e8ea' });
-    const row = (z: number, step: number, lo: number, hi: number, half: number, gapX = 999, gapW = 0) => { for (let x = -half; x < half; x += step * (0.85 + r() * 0.5)) { const w = step * (0.62 + r() * 0.3); if (Math.abs(x - gapX) < gapW) continue; const h = lo + (hi - lo) * Math.pow(r(), 1.3); city.tower(x, z - r() * 6, w, h, w * 0.9, tone(), { sign: r() < 0.3 ? ['#ff4fa0', '#40e8ea', '#ffb050'][Math.floor(r() * 3)] : undefined, escape: z > -40 && r() < 0.4, lit: 0.8 + r() * 0.6 }, -20); } };
+    city.tower(-14.5, -14.5, 8.6, 13.5, 9, '#4a352c', { face: FACE.brick, top: 'tank', tiers: 1, lit: 1.4, escape: true });
+    city.tower(7.5, -14.6, 15, 1.9, 7, '#3a3a3a', { face: FACE.concrete, top: 'none', tiers: 1, lit: 1.0 }, -6);
+    city.tower(19, -17, 8, 8.5, 9, '#3a3430', { face: FACE.deco, top: 'flat', tiers: 1 });
+    const row = (z: number, step: number, lo: number, hi: number, half: number, gapX = 999, gapW = 0) => { for (let x = -half; x < half; x += step * (0.85 + r() * 0.5)) { const w = step * (0.62 + r() * 0.3); if (Math.abs(x - gapX) < gapW) continue; const h = lo + (hi - lo) * Math.pow(r(), 1.3); city.tower(x, z - r() * 6, w, h, w * 0.9, tone(), { escape: z > -40 && r() < 0.4, lit: 0.6 + r() * 0.7 }, -20); } };
     row(-37, 8.5, 4, 15, 36, -2, 7); row(-60, 10, 7, 27, 52, -13, 5);
-    city.bridge(-30, -24, 11, -60, 1.6, '#1a2450'); city.bridge(14, 24, 9, -60.5, 1.6, '#1a2450');
     if (!low) row(-94, 12, 10, 42, 76, -14, 10);
-    // The Spire: stepped, slender, lit from within; the storm likes it.
-    city.tower(-13, -88, 13, 21, 11, '#2a3a86', { face: FACE.deco, top: 'none', tiers: 1, lit: 2.2 }, -20); city.tower(-13, -88.8, 9, 28, 8.5, '#30429a', { face: FACE.deco, top: 'none', tiers: 1, lit: 2.4 }, 21); city.tower(-13, -89.8, 5.4, 33, 5.4, '#3a4cae', { face: FACE.glass, top: 'spire', tiers: 1, lit: 2.6 }, 28);
+    // The Spire: stepped, slender, washed with light; the storm likes it.
+    city.tower(-13, -88, 13, 21, 11, '#4a4640', { face: FACE.deco, top: 'none', tiers: 1, lit: 1.7 }, -20); city.tower(-13, -88.8, 9, 28, 8.5, '#565047', { face: FACE.deco, top: 'none', tiers: 1, lit: 1.7 }, 21); city.tower(-13, -89.8, 5.4, 33, 5.4, '#5e574c', { face: FACE.glass, top: 'spire', tiers: 1, lit: 1.9 }, 28);
     row(-140, 17, 14, 52, 104);
     this.power = (this.put(city.build(u)).material as THREE.ShaderMaterial).uniforms.uLit;
 
     // ---- lights that belong to places
-    const points: Beacon[] = city.tips.filter((_, i) => i % 2 === 0).map((p) => ({ p, c: '#ff3b30', s: p[2] < -80 ? 5 : 2.6, k: 1.6, mode: BLINK.beacon }));
-    points.push({ p: [-13, 38.6, -89], c: '#bcd0ff', s: 14, k: 1.4 }, { p: [4.8, 2.35, -4.7], c: '#ffb468', s: 3, k: 0.55 });
-    for (let x = -60; x < 62; x += 9) points.push({ p: [x, RAIL_Y - 0.5, RAIL_Z + 1.4], c: '#ffcf8a', s: 1.8, k: 0.7 });
-    for (const x of [1.2, 14.4]) points.push({ p: [x, 2.2, -14.5], c: '#ff4fa0', s: 2.6, k: 0.5 });
+    const points: Beacon[] = city.tips.filter((_, i) => i % 2 === 0).map((p) => ({ p, c: '#ff3b30', s: p[2] < -80 ? 2.6 : 1.3, k: 1.1, mode: BLINK.beacon }));
+    points.push({ p: [-13, 38.6, -89], c: '#dfe6f0', s: 6, k: 0.5 }, { p: [4.8, 2.35, -4.7], c: '#ffb468', s: 1.8, k: 0.45 }, { p: [12.1, 2.35, -4.8], c: '#e6f0ff', s: 1.1, k: 0.5 }, { p: [-5.2, 5.75, -6.7], c: '#eef4ff', s: 2.2, k: 0.6 });
+    for (let x = -60; x < 62; x += 9) points.push({ p: [x, RAIL_Y + 1.6, RAIL_Z - 1.6], c: '#ffd09a', s: 1.1, k: 0.4 });
+    for (const x of [4.6, 6.5, 8.5, 10.4]) points.push({ p: [x, 2.35, -14.0], c: '#fff0d8', s: 1.0, k: 0.5 });
 
     // ---- the roof we stand on
     const lamps: Lamp[] = [
-      { p: [6.6, 3.6, -8], c: '#ff4fa0', r: 4, k: 1.7 }, { p: [2.6, 4.2, -7], c: '#3fe0e8', r: 2.6, k: 1.1 }, { p: [4.8, 2.6, -4.6], c: '#ffb468', r: 1.8, k: 1.6 },
-      { p: [-9, 1.0, -1.5], c: '#ff5a48', r: 1.8, k: 1.2 }, { p: [9, 1.0, -1.5], c: '#ff5a48', r: 1.8, k: 1.2 }, { p: [-7.5, 5.5, -2], c: '#6f9dff', r: 4, k: 0.8 },
+      { p: [4.8, 2.5, -4.6], c: '#ffac58', r: 3.0, k: 2.2, size: 0.15, haze: 0.8 }, { p: [-5.2, 5.7, -6.7], to: [-1.2, 0, 0.2], cone: 27, c: '#dce8fa', r: 6, k: 2.6, size: 0.25, haze: 0.7 },
+      { p: [12.1, 2.3, -4.6], c: '#dfeaff', r: 1.7, k: 1.1, size: 0.1 }, { p: [7.5, 3.4, -12.6], c: '#fff0d8', r: 3.2, k: 1.4, haze: 0.5 }, { p: [-13, 3, -9.5], c: '#ffbe80', r: 2.6, k: 0.7 },
     ];
-    const bake: Bake = { sky: '#5a78c8', ground: '#5c2f5e', amb: 0.42, dir: new THREE.Vector3(0.5, -0.8, -0.5), key: '#9db8ff', keyK: 0.5, lamps };
-    const k = new SetKit(bin, u, this.low);
-    k.box(P('#4a5068', 'brick'), 0, 0, -7.4, 44, 0.72, 0.4); k.box(P('#6b7390'), 0, 0.72, -7.4, 44, 0.12, 0.6);
-    // Stair house, away to the right; a lamp over its door.
-    k.box(P('#565b73', 'brick'), 12.4, 0, -6.1, 3.4, 3.0, 2.2); k.box(P('#787f98'), 12.4, 3.0, -6.1, 3.8, 0.18, 2.6); k.box(P('#2a3042', 'panel'), 12.1, 0, -4.96, 1.05, 2.15, 0.08); k.box(P('#ffb468', 'plain', 5), 12.1, 2.42, -4.9, 0.5, 0.1, 0.14);
-    // Water tower: legs, braces, a planked tank with hoops, a cone roof.
+    const bake: Bake = { place, amb: 0.022, dir: this.look.keyDir, key: '#dfe6f0', keyK: 0.07, lamps, haze: 0.3 };
+    const k = new SetKit(bin, u, this.low), brick = P('#8a6f62', 'brick'), cap = P('#77756f', 'concrete'), galv = { ...P('#8f9599', 'metal'), rough: 0.5 }, steel = P('#4c5054', 'steel'), black = P('#1c1d1f', 'steel');
+    k.box(brick, 0, 0, -7.4, 44, 0.86, 0.36); k.box(cap, 0, 0.86, -7.4, 44, 0.09, 0.52); k.box({ ...P('#2a2b2c', 'rubber') }, 0, 0, -7.18, 44, 0.24, 0.06);
+    // Stair house, away to the right; a caged lamp over its steel door.
+    k.box(brick, 12.4, 0, -6.1, 3.4, 2.9, 2.2); k.box(cap, 12.4, 2.9, -6.1, 3.7, 0.12, 2.5); k.box(P('#5d6a5e', 'steel'), 12.1, 0.08, -4.97, 0.95, 2.05, 0.06); k.box(steel, 12.1, 0.02, -4.98, 1.12, 2.2, 0.03); k.bar(galv, [12.42, 1.0, -4.9], [12.42, 1.16, -4.9], 0.015); k.box(steel, 12.1, 2.34, -4.92, 0.24, 0.12, 0.12); k.box(P('#eaf2ff', 'plain', 4), 12.1, 2.32, -4.86, 0.16, 0.05, 0.06); k.box(P('#c8c2b0', 'plain'), 13.1, 1.35, -4.98, 0.34, 0.46, 0.02);
+    // Water tower: steel legs with tie rods, a tank of staves with hoops, a sheet-metal roof.
     k.at(-8.3, 0, -5.5, 0, 0.3, 0, () => {
-      for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) k.bar(P('#4a4650', 'panel'), [x * 1.05, 0, z * 1.05], [x * 0.85, 2.7, z * 0.85], 0.08);
-      for (const y of [0.9, 1.9]) for (const s of [-1, 1]) { k.bar(P('#403c46'), [-0.98, y, s * 0.98], [0.98, y, s * 0.98], 0.04); k.bar(P('#403c46'), [-1.0, y - 0.8, s], [0.92, y + 0.8, s * 0.92], 0.025); k.bar(P('#403c46'), [1.0, y - 0.8, s], [-0.92, y + 0.8, s * 0.92], 0.025); }
-      k.box(P('#51485a'), 0, 2.7, 0, 2.9, 0.14, 2.9); k.cyl(P('#7a5c4e', 'brick'), 0, 2.84, 0, 1.36, 1.3, 2.3, 22);
-      for (const y of [3.05, 3.7, 4.35, 4.95]) k.cyl(P('#2f2b36'), 0, y, 0, 1.4, 1.4, 0.07, 22);
-      k.cyl(P('#5a4a56', 'panel'), 0, 5.14, 0, 1.52, 0.06, 1.0, 22); k.bar(P('#4a4650'), [1.2, 0, 1.3], [1.2, 5.1, 1.3], 0.03);
+      for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { k.beam(steel, [x * 1.05, 0, z * 1.05], [x * 0.92, 2.7, z * 0.92], 0.16); k.box(cap, x * 1.05, 0, z * 1.05, 0.4, 0.14, 0.4); }
+      for (const y of [1.25, 2.4]) for (const s of [-1, 1]) { k.bar(steel, [-0.98, y, s * 0.98], [0.98, y, s * 0.98], 0.04); k.bar(steel, [s * 0.98, y, -0.98], [s * 0.98, y, 0.98], 0.04); }
+      for (const s of [-1, 1]) for (const [a, b] of [[0.1, 1.25], [1.25, 2.4]]) { k.bar(steel, [-1.0, a, s], [0.98, b, s * 0.98], 0.014, 4); k.bar(steel, [1.0, a, s], [-0.98, b, s * 0.98], 0.014, 4); }
+      for (let i = -3; i <= 3; i++) k.box(P('#5a4a3c', 'plain'), i * 0.42, 2.7, 0, 0.16, 0.14, 2.7); k.cyl({ ...P('#6b5644', 'corr'), rough: 0.9, metal: 0 }, 0, 2.84, 0, 1.34, 1.28, 2.3, 32);
+      for (const y of [2.95, 3.25, 3.6, 4.05, 4.6, 5.0]) k.add(new THREE.TorusGeometry(1.345 - (y - 2.84) * 0.026, 0.016, 5, 36).rotateX(Math.PI / 2), P('#3a3836', 'rust'), 0, y, 0);
+      k.cyl({ ...P('#6c6e6e', 'metal'), rough: 0.55 }, 0, 5.14, 0, 1.5, 0.08, 0.85, 28); k.bar(galv, [0.2, 0, 1.45], [0.2, 5.1, 1.42], 0.022); k.bar(galv, [0.55, 0, 1.45], [0.55, 5.1, 1.42], 0.022); for (let i = 1; i < 17; i++) k.bar(galv, [0.2, i * 0.3, 1.44], [0.55, i * 0.3, 1.44], 0.012, 4); k.bar(galv, [-0.6, 0.0, 0.2], [-0.6, 2.8, 0.2], 0.07, 10);
     });
-    // Machines, ducts, vents, a skylight with somebody's workshop under it.
-    const ac = (x: number, z: number, s = 1) => k.at(x, 0, z, 0, 0, 0, () => { k.box(P('#8a92a8', 'panel'), 0, 0.15, 0, 1.6, 1.05, 1.2); k.cyl(P('#20242f'), 0, 1.2, 0, 0.45, 0.45, 0.08, 16); k.cyl(P('#5b6277'), 0, 1.24, 0, 0.5, 0.5, 0.05, 16); k.box(P('#1a1e29'), 0, 0.35, 0.605, 1.2, 0.55, 0.01); for (let i = 0; i < 5; i++) k.box(P('#6d7488'), 0, 0.38 + i * 0.11, 0.62, 1.2, 0.03, 0.03); }, s);
+    // Air handlers with louvred sides on rubber feet, ducts, a skylight with somebody's workshop under it.
+    const ac = (x: number, z: number, s = 1) => k.at(x, 0, z, 0, 0, 0, () => { const c = P('#8d9190', 'steel'); for (const X of [-0.7, 0.7]) k.box(P('#1a1a1a', 'rubber'), X, 0, 0, 0.14, 0.14, 1.1); k.box(c, 0, 0.14, 0, 1.6, 1.05, 1.2); k.box({ ...c, c: '#7a7e7e' }, 0, 1.19, 0, 1.66, 0.04, 1.26); k.cyl(black, 0, 1.23, 0, 0.47, 0.47, 0.14, 24); k.cyl(P('#0b0b0c', 'plain'), 0, 1.32, 0, 0.43, 0.43, 0.02, 20); for (let i = 0; i < 5; i++) k.bar(black, [-0.45, 1.39, -0.4 + i * 0.2], [0.45, 1.39, -0.4 + i * 0.2], 0.008, 4); k.box(P('#101112', 'plain'), -0.2, 0.28, 0.596, 0.96, 0.78, 0.01); for (let i = 0; i < 9; i++) k.box(c, -0.2, 0.29 + i * 0.086, 0.62, 0.98, 0.012, 0.06, 0.5, 0, 0); k.box(c, 0.56, 0.5, 0.605, 0.3, 0.42, 0.02); k.bar(galv, [0.85, 0.4, 0.3], [1.5, 0.4, 0.3], 0.03, 8); k.bar(galv, [0.85, 0.3, 0.42], [1.5, 0.3, 0.42], 0.018, 6); }, s);
     ac(-3.2, -6.2, 0.8); ac(8.6, -5.7, 1.1); ac(-12.6, -5, 1.2);
-    k.at(0.6, 0, -6.2, 0, 0, 0, () => { k.box(P('#4a5068', 'panel'), 0, 0, 0, 2.6, 0.4, 1.3); for (const s of [-1, 1]) k.box(P('#ffb868', 'plain', 0.9), 0, 0.42 + 0.14, s * 0.32, 2.4, 0.03, 0.72, s * 0.42, 0, 0); for (let i = -2; i <= 2; i++) k.bar(P('#20242f'), [i * 0.6, 0.42, 0.65], [i * 0.6, 0.74, 0], 0.03, 4); });
-    k.bar(P('#79819a', 'panel'), [-6, 0.32, -6.95], [11, 0.32, -6.95], 0.2, 10); k.bar(P('#79819a', 'panel'), [3.2, 0.32, -6.95], [3.2, 1.3, -6.95], 0.2, 10);
-    for (const x of VENTS) { k.cyl(P('#8a92a8', 'panel'), x, 0, -4.9, 0.16, 0.16, 0.65, 10); k.cyl(P('#59607a'), x, 0.65, -4.9, 0.28, 0.1, 0.18, 10); }
-    // Masts, and the bracket the sign hangs from.
-    for (const [x, z, h] of [[-5.2, -7, 7.6], [10.2, -7.1, 9]] as const) { k.bar(P('#596078'), [x, 0.5, z], [x, h, z], 0.045); for (let i = 1; i < 5; i++) k.bar(P('#596078'), [x - 0.6 + i * 0.09, h - i * 0.5, z], [x + 0.6 - i * 0.09, h - i * 0.5, z], 0.02, 4); points.push({ p: [x, h + 0.05, z], c: '#ff3b30', s: 1.1, k: 1.6, mode: BLINK.beacon }); }
-    k.bar(P('#3a4056', 'panel'), [4.8, 0, -5.4], [4.8, 3.3, -5.4], 0.06, 8); k.bar(P('#3a4056', 'panel'), [4.8, 3.2, -5.4], [4.8, 3.2, -4.4], 0.04); k.box(P('#ffb468', 'plain', 4), 4.8, 2.5, -4.75, 0.3, 0.06, 0.3); k.bar(P('#3a4056'), [4.8, 2.56, -4.75], [4.8, 3.2, -4.75], 0.02, 4);
-    k.cable(P('#15181f'), [-5.2, 7.2, -7], [10.2, 8.6, -7.1], 0.8, 0.02); k.cable(P('#15181f'), [-8.3, 5.6, -5.5], [-5.2, 6.8, -7], 0.4, 0.02);
-    // The elevated line: a deck on lattice legs.
-    const iron = P('#39436e', 'panel');
-    k.box(iron, 0, RAIL_Y - 0.55, RAIL_Z, 130, 0.5, 2.6); k.box(P('#525e90', 'panel'), 0, RAIL_Y - 0.1, RAIL_Z + 1.35, 130, 0.1, 0.12);
-    for (let x = -60; x <= 60; x += 9) { for (const s of [-1, 1]) k.bar(iron, [x + s * 1.1, -8, RAIL_Z], [x + s * 0.5, RAIL_Y - 0.5, RAIL_Z], 0.16, 5); k.bar(iron, [x - 0.9, 0.4, RAIL_Z], [x + 0.7, 2.6, RAIL_Z], 0.07, 4); k.bar(iron, [x + 0.9, 0.4, RAIL_Z], [x - 0.7, 2.6, RAIL_Z], 0.07, 4); k.bar(iron, [x - 3.6, RAIL_Y - 0.5, RAIL_Z + 1.2], [x, RAIL_Y - 1.5, RAIL_Z + 1.2], 0.08, 4); k.bar(iron, [x + 3.6, RAIL_Y - 0.5, RAIL_Z + 1.2], [x, RAIL_Y - 1.5, RAIL_Z + 1.2], 0.08, 4); }
-    // The frame that throws the hologram.
-    k.at(7.5, 1.9, -15, 0, 0, 0, () => { k.box(P('#2a3048', 'panel'), 0, 0, 0, 8.6, 0.22, 1.2); k.box(P('#5fe8ff', 'plain', 2.2), 0, 0.22, 0.2, 7.8, 0.05, 0.3); for (const s of [-1, 1]) { k.box(P('#2a3048', 'panel'), s * 4.1, 0.2, 0, 0.3, 0.9, 0.5); k.box(P('#ff4fa0', 'plain', 2.6), s * 4.1, 1.1, 0.1, 0.18, 0.1, 0.3); } });
+    k.at(0.6, 0, -6.2, 0, 0, 0, () => { k.box(cap, 0, 0, 0, 2.6, 0.36, 1.3); for (const s of [-1, 1]) { k.box({ ...P('#e8c890', 'plain', 0.22) }, 0, 0.5, s * 0.32, 2.4, 0.02, 0.72, s * 0.42, 0, 0); } for (let i = -2; i <= 2; i++) for (const s of [-1, 1]) k.bar(black, [i * 0.6, 0.36, s * 0.65], [i * 0.6, 0.7, 0], 0.022, 4); k.bar(black, [-1.25, 0.7, 0], [1.25, 0.7, 0], 0.03, 5); });
+    // A run of square duct on sleepers with flanged joints, and a riser.
+    k.box(galv, 2.5, 0.22, -6.95, 17, 0.42, 0.42); for (let x = -5.8; x <= 11; x += 1.4) k.box({ ...galv, c: '#7d8387' }, x, 0.19, -6.95, 0.05, 0.48, 0.48); for (let x = -5; x <= 11; x += 2.8) k.box(P('#4a3c30', 'plain'), x, 0, -6.9, 0.14, 0.2, 0.9); k.box(galv, 3.2, 0.6, -6.95, 0.42, 1.0, 0.42); k.box(galv, 3.2, 1.45, -6.75, 0.46, 0.42, 0.8);
+    for (const x of VENTS) { k.cyl(galv, x, 0, -4.9, 0.13, 0.13, 0.62, 14); k.cyl({ ...P('#2b2c2d', 'rubber') }, x, 0, -4.9, 0.24, 0.15, 0.1, 14); k.cyl(galv, x, 0.66, -4.9, 0.24, 0.05, 0.14, 14); for (let i = 0; i < 3; i++) k.bar(galv, [x + Math.cos(i * 2.1) * 0.12, 0.6, -4.9 + Math.sin(i * 2.1) * 0.12], [x + Math.cos(i * 2.1) * 0.14, 0.68, -4.9 + Math.sin(i * 2.1) * 0.14], 0.01, 4); }
+    // Aerial masts with stays; the left one carries the floodlight that lights this end of the roof.
+    for (const [x, z, h] of [[-5.2, -7, 7.6], [10.2, -7.1, 9]] as const) { k.bar(galv, [x, 0.5, z], [x, h, z], 0.04, 8); for (let i = 1; i < 6; i++) k.bar(galv, [x - 0.55 + i * 0.07, h - i * 0.28, z], [x + 0.55 - i * 0.07, h - i * 0.28, z], 0.01, 4); k.bar(galv, [x, h - 1.8, z - 0.2], [x, h - 0.1, z + 0.6], 0.012, 4); for (const e of [-1, 1]) k.bar(black, [x, h * 0.75, z], [x + e * 2.4, 0.9, z], 0.006, 3); points.push({ p: [x, h + 0.05, z], c: '#ff3b30', s: 0.6, k: 1.2, mode: BLINK.beacon }); }
+    k.at(-5.2, 5.75, -6.75, 0.75, -0.5, 0, () => { k.box(black, 0, -0.16, 0, 0.44, 0.32, 0.12); k.box(P('#f2f6ff', 'plain', 5), 0, -0.13, 0.064, 0.38, 0.26, 0.01); });
+    k.bar(steel, [4.8, 0, -5.4], [4.8, 3.3, -5.4], 0.05, 10); k.box(steel, 4.8, 0, -5.4, 0.26, 0.03, 0.26); k.bar(steel, [4.8, 3.2, -5.4], [4.8, 3.2, -4.4], 0.03, 8); k.cyl(black, 4.8, 2.5, -4.75, 0.2, 0.05, 0.16, 16); k.cyl(P('#ffb468', 'plain', 4.5), 4.8, 2.47, -4.75, 0.07, 0.07, 0.06, 10); k.bar(black, [4.8, 2.66, -4.75], [4.8, 3.2, -4.75], 0.012, 4);
+    k.cable(P('#101112', 'rubber'), [-5.2, 7.2, -7], [10.2, 8.6, -7.1], 0.8, 0.013); k.cable(P('#101112', 'rubber'), [-8.3, 5.6, -5.5], [-5.2, 6.8, -7], 0.4, 0.013); k.cable(P('#101112', 'rubber'), [-5.1, 0.02, -6.4], [4.6, 0.02, -5.6], 0, 0.016);
+    // The elevated line: plate girders on lattice legs, a walkway, posts for the wire.
+    const iron = P('#262826', 'steel');
+    k.box(iron, 0, RAIL_Y - 0.8, RAIL_Z + 1.2, 130, 0.7, 0.1); k.box(P('#33302c', 'steel'), 0, RAIL_Y - 0.2, RAIL_Z, 130, 0.12, 2.6); k.bar(steel, [-65, RAIL_Y + 0.9, RAIL_Z + 1.5], [65, RAIL_Y + 0.9, RAIL_Z + 1.5], 0.03, 4);
+    for (let x = -60; x <= 60; x += 3) { k.box(iron, x, RAIL_Y - 0.8, RAIL_Z + 1.27, 0.1, 0.7, 0.06); k.bar(steel, [x, RAIL_Y - 0.1, RAIL_Z + 1.5], [x, RAIL_Y + 0.9, RAIL_Z + 1.5], 0.025, 4); }
+    for (let x = -60; x <= 60; x += 9) { for (const s of [-1, 1]) k.bar(iron, [x + s * 1.1, -8, RAIL_Z], [x + s * 0.5, RAIL_Y - 0.5, RAIL_Z], 0.16, 5); k.bar(iron, [x - 0.9, 0.4, RAIL_Z], [x + 0.7, 2.6, RAIL_Z], 0.07, 4); k.bar(iron, [x + 0.9, 0.4, RAIL_Z], [x - 0.7, 2.6, RAIL_Z], 0.07, 4); k.bar(steel, [x, RAIL_Y, RAIL_Z - 1.6], [x, RAIL_Y + 3.4, RAIL_Z - 1.6], 0.07, 5); k.bar(steel, [x, RAIL_Y + 3.2, RAIL_Z - 1.6], [x, RAIL_Y + 3.2, RAIL_Z], 0.04, 4); }
+    // The hoarding: a steel frame braced from behind, a catwalk, four lamps on arms.
+    k.at(7.5, 1.9, -15, 0, 0, 0, () => { k.box(black, 0, 0.62, -0.1, 8.3, 4.1, 0.12); for (const s of [-3.6, -1.2, 1.2, 3.6]) { k.beam(steel, [s, 0, 0], [s, 4.7, -0.25], 0.18); k.bar(steel, [s, 0, -2], [s, 3.6, -0.3], 0.06, 5); } k.box(P('#55595a', 'plate'), 0, 0.38, 0.55, 8.6, 0.04, 0.7); k.bar(steel, [-4.3, 1.35, 0.9], [4.3, 1.35, 0.9], 0.02, 4); for (let i = 0; i <= 8; i++) k.bar(steel, [-4.3 + i * 1.075, 0.4, 0.9], [-4.3 + i * 1.075, 1.35, 0.9], 0.016, 4); for (const x of [-2.9, -1, 1, 2.9]) { k.bar(black, [x, 0.4, 0.8], [x, 0.44, 1.2], 0.02, 4); k.box(black, x, 0.36, 1.15, 0.3, 0.12, 0.16, -0.7); } });
     this.put(k.build(bake));
 
     // ---- everything that moves
     const m = new SetKit(bin, u, this.low);
     m.now = TRAIN;
     for (let i = 0; i < CARS; i++) {
-      const x = (i - (CARS - 1) / 2) * CAR;
-      m.box(P('#8a94b8', 'panel'), x, 0.15, 0, CAR - 0.5, 1.95, 2); m.box(P('#c03a6a', 'plain'), x, 0.5, 1.01, CAR - 0.5, 0.22, 0.02); m.box(P('#3a4060', 'panel'), x, 2.1, 0, CAR - 1.2, 0.2, 1.5);
-      for (let j = 0; j < 7; j++) { const X = x + (j - 3) * 1.2, door = j === 2 || j === 5; m.box(P(door ? '#ffe2b0' : '#ffd08a', 'plain', door ? 1.3 : 2), X, door ? 0.35 : 0.95, 1.02, door ? 0.5 : 0.95, door ? 1.5 : 0.8, 0.02); if (!door) for (let q = 0; q < 2; q++) if (r() < 0.6) { const px = X + (q - 0.5) * 0.45; m.box(P('#241a22', 'plain'), px, 0.95, 1.035, 0.24, 0.3 + r() * 0.12, 0.01); m.cyl(P('#241a22', 'plain'), px, 1.28 + r() * 0.08, 1.035, 0.08, 0.08, 0.17, 6); } }
-      for (const s of [-1, 1]) m.box(P('#1a1e30', 'panel'), x + s * 3.1, -0.05, 0.5, 1.6, 0.25, 1);
+      const x = (i - (CARS - 1) / 2) * CAR, body = { ...P('#8c9092', 'metal'), rough: 0.42 };
+      m.box(body, x, 0.15, 0, CAR - 0.5, 1.95, 2); m.box(P('#7a2a22', 'steel'), x, 0.52, 1.01, CAR - 0.5, 0.16, 0.02); m.box(P('#5a5d5e', 'steel'), x, 2.1, 0, CAR - 1.2, 0.18, 1.5); m.box(black, x, 2.28, 0, 1.8, 0.2, 1.2);
+      for (let j = 0; j < 7; j++) { const X = x + (j - 3) * 1.2, door = j === 2 || j === 5; m.box(P(door ? '#cfc8b0' : '#e6dfc6', 'plain', door ? 0.55 : 0.95), X, door ? 0.35 : 0.98, 1.02, door ? 0.5 : 0.95, door ? 1.5 : 0.72, 0.02); if (!door) for (let q = 0; q < 2; q++) if (r() < 0.6) { const px = X + (q - 0.5) * 0.45; m.box(P('#1a1718', 'plain'), px, 0.98, 1.035, 0.24, 0.26 + r() * 0.12, 0.01); m.cyl(P('#1a1718', 'plain'), px, 1.26 + r() * 0.08, 1.035, 0.075, 0.075, 0.17, 7); } }
+      for (const s of [-1, 1]) m.box(black, x + s * 3.1, -0.05, 0.5, 1.6, 0.25, 1);
     }
-    for (const s of [-1, 1]) m.box(P('#fff2d0', 'plain', 5), s * (CARS * CAR / 2 - 0.22), 0.55, 0.5, 0.06, 0.25, 0.5);
+    for (const s of [-1, 1]) m.box(P('#fff2d8', 'plain', 4), s * (CARS * CAR / 2 - 0.22), 0.55, 0.6, 0.06, 0.16, 0.22);
     m.now = SHIP;
-    m.add(new THREE.SphereGeometry(1, 28, 16), P('#b4c0f0', 'panel'), 0, 0, 0, 0, 0, 0, 6.8, 1.9, 1.9);
-    for (const x of [-3.6, 0, 3.6]) m.add(new THREE.TorusGeometry(1.93 * Math.sqrt(1 - (x / 6.8) ** 2), 0.05, 5, 24), P('#4a5890', 'panel'), x, 0, 0, 0, Math.PI / 2, 0);
-    m.box(P('#ff4f8a', 'plain', 1.7), 0, -0.12, 1.87, 5, 0.22, 0.06);
-    for (const a of [0, 1.571, 3.1416, 4.712]) m.at(-5.7, 0, 0, a + 0.4, 0, 0, () => m.box(P('#5a68a8', 'panel'), -0.2, 0.6, 0, 1.7, 1.6, 0.1, 0, 0, 0.35));
-    m.box(P('#3a4470', 'panel'), 0.8, -2.45, 0, 3, 0.7, 0.9); for (let i = 0; i < 5; i++) m.box(P('#ffd9a0', 'plain', 2.4), -0.2 + i * 0.5, -2.15, 0.46, 0.34, 0.24, 0.02); m.cyl(P('#dfeaff', 'plain', 5), 2.6, -2.6, 0, 0.3, 0.42, 0.25, 12);
-    for (const s of [-1, 1]) { m.cyl(P('#3a4470', 'panel'), -1.6, -1.9, s * 1.5, 0.3, 0.3, 0.9, 10, 0, 0, Math.PI / 2); }
-    m.now = DISH; m.add(new THREE.SphereGeometry(1, 16, 6, 0, 6.2832, 0, 0.9), P('#9aa4c4', 'panel'), 0, 0, 0, -1.9, 0, 0, 1, 0.8, 1); m.bar(P('#5a6284'), [0, 0, 0], [0, 0.4, 0.9], 0.03, 4); m.bar(P('#5a6284'), [0, -1.1, -0.1], [0, 0, -0.1], 0.07);
-    for (const i of [FAN0, FAN1]) { m.now = i; for (let j = 0; j < 4; j++) m.box(P('#9aa4c0', 'panel'), 0.2, 0, 0, 0.34, 0.02, 0.16, 0.5, j * 1.571, 0); }
-    // A workshop's sign: it swings in the wind and when somebody is thrown about.
-    m.now = SIGN; m.at(0, 0, 0, 0, 0, 0, () => { m.bar(P('#20242f'), [-0.35, 0, 0], [-0.35, -0.3, 0], 0.012, 4); m.bar(P('#20242f'), [0.35, 0, 0], [0.35, -0.3, 0], 0.012, 4); m.box(P('#141830', 'panel'), 0, -0.95, 0, 1.0, 0.66, 0.08); m.add(new THREE.TorusGeometry(0.2, 0.025, 5, 6), P('#40e8ea', 'plain', 3, 0.6), -0.18, -0.62, 0.06); m.box(P('#ff4fa0', 'plain', 3, 0.6), 0.24, -0.78, 0.05, 0.05, 0.32, 0.02); m.box(P('#ff4fa0', 'plain', 3, 0.6), 0.24, -0.64, 0.05, 0.28, 0.05, 0.02); });
-    this.put(m.build({ ...bake, lamps: [], free: true, amb: 0.75 }, undefined, this.parts.m));
+    const skin = { ...P('#777b7e', 'plain'), rough: 0.55 };
+    m.add(new THREE.SphereGeometry(1, 36, 20), skin, 0, 0, 0, 0, 0, 0, 6.8, 1.75, 1.75);
+    for (let i = 0; i < 9; i++) { const a = i / 9 * 6.283; m.add(new THREE.TorusGeometry(1, 0.004, 3, 30, Math.PI), P('#4d5052', 'plain'), 0, 0, 0, a, 0, 0, 6.82, 1.77, 1.77); }
+    for (const a of [0.785, 2.356, 3.927, 5.498]) m.at(-5.6, 0, 0, a, 0, 0, () => m.box(skin, -0.2, 0.7, 0, 1.6, 1.25, 0.07, 0, 0, 0.3));
+    m.box(P('#44484a', 'steel'), 0.8, -2.25, 0, 2.6, 0.55, 0.8); for (let i = 0; i < 4; i++) m.box(P('#e8c890', 'plain', 1.1), 0.1 + i * 0.5, -2.02, 0.41, 0.32, 0.18, 0.02); m.cyl(P('#e6eeff', 'plain', 5), 2.4, -2.42, 0, 0.2, 0.26, 0.2, 12);
+    for (const s of [-1, 1]) m.cyl(P('#44484a', 'steel'), -1.6, -1.8, s * 1.4, 0.24, 0.2, 0.9, 12, 0, 0, Math.PI / 2);
+    m.now = DISH; m.add(new THREE.SphereGeometry(1, 20, 7, 0, 6.2832, 0, 0.9), P('#8e9292', 'steel'), 0, 0, 0, -1.9, 0, 0, 0.8, 0.64, 0.8); m.bar(galv, [0, 0, 0], [0, 0.35, 0.75], 0.02, 5); m.bar(galv, [0, -1.1, -0.1], [0, 0, -0.1], 0.05, 8);
+    for (const i of [FAN0, FAN1]) { m.now = i; for (let j = 0; j < 4; j++) m.box(P('#2a2b2c', 'plain'), 0.2, 0, 0, 0.34, 0.012, 0.16, 0.5, j * 1.571, 0); }
+    // An enamel sign on two hooks: it swings in the wind and when somebody is thrown about.
+    m.now = SIGN; m.bar(black, [-0.35, 0, 0], [-0.35, -0.3, 0], 0.008, 4); m.bar(black, [0.35, 0, 0], [0.35, -0.3, 0], 0.008, 4); m.box({ ...P('#a83226', 'steel'), rough: 0.35 }, 0, -0.95, 0, 0.98, 0.64, 0.03); for (const [y, w] of [[-0.5, 0.7], [-0.66, 0.5], [-0.82, 0.62]] as const) m.box(P('#d8d2c2', 'plain'), 0, y, 0.017, w, 0.07, 0.002);
+    this.put(m.build({ ...bake, occ: undefined, lamps: [], free: true, amb: 0.2, key: '#aab6c8', keyK: 0.3 }, undefined, this.parts.m));
     this.parts.hide(TRAIN);
 
-    // ---- the hologram: four pictures that take turns
-    this.put(panels(bin, u, [{ p: [7.5, 4.55, -14.6], w: 8, h: 4, mode: 0, seed: 0 }], HOLO, { uMarks: { value: markStrip(bin, cast.marks) }, uShow: this.holo }, true, 'uniform sampler2D uMarks; uniform vec4 uShow;'));
+    // ---- the hoarding's poster, lit from below by its lamps
+    const w = words(bin, ['CROWN CIRCUIT', 'SATURDAY NIGHT', 'HALDEN HALL', 'DOORS AT SEVEN']);
+    this.put(panels(bin, u, [{ p: [7.5, 4.58, -14.95], w: 8, h: 3.9, mode: 0, seed: 0 }], POSTER, { uMarks: { value: markStrip(bin, cast.marks) }, uWords: { value: w.map }, uAt: { value: w.at }, uShow: this.poster }, false, `uniform sampler2D uMarks, uWords; uniform float uAt[4], uMain; uniform vec4 uShow; ${wordAt(4)}`));
     if (!low) this.put(haze(bin, u, [
-      { y: 0.5, z: -120, w: 260, h: 26, c: '#6a4a90', a: 0.75, v: 0.002 }, { y: 0.3, z: -72, w: 150, h: 13, c: '#5a4a8c', a: 0.6, v: 0.004 }, { y: 0.3, z: -33, w: 90, h: 5.5, c: '#4c4a86', a: 0.5, v: 0.008 },
+      { y: 0.5, z: -120, w: 260, h: 26, c: '#2a2826', a: 0.75, v: 0.002 }, { y: 0.3, z: -72, w: 150, h: 13, c: '#23242a', a: 0.6, v: 0.004 }, { y: 0.3, z: -33, w: 90, h: 5.5, c: '#1a1e24', a: 0.5, v: 0.008 },
     ]));
     this.lights(points);
 
-    this.barriers(bake, (b, side) => {
-      b.box(P('#5a6180', 'brick'), 0, 0, -1, 0.5, 1.0, 12); b.box(P('#8089a8'), 0, 1.0, -1, 0.7, 0.12, 12.1);
-      b.box(P('#ff5a48', 'plain', 4), -side * 0.28, 0.72, -1, 0.04, 0.07, 11.6);
-      for (let i = 0; i < 6; i++) b.bar(P('#8f97b0', 'panel'), [0, 1.1, -6 + i * 2], [0, 1.75, -6 + i * 2], 0.035);
-      for (const y of [1.42, 1.72]) b.bar(P('#8f97b0', 'panel'), [0, y, -6.6], [0, y, 4.6], 0.03);
+    // Both ends: the brick parapet with a safety rail bolted on.
+    this.barriers(bake, (b) => {
+      b.box(brick, 0, 0, -1, 0.36, 0.86, 12); b.box(cap, 0, 0.86, -1, 0.52, 0.09, 12.1);
+      for (let i = 0; i < 6; i++) { b.bar(galv, [0, 0.9, -6 + i * 2], [0, 1.75, -6 + i * 2], 0.028, 8); b.box(galv, 0, 0.95, -6 + i * 2, 0.14, 0.02, 0.14); }
+      for (const y of [1.35, 1.75]) b.bar(galv, [0, y, -6.6], [0, y, 4.6], 0.026, 8);
     });
 
-    const slab = tex(bin, 1024, 1024, (g, w, h) => {
-      const q = rng(8); g.fillStyle = '#5a6070'; g.fillRect(0, 0, w, h);
-      for (let y = 0; y < 6; y++) for (let x = 0; x < 6; x++) { const s = w / 6, v = 72 + q() * 26; g.fillStyle = `rgb(${v},${v + 5},${v + 17})`; g.fillRect(x * s + 3, y * s + 3, s - 6, s - 6); }
-      for (let i = 0; i < 5000; i++) { g.fillStyle = q() < 0.5 ? 'rgba(0,0,0,.2)' : 'rgba(255,255,255,.1)'; g.fillRect(q() * w, q() * h, 1 + q() * 3, 1 + q() * 3); }
-      g.strokeStyle = '#1c202b'; g.lineWidth = 6; for (let i = 0; i <= 6; i++) { g.beginPath(); g.moveTo(i * w / 6, 0); g.lineTo(i * w / 6, h); g.moveTo(0, i * h / 6); g.lineTo(w, i * h / 6); g.stroke(); }
-      // Tar seams, patches, and a painted landing mark, half worn away.
-      for (let i = 0; i < 9; i++) { let x = q() * w, y = q() * h; g.strokeStyle = 'rgba(20,22,32,.7)'; g.lineWidth = 5; g.beginPath(); g.moveTo(x, y); for (let j = 0; j < 9; j++) { x += (q() - 0.5) * 90; y += (q() - 0.5) * 60; g.lineTo(x, y); } g.stroke(); }
-    });
-    this.ground({ map: slab, tile: [9, 9], tint: '#aab4d0', gloss: 0.3, puddles: 0.65, rough: 0.09, sheen: '#33406f', zFar: -7.3, mirrors: [
-      { p: [7.5, 4.4, -14.4], c: '#ff4f9a', r: 2.2, k: 1.3 }, { p: [4.8, 2.45, -4.7], c: '#ffb468', r: 0.35, k: 3 }, { p: [-13, 26, -88], c: '#8f9af0', r: 8, k: 0.6 },
-      { p: [2, 5, -14.4], c: '#40e8ea', r: 1.4, k: 0.6 }, { p: [16, 20, -86], c: '#ff9a5c', r: 8, k: 0.35 }, { p: [-34, 14, -60], c: '#6fa8ff', r: 7, k: 0.35 },
+    this.ground({ surf: 'worn_asphalt', size: 2.4, tint: '#454648', rough: 0.9, sheen: 0.8, wet: 0.6, puddles: 0.8, joints: [1.0, 7.0, 0.012, 0.35], zFar: -7.3, open: true, mirrors: [
+      { p: [4.8, 2.45, -4.7], c: '#ffb468', r: 0.12, k: 420 }, { p: [-5.2, 5.75, -6.7], c: '#e8f0ff', r: 0.2, k: 260 }, { p: [7.5, 4.4, -14.4], c: '#d8ccb0', r: 1.9, k: 1.3 }, { p: [12.1, 2.35, -4.8], c: '#e6f0ff', r: 0.1, k: 260 }, { p: [-13, 26, -88], c: '#c8b898', r: 6, k: 0.16 }, { p: [16, 20, -86], c: '#d8a878', r: 7, k: 0.1 },
     ] }, bake);
-    this.rain = this.drift({ n: 1300, c: '#a8c0f0', k: 1, box: [-13, 0, -7, 13, 12, 4.5], v: [-2.2, -15, 0], swirl: 0, size: 0, rain: 0.55 });
-
-    this.foreground([...along([
-      { cell: 0, y: -1.05, w: 0.9, h: 2.2, rate: 1.6 }, { cell: 2, y: -1.05, w: 0.75, h: 2.1, rate: 1.6 },
-    ], 1.9), ...along([{ cell: 1, y: -1.12, w: 1.5, h: 0.44, rate: 1.9, edge: 'low' }], 3.1), { cell: 3, x: -1.7, y: 0.3, w: 1.3, h: 0.85, rate: 1.4, edge: 'top', sway: 1 }, { cell: 3, x: 1.9, y: 0.3, w: 1.3, h: 0.85, rate: 1.4, edge: 'top', sway: 1, flip: true }], '#6a86d8', FORE);
+    this.rain = this.drift({ n: 1500, c: '#9fb0c4', k: 0.3, box: [-12, 0, -7, 12, 11, 5], v: [-1.6, -15, 0], swirl: 0, size: 0, rain: 0.62 });
+    this.splash = this.drift({ n: 420, c: '#aebccc', k: 0.7, box: [-9, 0, -6, 9, 0.09, 3], v: [0, 0.5, 0], swirl: 0, size: 0.022 });
   }
 
   protected live(f: ArenaFrame) {
     const { glow, soft, dim, time: t, dt, mood } = f, P2 = this.parts, storm = step01(0.6, 2, mood.heat), gust = 0.7 + 0.3 * Math.sin(t * 0.7) * Math.sin(t * 0.31 + 1);
     // Weather.
-    this.rain.amount = 0.22 + 0.78 * step01(0.2, 1.8, mood.heat);
+    this.rain.amount = 0.35 + 0.65 * step01(0.2, 1.8, mood.heat); this.splash.amount = this.rain.amount;
     this.rain.v.set(-2.2 - 9 * storm * gust, -15 - 5 * storm, 0);
     this.u.uPulse.value = Math.sin(t * 23) * Math.sin(t * 5.1) > -0.3 ? 1 : 0.35;
+    // In the storm the supply sags: the lamps on the roof dip now and then, never for long.
+    const sag = storm * Math.max(0, Math.sin(t * 0.9) * Math.sin(t * 2.3) - 0.55) * 2; this.u.uMain.value += (1 - 0.5 * sag - 0.6 * Math.min(1, this.dark) - this.u.uMain.value) * Math.min(1, dt * 18); this.key = 0.55 + 0.45 * this.u.uMain.value;
 
-    this.dark = Math.max(0, this.dark - dt * 0.45); this.power.value = 0.34 * (1 - 0.3 * storm) * (this.dark > 0 ? (Math.random() < 1.2 - this.dark ? 1 - this.dark * 0.6 : 0.05) : 1);
+    this.dark = Math.max(0, this.dark - dt * 0.45); this.power.value = 0.2 * (1 - 0.3 * storm) * (this.dark > 0 ? (Math.random() < 1.2 - this.dark ? 1 - this.dark * 0.6 : 0.05) : 1);
     // The train: at its own times, both ways. It rattles the roof a little, and throws sparks off the rail.
     const half = CARS * CAR / 2;
     if ((this.trainGo -= dt) <= 0 && this.train < -150) { this.trainDir = Math.random() < 0.5 ? 1 : -1; this.train = -(half + 48); this.trainGo = 999; }
@@ -176,7 +172,7 @@ export class Rooftops extends Base {
       this.train += dt * 25; const x = this.train * this.trainDir;
       P2.set(TRAIN, x, RAIL_Y + 0.05 * Math.sin(t * 31) * 0.4, RAIL_Z);
       if (Math.abs(this.train) < half + 8) this.rumble = Math.max(this.rumble, 0.13);
-      if (dim > 0.4 && Math.random() < dt * 5) glow.emit(FAR_SPARK, x + between(-half, half), RAIL_Y, RAIL_Z + 1.4, 5, this.hot, this.trainDir > 0 ? 2.4 : 0.7, 0.4);
+      if (dim > 0.4 && Math.random() < dt * 5) glow.emit(FAR_SPARK, x + between(-half, half), RAIL_Y, RAIL_Z + 1.4, 4, this.hot, this.trainDir > 0 ? 2.4 : 0.7, 0.25);
       if (this.train > half + 52) { this.train = -200; this.trainGo = between(6, 15) - 3 * storm; P2.hide(TRAIN); }
     }
 
@@ -189,31 +185,28 @@ export class Rooftops extends Base {
     const hx = (f.heroX[0] + f.heroX[1]) / 2, sweep = Math.sin(t * 0.47) * 8.5;
     this.aim += ((mood.crown > 0.3 ? mood.crownX : sweep * (1 - 0.6 * storm) + hx * 0.6 * storm) - this.aim) * Math.min(1, dt * 1.6); this.aimZ = -1.6 + 1.6 * Math.sin(t * 0.33);
     const bx = this.ship + 2.6 * this.shipDir * 0.98, by = sy - 2.6, on = this.hunt, tx = this.aim * on + (1 - on) * (this.ship * 0.7), ty = (1 - on) * 6, tz = this.aimZ * on - 27 * (1 - on);
-    this.beams.add(bx, by, sz + 1, 0.35, tx, ty, tz, 1.9 + 0.6 * (1 - on), this.beamC, 0.5 * dim + 0.12, 0.55);
-    glow.put(CELL.flare, bx, by, sz + 1.2, 9, 5, 0, this.beamC, 0.8 * (0.4 + 0.6 * dim), 2);
-    this.u.uBeam.value.set(this.aim, this.aimZ, 2.3, on * 1.5);
+    this.beams.add(bx, by, sz + 1, 0.35, tx, ty, tz, 1.9 + 0.6 * (1 - on), this.beamC, 0.16 * dim + 0.05, 0.7);
+    glow.put(CELL.dot, bx, by, sz + 1.2, 3.2, 3.2, 0, this.beamC, 0.7 * (0.4 + 0.6 * dim), 2);
+    this.beams.add(-5.2, 5.7, -6.7, 0.16, -1.2, 0, 0.2, 2.2, this.beamC, 0.11 * this.u.uMain.value * dim, 1.2); this.beams.add(4.8, 2.45, -4.7, 0.06, 4.8, 0, -4.4, 1.3, this.lampC, 0.16 * this.u.uMain.value * dim, 1);
+    this.u.uBeam.value.set(this.aim, this.aimZ, 2.3, on * 0.9);
     this.gain = on * 0.45 * Math.max(0, 1 - Math.min(Math.abs(f.heroX[0] - this.aim), Math.abs(f.heroX[1] - this.aim)) / 2.4);
-    for (const s of SIDES) if (Math.sin(t * 5 + s) > 0.5) glow.put(CELL.dot, this.ship + s * 6.7, sy, sz + 0.5, 1.8, 1.8, 0, s > 0 ? this.red : this.white, 0.9 * dim, 2);
+    for (const s of SIDES) if (Math.sin(t * 5 + s) > 0.5) glow.put(CELL.dot, this.ship + s * 6.7, sy, sz + 0.5, 0.9, 0.9, 0, s > 0 ? this.red : this.white, 0.9 * dim, 2);
 
-    // Far searchlights, crossing the clouds.
-    for (let i = 0; i < 3; i++) { const a = Math.sin(t * (0.16 + i * 0.05) + i * 2.1) * 0.5 + (i - 1) * -0.15, x = -46 + i * 40; this.beams.add(x, 2, -118, 0.7, x + Math.sin(a) * 95, 80, -118, 7, this.beamC, 0.3 * dim, 1.2); }
     // Aircraft lights.
     const pl = this.plane; pl.t -= dt;
-    if (pl.t < 0) { if (!pl.v) { pl.v = Math.random() < 0.5 ? 9 : -9; pl.x = -Math.sign(pl.v) * 95; pl.y = between(24, 34); } pl.x += pl.v * dt; const b = Math.sin(t * 7) > 0.6 ? 1 : 0.15; glow.put(CELL.dot, pl.x, pl.y, -160, 2.4, 2.4, 0, this.white, 0.9 * dim, 2); glow.put(CELL.dot, pl.x - 2.6, pl.y, -160, 3, 3, 0, this.red, b * dim, 3); if (Math.abs(pl.x) > 100) { pl.v = 0; pl.t = between(5, 14); } }
+    if (pl.t < 0) { if (!pl.v) { pl.v = Math.random() < 0.5 ? 9 : -9; pl.x = -Math.sign(pl.v) * 95; pl.y = between(24, 34); } pl.x += pl.v * dt; const b = Math.sin(t * 7) > 0.6 ? 1 : 0.15; glow.put(CELL.dot, pl.x, pl.y, -160, 1.3, 1.3, 0, this.white, 0.9 * dim, 2); glow.put(CELL.dot, pl.x - 2.6, pl.y, -160, 1.5, 1.5, 0, this.red, b * dim, 3); if (Math.abs(pl.x) > 100) { pl.v = 0; pl.t = between(5, 14); } }
 
     // Vents breathe; one of them now and then lets go.
     if (!this.low || Math.random() < 0.5) for (const x of VENTS) soft.emit(STEAM, x, 0.85, -4.9, times(3 + 2 * storm, dt), this.steamC, 1.57 + storm);
     this.vent.t -= dt; if (this.vent.t < 0) { soft.emit(JET, VENTS[this.vent.i], 0.85, -4.9, times(40, dt), this.steamC, 1.57); if (this.vent.t < -0.9) { this.vent.t = between(2.5, 7); this.vent.i = Math.floor(Math.random() * VENTS.length); } }
 
     // Things that turn and swing.
-    P2.set(DISH, 10.2, 3.2, -6.6, 0, Math.sin(t * 0.4) * 1.2 + t * 0.1, 0); P2.set(FAN0, -3.2, 1.06, -6.2, 0, t * 9, 0, 0.8); P2.set(FAN1, 8.6, 1.42, -5.7, 0, t * 7, 0, 1.1);
+    P2.set(DISH, 10.2, 3.2, -6.6, 0, 0.5 + 0.05 * Math.sin(t * 1.4) * storm, 0); P2.set(FAN0, -3.2, 1.06, -6.2, 0, t * 9, 0, 0.8); P2.set(FAN1, 8.6, 1.42, -5.7, 0, t * 7, 0, 1.1);
     this.swingV += (-this.swing * 22 - this.swingV * 1.1 - storm * gust * 7 + Math.sin(t * 1.3) * 0.6) * dt; this.swing += this.swingV * dt;
     P2.set(SIGN, 4.8, 3.18, -4.45, this.swing * 0.3, 0, Math.max(-1.2, Math.min(1.2, this.swing)));
-    glow.put(CELL.dot, 4.8, 2.4, -4.6, 1.9, 1.5, 0, this.neon, 0.25 * dim);
 
-    // Hologram: pictures change every seven seconds; the arts and the knockout take it over.
-    const h = this.holo.value; h.x = (t / 7) % 4; h.y = 1; if (mood.crown > 0.2) h.set(4 + mood.crownWho * 0.99, 1, 0, 0); if (mood.koAge < 0.5) h.y = Math.random() < 0.5 ? 0.1 : 1;
-    glow.put(CELL.dot, 7.5, 4.6, -14.8, 15, 10, 0, this.neon, 0.2 * dim);
+    // One of the poster's lamps has a bad contact.
+    this.poster.value.set(this.u.uPulse.value, 0.35 + 0.65 * this.u.uMain.value, 0, 0);
 
     this.storm(f, storm);
   }
@@ -223,7 +216,7 @@ export class Rooftops extends Base {
     if ((b.next -= dt) <= 0) this.strike(Math.random() < 0.15 + 0.35 * storm ? 0.25 : 1, storm);
     if (b.t > 0) {
       b.t -= dt; const on = b.t > 0.34 || (b.t < 0.24 && b.t > 0.12) ? 1 : 0.2, d = 0.35 + 0.65 * dim;
-      if (b.far < 0.5) { glow.put(CELL.bolt, -13, 56, -89, 26, 36, 0, this.boltC, on * d, 7); glow.put(CELL.bolt, -10, 54, -89.5, 34, 42, 0.5, this.boltC, on * d * 0.5, 4); glow.put(CELL.flare, -13, 38.4, -88, 46, 26, 0, this.boltC, on * d, 4); }
+      if (b.far < 0.5) { glow.put(CELL.bolt, -13, 56, -89, 26, 36, 0, this.boltC, on * d, 7); glow.put(CELL.bolt, -10, 54, -89.5, 34, 42, 0.5, this.boltC, on * d * 0.5, 4); glow.put(CELL.dot, -13, 38.4, -88, 30, 24, 0, this.boltC, on * d, 2); }
       else glow.put(CELL.bolt, b.x, 48, -150, 50, 80, b.r, this.boltC, on * d, 5);
     }
     if (b.thunder > 0 && (b.thunder -= dt) <= 0) this.rumble = Math.max(this.rumble, b.power);
@@ -241,41 +234,18 @@ export class Rooftops extends Base {
     if (c === 'round' && this.train < -150) this.trainGo = 0.02;
   }
   shake(x: number, s: number, f: ArenaFrame) { super.shake(x, s, f); this.swingV += (x < 4.8 ? 1 : -1) * s * 5; }
-  bump(side: number, y: number, f: ArenaFrame) { super.bump(side, y, f); this.swingV += side * 9; f.glow.emit(GLASS, side * (WALL - 0.2), Math.max(1, y), 0, this.low ? 5 : 12, this.boltC, side < 0 ? 0.8 : 2.3); f.glow.emit(BURST, 4.8, 2.5, -4.7, side > 0 ? 14 : 0, this.lampC, -1.57, 0.6); }
+  bump(side: number, y: number, f: ArenaFrame) { super.bump(side, y, f); this.swingV += side * 9; f.glow.emit(GLASS, side * (WALL - 0.2), Math.max(1, y), 0, this.low ? 3 : 7, this.beamC, side < 0 ? 0.8 : 2.3); f.glow.emit(BURST, 4.8, 2.5, -4.7, side > 0 ? 14 : 0, this.lampC, -1.57, 0.6); }
   play(i: number) { if (i === 0) { this.train = -200; this.trainGo = 0; } else if (i === 1) { this.ship = 2; this.hunt = 1; } else if (i === 2) this.strike(1, 0); else if (i === 3) this.strike(0.1, 1); else if (i === 4) this.plane.t = 0; }
 }
 const VENTS = [-5.4, 2.2, 6.9];
 
-/** Four original pictures, a hero's mark while their Crown Art lasts, and the flaws of a cheap projector. */
-const HOLO = /* glsl */ `
-  float t = uTime, n = floor(uShow.x), k = fract(uShow.x), cut = smoothstep(0.0, 0.05, k) * smoothstep(1.0, 0.95, k);
-  float line = floor(q.y * 45.0), slip = (hash1(line + floor(t * 13.0)) - 0.5) * (0.02 + 0.5 * (1.0 - cut)); q.x += slip * step(0.94 - 0.8 * (1.0 - cut), hash1(line * 1.7 + floor(t * 9.0)));
-  vec3 A = vec3(1.0, 0.2, 0.55), B = vec3(0.15, 0.9, 1.0), G = vec3(1.0, 0.72, 0.25), c = vec3(0.0);
-  if (n > 3.5) { float s = step(0.5, k); vec2 p = q * (0.55 - 0.05 * sin(t * 9.0)); float m = texture2D(uMarks, vec2((clamp(p.x * 0.78 + 0.5, 0.0, 1.0) + s) * 0.25, clamp(p.y * 0.78 + 0.5, 0.0, 1.0))).a; c = uCrown.rgb * 1.6 * m + uCrown.rgb * ring(fract(length(q) * 1.2 - t * 1.4) - 0.5, 0.12) * 0.7; cut = 1.0; }
-  else if (n < 0.5) { // a sun breaking up into rings over folded hills
-    vec2 p = q - vec2(0.0, -0.35); float d = length(p); for (int i = 0; i < 6; i++) { float r = fract(float(i) / 6.0 + t * 0.06); c += mix(G, A, r) * ring(d - r * 2.2, 0.02 + r * 0.05) * (1.0 - r) * step(0.0, p.y); }
-    c += G * fill(d - 0.3) * step(0.0, p.y); for (int i = 0; i < 3; i++) { float f = float(i), h = -0.45 - f * 0.17 + 0.22 * abs(fract(q.x * (0.5 + f * 0.23) + f * 0.37 + t * 0.03 * (f + 1.0)) - 0.5) * 2.0; c = mix(c, mix(B, A, f * 0.4) * (0.35 + 0.65 * smoothstep(0.05, 0.0, abs(q.y - h))), step(q.y, h) * 0.85); }
-  } else if (n < 1.5) { // a ribbon that never ends
-    for (int i = 0; i < 5; i++) { float f = float(i), y = 0.5 * sin(q.x * 1.6 + t * 1.3 + f * 0.35) * cos(q.x * 0.7 - t * 0.6 + f * 0.2), w = 0.05 + 0.05 * cos(q.x * 1.6 + t * 1.3 + f * 0.35); c += mix(B, A, f / 4.0) * smoothstep(w, w * 0.2, abs(q.y - y - (f - 2.0) * 0.1)) * 0.8; }
-  } else if (n < 2.5) { // the crown, turning, coming apart and closing again
-    float a = t * 1.1, sx = cos(a), gap = 0.12 + 0.1 * sin(t * 2.0); vec2 p = vec2(q.x / (abs(sx) * 0.9 + 0.12), q.y); p.x -= sign(p.x) * gap * 0.6; vec2 e = p * 0.42; float m = texture2D(uMarks, vec2((clamp(e.x + 0.5, 0.0, 1.0) + 2.0) * 0.25, clamp(e.y + 0.5, 0.0, 1.0))).a * step(abs(e.x), 0.49) * step(abs(e.y), 0.49);
-    c = G * m * (0.6 + 0.6 * smoothstep(0.2, 0.0, abs(fract(p.x * 0.3 - t * 0.4) - 0.5))); c += A * ring(ngon(q, 6.0, 0.86), 0.02) * 0.7; for (int i = 0; i < 5; i++) c += B * smoothstep(0.03, 0.0, length(q - 0.95 * vec2(cos(t + float(i) * 1.2566) * 1.5, sin(t + float(i) * 1.2566) * 0.86)));
-  } else { // shapes within shapes
-    float s = 0.0; for (int i = 0; i < 6; i++) { float r = fract(float(i) / 6.0 + t * 0.09); vec2 p = turn(r * 2.6 + t * 0.2) * q; c += mix(A, B, fract(r * 2.0 + 0.2)) * ring(ngon(p, 4.0, r * 1.7), 0.03) * sin(r * 3.14); } c += G * fill(ngon(turn(-t * 0.8) * q, 3.0, 0.14)); }
-  vec2 e = abs(q) - vec2(vAsp - 0.03, 0.97); float edge = smoothstep(0.03, 0.0, abs(max(e.x, e.y))), inside = step(max(e.x, e.y), 0.0);
-  c = c * inside + (n > 3.5 ? uCrown.rgb : B) * edge * 0.6 + vec3(0.05, 0.1, 0.17) * inside * 0.7;
-  c *= 0.72 + 0.28 * sin(q.y * 150.0 + t * 7.0); c *= 0.9 + 0.1 * sin(t * 41.0) * sin(t * 3.7);
-  return c * 1.9 * uShow.y * (0.3 + 0.7 * cut);`;
-
-/** Dark shapes near the lens: a lamp mast, railing, pipes with a valve, cables with a drip loop. Each is drawn in −1…1. */
-function FORE(g: CanvasRenderingContext2D, cell: number) {
-  const dark = '#000', lit = '#b0b0b0'; g.fillStyle = dark; g.strokeStyle = dark; g.lineCap = 'round';
-  const bar = (x0: number, y0: number, x1: number, y1: number, w: number) => { g.strokeStyle = dark; g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); g.strokeStyle = lit; g.lineWidth = w * 0.14; const n = w * 0.36 / Math.max(0.01, Math.hypot(x1 - x0, y1 - y0)); g.beginPath(); g.moveTo(x0 + (y1 - y0) * n, y0 - (x1 - x0) * n); g.lineTo(x1 + (y1 - y0) * n, y1 - (x1 - x0) * n); g.stroke(); };
-  switch (cell) {
-    case 0: bar(-0.3, 1.1, -0.3, -0.72, 0.2); bar(-0.3, -0.72, 0.45, -0.8, 0.14); g.fillStyle = dark; g.beginPath(); g.moveTo(0.2, -0.86); g.lineTo(0.82, -0.8); g.lineTo(0.72, -0.6); g.lineTo(0.24, -0.66); g.fill(); g.fillStyle = '#fff'; g.fillRect(0.3, -0.655, 0.38, 0.045); bar(-0.62, 1.1, -0.62, 0.1, 0.12); bar(-0.62, 0.1, -0.3, -0.06, 0.1); g.fillStyle = dark; g.fillRect(-0.52, 0.15, 0.42, 0.42); g.fillStyle = lit; g.fillRect(-0.5, 0.17, 0.38, 0.03); break;
-    case 1: for (const x of [-0.8, 0, 0.8]) bar(x, 1.1, x, -0.5, 0.13); bar(-1, -0.5, 1, -0.5, 0.17); bar(-1, 0.15, 1, 0.15, 0.1); break;
-    case 2: bar(0.2, 1.1, 0.2, -1, 0.34); bar(-0.32, 1.1, -0.32, -0.25, 0.2); bar(-0.32, -0.25, 0.2, -0.42, 0.18); for (const y of [-0.6, 0.35]) { g.fillStyle = dark; g.fillRect(-0.04, y, 0.48, 0.12); g.fillStyle = lit; g.fillRect(-0.04, y, 0.48, 0.02); } g.strokeStyle = dark; g.lineWidth = 0.09; g.beginPath(); g.ellipse(-0.5, 0.35, 0.2, 0.26, 0, 0, 7); g.stroke(); bar(-0.7, 0.35, -0.3, 0.35, 0.06); break;
-    case 3: for (let i = 0; i < 4; i++) { g.strokeStyle = dark; g.lineWidth = 0.07 - i * 0.008; g.beginPath(); g.moveTo(-1, -0.95 + i * 0.12); g.bezierCurveTo(-0.4, 0.1 + i * 0.22, 0.2, 0.2 + i * 0.12, 1, -1.05); g.stroke(); } g.fillStyle = dark; g.beginPath(); g.ellipse(-0.1, 0.32, 0.09, 0.2, 0.2, 0, 7); g.fill(); g.fillStyle = lit; g.fillRect(-0.15, 0.2, 0.025, 0.18); break;
-    default: break;
-  }
-}
+/** A printed poster: the emblem, three lines of type, paper that has been out in the rain, and pools of light from the lamps below. */
+const POSTER = /* glsl */ `
+  float flick = uShow.x; vec3 paper = vec3(0.52, 0.46, 0.36), ink = vec3(0.32, 0.035, 0.03), c = paper;
+  vec2 e = (q - vec2(-vAsp + 1.0, 0.02)) / 0.78; if (abs(e.x) < 1.0 && abs(e.y) < 1.0) c = mix(c, ink, texture2D(uMarks, vec2((e.x * 0.5 + 0.5 + 2.0) * 0.25, e.y * 0.5 + 0.5)).a);
+  float x0 = -vAsp + 2.05, H = 0.62; for (int i = 0; i < 3; i++) { float y = 0.42 - float(i) * 0.42, h = i == 0 ? 0.4 : 0.3; c = mix(c, i == 0 ? ink : vec3(0.04, 0.04, 0.045), wordAt(float(i), vec2((q.x - x0) / (8.0 * h), (q.y - y) / h + 0.5))); }
+  c = mix(c, ink, step(q.y, -0.86));
+  float wear = texture2D(uNoise, q * 0.21).r, run = texture2D(uNoise, vec2(q.x * 0.7, q.y * 0.04)).r; c *= 0.45 + 0.8 * wear; c *= 0.7 + 0.45 * run;
+  vec2 sheet = abs(fract(vec2(q.x * 0.72, q.y * 0.5) + 0.5) - 0.5); c *= 1.0 - 0.3 * step(min(sheet.x, sheet.y), 0.004);
+  float l = 0.05; for (int i = 0; i < 4; i++) { vec2 d = q - vec2((float(i) - 1.5) * 0.99, -1.25); l += (i == 2 ? flick : 1.0) * 1.15 * exp(-dot(d, d) * vec2(1.0, 0.55).y) / (1.0 + dot(d, d) * 1.4); }
+  return c * l * vec3(1.0, 0.94, 0.82) * uShow.y + uFlash * c * 0.6;`;

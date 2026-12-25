@@ -26,6 +26,7 @@ import { Cape, capeMaterial, type CapeSpec } from './cape';
 import type { AnchorName } from './anchors';
 import { dress } from './costume';
 import { costumeMaterial } from './costumeMaterial';
+import { loadReal } from './realkit';
 import { loadClips, warmClips } from './clips';
 import { BodyScan, Slot } from './garment';
 import { withRim, type Rim } from './rim';
@@ -56,8 +57,13 @@ interface Template {
 const templates = new Map<BodyKind, Template>();
 let loading: Promise<void> | null = null;
 
-/** Load both bodies and the animation clips (cached; safe to call again). Failures are logged and leave the blocky fallback, and poses without clips. */
-export function preloadHeroes(assets: AssetLoader): Promise<void> {
+/**
+ * Load both bodies, the animation clips and the light of real places (cached; safe to call again).
+ * `stages`: also what the stages are made of (the customise page can do without). Failures are
+ * logged and leave the blocky fallback, and poses without clips.
+ */
+export function preloadHeroes(assets: AssetLoader, stages = true): Promise<void> {
+  const real = loadReal(assets, stages);
   if (!loading) {
     loading = Promise.all((['male', 'female'] as const).map(async (kind) => {
       try {
@@ -74,7 +80,7 @@ export function preloadHeroes(assets: AssetLoader): Promise<void> {
       if (templates.size < 2) loading = null; // let a later call try again
     });
   }
-  return loading;
+  return Promise.all([loading, real]).then(() => undefined);
 }
 
 /** Cut a hero's costume to fit ahead of time (it takes a while, and is kept). Call after `preloadHeroes`. */
@@ -377,7 +383,7 @@ export class HeroBody {
     const tintHair = (mesh: THREE.Mesh) => {
       const src = mesh.material as THREE.MeshStandardMaterial;
       let m = hairMats.get(src) as THREE.MeshStandardMaterial | undefined;
-      if (!m) { m = this.bin.add(src.clone()); m.color.copy(hairCol).multiplyScalar(1.6); m.roughness = 0.6; hairMats.set(src, m); withRim(m, rim, 'duel-hair'); }
+      if (!m) { m = this.bin.add(src.clone()); m.color.copy(hairCol).multiplyScalar(1.15); m.roughness = 0.46; hairMats.set(src, m); withRim(m, rim, 'duel-hair'); }
       mesh.material = m;
     };
     for (const n of ALL_HAIR) {
@@ -736,6 +742,7 @@ export class HeroBody {
       }
     }
     else if (p[P.grL] > 0.02) this.bringNear(l, r, p[P.grL]);
+    if (p[P.grL] > 0.02) slide += this.makeRoom(l, r, p[P.grL]);
     _o.addScaledVector(_d, slide);
     // blade edge-on to the body: x across, y up
     _x.set(0, 1, 0).applyQuaternion(this.D[Q.H]).cross(_d);
@@ -749,16 +756,17 @@ export class HeroBody {
     _t.copy(r.grip).applyMatrix4(r.hand.M);
     const arm = this.armSpan(l);
     _c.setFromMatrixPosition(l.up.M).sub(_t);
-    const foot = _c.dot(_d), gap = Math.sqrt(Math.max(0, _c.lengthSq() - foot * foot)), half = Math.sqrt(Math.max(0, arm * arm - gap * gap));
+    const foot = _c.dot(_d), gap = Math.sqrt(Math.max(0, _c.lengthSq() - foot * foot)), half = Math.sqrt(Math.max(0, (arm - 0.03) ** 2 - gap * gap));
     let at = Math.min(foot + half, Math.max(foot - half, p[P.grD]));
     if (Math.abs(at) < 0.13) at = foot >= 0 || foot + half > 0.13 ? 0.13 : -0.13; // not on top of the other hand
-    w *= 1 - Math.min(1, Math.max(0, (gap - arm + 0.03) / 0.05, (Math.abs(at - foot) - half) / 0.05));
+    w *= 1 - Math.min(1, Math.max(0, (gap - arm - 0.06) / 0.12, (Math.abs(at - foot) - half - 0.05) / 0.12));
     this.offHand = this.offWeight = w;
     if (w < 0.01) return;
     _t.addScaledVector(_d, at);
     // The hand turns as the forearm moves, so go round a few times.
     const n = 5, part = w > 0.999 ? 1 : 1 - Math.pow(1 - w, 1 / n);
-    for (let it = 0; it < n; it++) {
+    for (let it = 0; it < 12; it++) {
+      if (it >= n) { _g.copy(l.grip).applyMatrix4(l.hand.M).sub(_t); if (w < 0.999 || _g.addScaledVector(_d, -_g.dot(_d)).lengthSq() < 4e-4) break; }
       // where the wrist must be for the fist to sit on the shaft
       this.grasp(l, _d, 1);
       _w.setFromMatrixPosition(l.hand.M);
@@ -775,9 +783,30 @@ export class HeroBody {
   /** From the shoulder to the middle of the fist, with the elbow not quite straight. */
   private armSpan(a: Arm): number { return (_s.setFromMatrixPosition(a.up.M).distanceTo(_e.setFromMatrixPosition(a.lo.M)) + _e.distanceTo(_h.setFromMatrixPosition(a.hand.M))) * 0.97 + 0.065; }
 
+  /**
+   * The front hand must have a place on the shaft ahead of the rear one. Where
+   * the rear fist has been driven past what the front arm can reach, it slides
+   * back along the shaft (which stays where it is). Returns how far (m).
+   */
+  private makeRoom(l: Arm, r: Arm, w: number): number {
+    const arm = this.armSpan(l) - 0.03;
+    let moved = 0;
+    for (let it = 0; it < 2; it++) {
+      _t.setFromMatrixPosition(l.up.M).sub(_o);
+      const foot = _t.dot(_d), gap2 = Math.max(0, _t.lengthSq() - foot * foot), need = Math.min(0.42 - moved, 0.17 - foot - Math.sqrt(Math.max(0, arm * arm - gap2))) * Math.min(1, w);
+      if (need < 0.004) break;
+      _w.setFromMatrixPosition(r.hand.M).addScaledVector(_d, -need);
+      const ox = _o.x, oy = _o.y, oz = _o.z;
+      this.reach(r, _w, 1); this.grasp(r, _d, 1);
+      _o.copy(r.grip).applyMatrix4(r.hand.M);
+      moved += (ox - _o.x) * _d.x + (oy - _o.y) * _d.y + (oz - _o.z) * _d.z;
+    }
+    return moved;
+  }
+
   /** The rear arm carries the shaft in until the front hand can reach it (`_o` = the rear fist, `_d` = the shaft; both kept up to date). */
   private bringNear(l: Arm, r: Arm, w: number) {
-    const span = this.armSpan(l) - 0.02;
+    const span = this.armSpan(l) - 0.05;
     for (let it = 0; it < 3; it++) {
       _t.setFromMatrixPosition(l.up.M).sub(_o);
       _t.addScaledVector(_d, -_t.dot(_d));

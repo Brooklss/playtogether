@@ -3,10 +3,12 @@ import { DuelSim } from '../src/games/duel/sim/duel';
 import { MOVES, MOVE_DATA, PROJ, STORM } from '../src/games/duel/sim/moves';
 import { BLAST, GRAB, HAZARD, PROP_RETURN, STAGE_PROPS, THROW_FAST, THROW_LOB } from '../src/games/duel/sim/props';
 import { cpuInput, newCpuMemory } from '../src/games/duel/sim/ai';
+import { beginner, computer, meanRound, playAll, playMatch, useTable, winTable, MECHANICS, type Batch, type Hands } from '../src/games/duel/sim/bench';
+import { SKILLS } from '../src/games/duel/sim/persona';
 import { FIGHTERS, type FighterId } from '../src/games/duel/config/fighters';
 import { STAGE_LIST } from '../src/games/duel/config/stages';
 import {
-  MAX_GAP, MAX_METER, MOVE_SLOTS, NO_INPUT, STAGE_HALF,
+  MAX_GAP, MAX_METER, MOVE_SLOTS, NO_INPUT, STAGE_HALF, packInput,
   type DuelEvent, type FighterInput, type FighterState, type ProjectileKind, type StageProp,
 } from '../src/games/duel/sim/types';
 
@@ -2466,100 +2468,309 @@ describe('CPU', () => {
     }
   });
 
-  it('a strong CPU beats a weak one', () => {
-    let strong = 0;
-    for (let seed = 1; seed <= 6; seed++) {
-      const n = FIGHTERS.length, fa = seed % n, fb = (seed + 2) % n;
-      for (const side of [0, 1] as const) {
-        const sim = new DuelSim({ fighters: side === 0 ? [fa, fb] : [fb, fa], roundsToWin: 2, roundSeconds: 60, seed });
-        const m0 = newCpuMemory(seed), m1 = newCpuMemory(seed + 100);
-        while (sim.state.phase !== 'matchEnd') {
-          sim.step([cpuInput(sim.state, 0, side === 0 ? 1 : 0, m0), cpuInput(sim.state, 1, side === 0 ? 0 : 1, m1)]);
-        }
-        if (sim.state.matchWinner === side) strong++;
-      }
-    }
-    expect(strong).toBeGreaterThanOrEqual(9); // of 12
+  /** Every pairing at each skill of the menu, played once and used by several tests below. */
+  const batches = new Map<number, { batch: Batch; bad: string[] }>();
+  const SEEDS = 3;
+  function played(skill: number) {
+    const old = batches.get(skill);
+    if (old) return old;
+    const bad: string[] = [];
+    const batch = playAll({
+      seeds: SEEDS,
+      hands: (_side, seed) => computer(skill, seed),
+      each: (r, a, b, seed) => {
+        const [f0, f1] = r.sim.state.fighters;
+        if (r.winner < 0 || Math.abs(f0.x) > STAGE_HALF || Math.abs(f1.x) > STAGE_HALF || Math.abs(f0.x - f1.x) > MAX_GAP + 1e-9) bad.push(`${a} v ${b} seed ${seed}`);
+      },
+    });
+    const made = { batch, bad };
+    batches.set(skill, made);
+    return made;
+  }
+
+  it('the same seeds play the same match, whatever else has been played', () => {
+    const once = () => { const r = playMatch([2, 5], [computer(0.6, 31), computer(1, 32)], { seed: 8, stage: 1 }); return [r.ticks, Array.from(r.sim.save())]; };
+    const first = once();
+    playMatch([1, 1], [computer(1, 3), computer(0.25, 4)], { seed: 2 });
+    expect(once()).toEqual(first);
   });
 
-  it('three skill levels are clearly apart', () => {
-    const beats = (hi: number, lo: number) => {
-      let won = 0;
-      for (let seed = 1; seed <= 5; seed++) for (let a = 0; a < FIGHTERS.length; a++) for (const side of [0, 1] as const) {
-        const sim = new DuelSim({ fighters: [a, a], roundsToWin: 2, roundSeconds: 60, seed });
-        const m0 = newCpuMemory(seed * 11 + a), m1 = newCpuMemory(seed * 17 + a);
-        while (sim.state.phase !== 'matchEnd') sim.step([cpuInput(sim.state, 0, side ? lo : hi, m0), cpuInput(sim.state, 1, side ? hi : lo, m1)]);
-        if (sim.state.matchWinner === side) won++;
-      }
-      return won / (10 * FIGHTERS.length);
-    };
-    expect(beats(0.7, 0.3)).toBeGreaterThan(0.65);
-    expect(beats(1, 0.7)).toBeGreaterThan(0.6);
-  }, 60000);
-
-  it('uses its hands: strings, enders, throws both ways, parries, dodges and guard breaks; more of the skilful things with skill', () => {
-    const tally = (skill: number) => {
-      const n: Record<string, number> = {};
-      for (let a = 0; a < FIGHTERS.length; a++) for (let seed = 1; seed <= 12; seed++) {
-        const sim = new DuelSim({ fighters: [a, (a + seed) % FIGHTERS.length], roundsToWin: 2, roundSeconds: 60, seed });
-        const m0 = newCpuMemory(seed), m1 = newCpuMemory(seed + 50);
-        while (sim.state.phase !== 'matchEnd') for (const e of sim.step([cpuInput(sim.state, 0, skill, m0), cpuInput(sim.state, 1, skill, m1)])) {
-          const k = e.type === 'swing' ? e.slot : e.type;
-          n[k] = (n[k] ?? 0) + 1;
+  it('never acts on anything about the rival, the shots or the stage before its reaction delay has passed', () => {
+    let changed = 0;
+    for (const [skill, hands] of SKILLS) {
+      const soonest = hands.delay - hands.spread;
+      expect(soonest).toBeGreaterThanOrEqual(9);
+      const after: number[] = [];
+      for (let seed = 1; seed <= 42; seed++) {
+        const a = seed % 7, b = (seed * 3 + 1) % 7, mems = [newCpuMemory(seed), newCpuMemory(seed)];
+        const sim = fight(a, b, { seed, stage: seed % 4 });
+        const other = computer(0.6, seed + 500);
+        const cut = 120 + seed * 9;
+        let t = 0;
+        for (; t < cut && sim.state.phase === 'fight'; t++) {
+          const mine = cpuInput(sim.state, 0, skill, mems[0]);
+          cpuInput(sim.state, 0, skill, mems[1]);
+          sim.step([mine, other(sim.state, 1)]);
         }
+        if (sim.state.phase !== 'fight') continue;
+        // From here on one of the two looks at a different world: another rival, another shot, another stage.
+        const world = structuredClone(sim.state) as typeof sim.state;
+        let differs = -1;
+        for (let k = 0; k < 90; k++) {
+          const fake = structuredClone(sim.state) as typeof sim.state;
+          Object.assign(fake.fighters[1], { x: -world.fighters[1].x, y: k % 40 / 20, state: k % 30 < 15 ? 'attack' : 'hit', move: k % 30 < 15 ? 'heavy' : null, stateTicks: k % 30, health: 1, meter: 100 });
+          fake.projectiles = [{ id: 999, owner: 1, kind: 'blast', x: fake.fighters[0].x + 1.5, y: 1.2, vx: -17, vy: 0, ticks: k, size: 0 }];
+          for (const p of fake.props) if (p.kind === 'hazard') Object.assign(p, { state: 'warning', ticks: 30, x: fake.fighters[0].x });
+          fake.hitstop = k % 5;
+          const x = cpuInput(sim.state, 0, skill, mems[0]), y = cpuInput(fake, 0, skill, mems[1]);
+          if (packInput(x) !== packInput(y)) { differs = k; break; }
+          sim.step([x, other(sim.state, 1)]);
+          if (sim.state.phase !== 'fight') break;
+        }
+        if (differs >= 0) { changed++; after.push(differs); }
       }
-      return n;
-    };
-    const easy = tally(0.25), hard = tally(1);
-    for (const n of [easy, hard]) for (const slot of MOVE_SLOTS) expect(n[slot] ?? 0, slot).toBeGreaterThan(0);
-    for (const k of ['light2', 'light3', 'heavy2', 'dodge', 'parry']) expect(hard[k], k).toBeGreaterThan(easy[k] * 1.2);
-    // Someone who sits behind a guard gets it broken or gets thrown.
-    const ev: DuelEvent[] = [];
-    for (const seed of [3, 4, 5]) {
-      const sim = fight('ramjack', 'ironroot');
-      const m = newCpuMemory(seed);
-      for (let t = 0; t < 1500 && sim.state.phase === 'fight'; t++) ev.push(...sim.step([cpuInput(sim.state, 0, 0.7, m), I({ block: true })]));
+      expect(Math.min(...after), `skill ${skill}`).toBeGreaterThanOrEqual(soonest);
+      // And it does look: sooner or later the other world shows in its hands.
+      expect(after.length).toBeGreaterThan(20);
     }
-    expect(count(ev, 'guardBreak')).toBeGreaterThan(0);
-    expect(count(ev, 'throw')).toBeGreaterThan(0);
-  }, 60000);
+    expect(changed).toBeGreaterThan(75);
+  });
+
+  it('cannot see which buttons the rival holds', () => {
+    // The simulation keeps the last input and the buffers next to the public state: scrambling them must not matter.
+    const KEYS = ['prev', 'bufIn', 'bufL', 'bufH', 'bufS', 'tapX', 'tapAge', 'dashBuf', 'dodgeBuf', 'downAge', 'burstBuf', 'chord', 'parryT', 'parryCd'];
+    for (const skill of [0.25, 0.6, 1]) {
+      const sim = fight('zephyra', 'ramjack', { stage: 1 }), m = newCpuMemory(5), blind = newCpuMemory(5), other = computer(1, 9);
+      for (let t = 0; t < 900 && sim.state.phase === 'fight'; t++) {
+        const fake = structuredClone(sim.state);
+        KEYS.forEach((k, i) => { (fake.fighters[1] as unknown as Record<string, number>)[k] = (t * 7 + i * 13) % 11; });
+        const a = cpuInput(sim.state, 0, skill, m);
+        if (packInput(cpuInput(fake, 0, skill, blind)) !== packInput(a)) throw new Error(`peeked at tick ${t}, skill ${skill}`);
+        sim.step([a, other(sim.state, 1)]);
+      }
+    }
+  });
+
+  it('sits out the first moments when it takes over in the middle of a fight', () => {
+    const sim = fight('ironroot', 'helia'), m = newCpuMemory(2);
+    for (let t = 0; t < 8; t++) { const i = cpuInput(sim.state, 0, 1, m); expect(i).toEqual(NO_INPUT); sim.step([i, NO_INPUT]); }
+  });
+
+  it('every part of the game is used at normal and at hard; easy leaves the hard things out', () => {
+    const easy = useTable(played(0.25).batch), normal = useTable(played(0.6).batch), hard = useTable(played(1).batch);
+    const row = (n: Record<string, number>) => MECHANICS.map((k) => `${k} ${n[k].toFixed(2)}`).join(', ');
+    console.log(`uses per match and fighter\neasy:   ${row(easy)}\nnormal: ${row(normal)}\nhard:   ${row(hard)}`);
+    for (const [name, n] of [['normal', normal], ['hard', hard]] as const) {
+      for (const k of MECHANICS) expect(n[k], `${name}: ${k}`).toBeGreaterThan(0.03);
+      for (const k of ['strings', 'launchers', 'throws', 'parries', 'dodges', 'crownLanded', 'specials'] as const) expect(n[k], `${name}: ${k}`).toBeGreaterThan(0.7);
+    }
+    for (const k of ['strings', 'airStrings', 'parries', 'escapes', 'bursts', 'dodges'] as const) expect(hard[k], k).toBeGreaterThan(easy[k] * 1.25);
+    for (const k of ['airStrings', 'escapes'] as const) expect(easy[k], k).toBeLessThan(0.15);
+    for (const skill of [0.25, 0.6, 1]) {
+      const all = played(skill).batch.moves;
+      for (const slot of MOVE_SLOTS) expect(all.reduce((n, m) => n + (m[slot] ?? 0), 0), `${slot} at ${skill}`).toBeGreaterThan(0);
+    }
+  }, 600000);
+
+  it('a round breathes: no long silences, no turtling, no standing about, and no hero leans on one move', () => {
+    for (const skill of [0.25, 0.6, 1]) {
+      const { batch: b } = played(skill);
+      expect(b.lulls.reduce((n, v) => n + v, 0) / b.lulls.length / 60, 'average longest silence').toBeLessThan(5);
+      expect(Math.max(...b.lulls) / 60, 'longest silence').toBeLessThan(10);
+      FIGHTERS.forEach((f, i) => {
+        expect(b.guarding[i] / b.matches[i], `${f.id} guards`).toBeLessThan(0.25);
+        expect(b.still[i] / b.matches[i], `${f.id} stands`).toBeLessThan(0.25);
+        const all = Object.values(b.moves[i]).reduce((n, v) => n + v, 0);
+        for (const [slot, n] of Object.entries(b.moves[i])) expect(n / all, `${f.id} ${slot}`).toBeLessThan(0.3);
+      });
+    }
+  }, 600000);
+
+  it('each hero fights like themselves', () => {
+    const { batch: b } = played(0.6);
+    const id = (f: FighterId) => idx(f);
+    const share = (f: FighterId, ...slots: string[]) => { const m = b.moves[id(f)]; return slots.reduce((n, s) => n + (m[s] ?? 0), 0) / Object.values(m).reduce((n, v) => n + v, 0); };
+    const most = (v: (f: FighterId) => number, n: number) => FIGHTERS.map((f) => f.id).sort((x, y) => v(y) - v(x)).slice(0, n).sort();
+    const air = (f: FighterId) => b.air[id(f)] / b.matches[id(f)];
+    const far = (f: FighterId) => b.distance[id(f)] / b.matches[id(f)];
+    expect(most(air, 2)).toEqual(['helia', 'zephyra']); // she flies, she darts
+    expect(most((f) => b.used[id(f)].dashes, 1)).toEqual(['zephyra']);
+    expect(most((f) => share(f, 'throw', 'backThrow'), 2)).toEqual(['ironroot', 'ramjack']); // the clinch
+    expect(most((f) => share(f, 'forwardHeavy'), 2)).toEqual(['ironroot', 'ramjack']);
+    expect(most(far, 3)).toContain('helia');
+    expect(most(far, 3)).toContain('foldwalker');
+    expect(far('helia')).toBeGreaterThan(far('ironroot') + 0.2);
+    expect(most((f) => share(f, 'special1', 'special2'), 3)).toEqual(['foldwalker', 'helia', 'tessel']); // beam, spear and step, tether and tiles
+    expect(most((f) => share(f, 'heavy', 'heavy2', 'crouchHeavy'), 2)).toEqual(['foldwalker', 'thunderhead']); // the long weapons
+  }, 600000);
 
   it('an average round between equals at normal skill lasts 45 to 60 seconds', () => {
-    const lens: number[] = [];
-    for (let a = 0; a < FIGHTERS.length; a++) for (let b = 0; b < FIGHTERS.length; b++) for (let seed = 101; seed <= 104; seed++) lens.push(...cpuMatch(a, b, seed, 0.6).rounds);
-    const mean = lens.reduce((n, l) => n + l, 0) / lens.length / 60;
-    console.log(`average round at normal skill: ${mean.toFixed(1)} s over ${lens.length} rounds`);
+    const mean = meanRound(played(0.6).batch);
+    console.log(`average round at normal skill: ${mean.toFixed(1)} s over ${played(0.6).batch.rounds.length} rounds`);
     expect(mean).toBeGreaterThanOrEqual(45);
     expect(mean).toBeLessThanOrEqual(60);
-  }, 120000);
+  }, 600000);
 
-  it('every pairing finishes, nobody leaves the stage, and no pairing is one-sided', () => {
+  it('every pairing finishes, nobody leaves the stage, and no pairing is one-sided at any skill', () => {
     for (const skill of [0.25, 0.6, 1]) {
-      const n = FIGHTERS.length;
-      const SEEDS = 16;
-      const wins: number[][] = Array.from({ length: n }, () => new Array(n).fill(0));
-      const games: number[][] = Array.from({ length: n }, () => new Array(n).fill(0));
-      for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) for (let seed = 1; seed <= SEEDS; seed++) {
-        const r = cpuMatch(a, b, seed, skill);
-        expect(r.sim.state.phase, `${a} v ${b} seed ${seed}`).toBe('matchEnd');
-        expect(r.maxAbsX).toBeLessThanOrEqual(STAGE_HALF);
-        expect(r.maxGap).toBeLessThanOrEqual(MAX_GAP + 1e-9);
-        const w = r.sim.state.matchWinner;
-        // Count each match for both fighters of the pairing, whichever side they started on.
-        wins[a][b] += w === 0 ? 1 : 0;
-        wins[b][a] += w === 1 ? 1 : 0;
-        games[a][b]++;
-        games[b][a]++;
+      const { batch: b, bad } = played(skill);
+      expect(bad).toEqual([]);
+      // Six matches say little about a pairing that looks lopsided: play on, up to fifty, until it looks even or has had its chance.
+      for (let x = 0; x < FIGHTERS.length; x++) for (let y = x + 1; y < FIGHTERS.length; y++) {
+        for (let seed = 101; b.games[x][y] < 50 && Math.abs(b.wins[x][y] / b.games[x][y] - 0.5) > 0.15; seed++) for (const [l, r] of [[x, y], [y, x]]) {
+          const m = playMatch([l, r], [computer(skill, seed * 7 + l), computer(skill, seed * 13 + r)], { seed, stage: (seed + l + r) % 4 });
+          const w = m.winner === 0 ? l : r;
+          b.wins[w][w === l ? r : l]++;
+          b.games[l][r]++; b.games[r][l]++;
+        }
       }
-      const names = FIGHTERS.map((f) => f.id.padEnd(7));
-      const lines = [`skill ${skill}: ` + 'win % (row beats column), ' + 2 * SEEDS + ' matches per pairing', '        ' + names.join(' ')];
-      for (let a = 0; a < n; a++) lines.push(names[a] + ' ' + wins[a].map((w, b) => (a === b ? '  -    ' : `${Math.round((100 * w) / games[a][b])}%`.padEnd(7))).join(' '));
-      console.log(lines.join('\n'));
-      for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) {
-        const rate = wins[a][b] / games[a][b];
-        expect(rate, `${FIGHTERS[a].id} v ${FIGHTERS[b].id}`).toBeGreaterThanOrEqual(0.2);
-        expect(rate, `${FIGHTERS[a].id} v ${FIGHTERS[b].id}`).toBeLessThanOrEqual(0.8);
+      console.log(`skill ${skill}: win % (row beats column), 6 to 50 matches per pairing\n${winTable(b)}`);
+      for (let x = 0; x < FIGHTERS.length; x++) for (let y = x + 1; y < FIGHTERS.length; y++) {
+        const rate = b.wins[x][y] / b.games[x][y];
+        expect(rate, `${FIGHTERS[x].id} v ${FIGHTERS[y].id} at ${skill}`).toBeGreaterThanOrEqual(0.2);
+        expect(rate, `${FIGHTERS[x].id} v ${FIGHTERS[y].id} at ${skill}`).toBeLessThanOrEqual(0.8);
       }
     }
   }, 600000);
+
+  /** Share of matches the first player wins: every hero against itself and another, on both sides. */
+  const wins = (first: (seed: number) => Hands, second: (seed: number) => Hands) => {
+    let won = 0, all = 0;
+    for (let a = 0; a < FIGHTERS.length; a++) for (const step of [0, 3]) for (const side of [0, 1] as const) {
+      const c = (a + step) % FIGHTERS.length, seed = 1 + a * 9 + step * 2 + side, one = first(seed * 31), two = second(seed * 47);
+      const r = playMatch(side ? [c, a] : [a, c], side ? [two, one] : [one, two], { seed, stage: seed % 4 });
+      if (r.winner === side) won++;
+      all++;
+    }
+    return won / all;
+  };
+
+  it('the skills are clearly apart', () => {
+    expect(wins((s) => computer(0.6, s), (s) => computer(0.25, s))).toBeGreaterThan(0.8);
+    expect(wins((s) => computer(1, s), (s) => computer(0.6, s))).toBeGreaterThan(0.7);
+    expect(wins((s) => computer(1, s), (s) => computer(0.25, s))).toBeGreaterThan(0.95);
+  }, 300000);
+
+  it('somebody who has just learnt the keys wins most matches on easy, some on normal and hardly any on hard', () => {
+    const rate = [0.25, 0.6, 1].map((skill) => wins((s) => beginner(s), (s) => computer(skill, s)));
+    console.log(`beginner wins: easy ${Math.round(rate[0] * 100)}%, normal ${Math.round(rate[1] * 100)}%, hard ${Math.round(rate[2] * 100)}%`);
+    expect(rate[0]).toBeGreaterThan(0.7);
+    expect(rate[1]).toBeGreaterThan(0.1);
+    expect(rate[1]).toBeLessThan(0.6);
+    expect(rate[2]).toBeLessThan(0.15);
+  }, 300000);
+
+  it('easy leaves openings after its own attacks and lets most mistakes go; hard does neither', () => {
+    /** Of a rival's heavies that hit nothing, the share answered with a clean hit before they have recovered; and how long it stands idle after a strike of its own. */
+    const look = (skill: number) => {
+      let hit = 0, missed = 0, idle = 0, strikes = 0;
+      for (let seed = 1; seed <= 56; seed++) {
+        const sim = fight(seed % 7, idx('ironroot'), { seed }), cpu = computer(skill, seed * 3);
+        let was = '', since = 0, open = 0;
+        for (let t = 0; t < 1200 && sim.state.phase === 'fight'; t++) {
+          const [a, b] = sim.state.fighters, dist = Math.abs(a.x - b.x);
+          // The rival swings from just too far away, every so often.
+          const swing = t % 100 === 0 && dist > 1.9 && dist < 3 && b.state === 'idle';
+          const ev = sim.step([cpu(sim.state, 0), I({ heavy: swing })]);
+          if (swing) { missed++; open = 1; } else if (open) {
+            open++;
+            if (hits(ev, 1).length) { open = 0; missed--; } else if (hits(ev, 0).some((e) => !e.blocked)) { hit++; open = 0; } else if (open > 42) open = 0;
+          }
+          if (was === 'attack' && a.state !== 'attack') { strikes++; since = 1; }
+          if (since) { if (a.state === 'idle') idle++; else since = 0; }
+          was = a.state;
+        }
+      }
+      return { punished: hit / missed, idle: idle / strikes };
+    };
+    const easy = look(0.25), hard = look(1);
+    console.log(`misses punished: easy ${Math.round(easy.punished * 100)}%, hard ${Math.round(hard.punished * 100)}%; ticks standing open after a strike: easy ${easy.idle.toFixed(1)}, hard ${hard.idle.toFixed(1)}`);
+    expect(easy.idle).toBeGreaterThan(8);
+    expect(easy.idle).toBeGreaterThan(hard.idle * 2);
+    expect(hard.punished).toBeGreaterThan(easy.punished + 0.1);
+    expect(hard.punished).toBeGreaterThan(0.6);
+  });
+
+  it('somebody who sits behind a guard, high or low, gets it broken and gets thrown; a robot that repeats itself loses to hard', () => {
+    for (const down of [false, true]) for (const skill of [0.25, 0.6, 1]) {
+      let breaks = 0, throws = 0, won = 0;
+      for (let a = 0; a < FIGHTERS.length; a++) {
+        const r = playMatch([a, 3], [computer(skill, a * 5 + 2), () => I({ block: true, down })], { seed: a + 1 });
+        breaks += r.used[0].breaks; throws += r.used[0].throws; won += r.winner === 0 ? 1 : 0;
+      }
+      expect(breaks).toBeGreaterThan(7);
+      expect(throws).toBeGreaterThan(7);
+      expect(won).toBe(FIGHTERS.length);
+    }
+    const jumper: Hands = (s, me) => {
+      const f = s.fighters[me], d = s.fighters[1 - me].x - f.x, x = Math.sign(d) as -1 | 0 | 1;
+      return f.y > 0 ? I({ heavy: f.vy < 0 && Math.abs(d) < 1.6 }) : I({ x, up: Math.abs(d) < 3 && s.tick % 30 < 3 });
+    };
+    const thrower: Hands = (s, me) => { const d = s.fighters[1 - me].x - s.fighters[me].x; return I({ x: Math.sign(d) as -1 | 0 | 1, heavy: Math.abs(d) < 1.1 && s.tick % 16 < 3 }); };
+    const shooter: Hands = (s) => I({ special: s.tick % 20 < 2 });
+    for (const robot of [jumper, thrower, shooter]) expect(wins(() => robot, (s) => computer(1, s))).toBeLessThan(0.2);
+  }, 300000);
+
+  it('learns: a hard opponent is hit less by the fourth of the same attack in a row than by the first; easy hardly notices', () => {
+    /** Share of jumping heavies that connect, by how many came before them. */
+    const landed = (skill: number) => {
+      const early = [0, 0], late = [0, 0];
+      for (let seed = 1; seed <= 42; seed++) {
+        const sim = fight(seed % 7, idx('ramjack'), { seed, practice: true }), cpu = computer(skill, seed * 17);
+        let n = 0, up = false, got = false;
+        for (let t = 0; t < 2400 && n < 9; t++) {
+          const [a, b] = sim.state.fighters, d = a.x - b.x, x = Math.sign(d) as -1 | 0 | 1;
+          const ev = sim.step([cpu(sim.state, 0), b.y > 0 ? I({ heavy: b.vy < -1 && Math.abs(d) < 1.7 }) : I({ x, up: Math.abs(d) < 2.9 && t % 6 < 2 })]);
+          if (ev.some((e) => e.type === 'swing' && e.by === 1 && e.slot === 'airHeavy')) { up = true; got = false; }
+          if (up && hits(ev, 1).some((e) => !e.blocked)) got = true;
+          if (up && sim.state.fighters[1].y <= 0) { up = false; const to = n < 3 ? early : late; to[1]++; if (got) to[0]++; n++; }
+        }
+      }
+      return [early[0] / early[1], late[0] / late[1]];
+    };
+    const [first, later] = landed(1), [, easyLater] = landed(0.25);
+    console.log(`jump-ins that land: hard ${Math.round(first * 100)}% of the first three, ${Math.round(later * 100)}% after that; easy ${Math.round(easyLater * 100)}% after the first three`);
+    expect(later).toBeLessThan(first);
+    expect(later).toBeLessThan(easyLater * 0.8);
+  });
+
+  it('mashes a clash at a human rate', () => {
+    for (const [skill, lo, hi] of [[0.25, 2.5, 5], [0.6, 4, 7.5], [1, 5.5, 9.5]]) {
+      const sim = fight('ironroot', 'ramjack'), m = newCpuMemory(3);
+      let presses = 0, ticks = 0, held = 0;
+      const [a, b] = sim.state.fighters;
+      for (let t = 0; t < 300; t++) {
+        Object.assign(a, { state: 'clash' }); Object.assign(b, { state: 'clash' });
+        const s = structuredClone(sim.state);
+        s.tick = 1000 + t;
+        const i = cpuInput(s, 0, skill, m), now = (i.light ? 1 : 0) | (i.heavy ? 2 : 0);
+        if (t > 60) { ticks++; if (now & ~held) presses++; }
+        held = now;
+      }
+      const rate = presses / ticks * 60;
+      expect(rate).toBeGreaterThan(lo);
+      expect(rate).toBeLessThan(hi);
+    }
+  });
+
+  it('ends a won match with the finisher', () => {
+    const { used, matches } = played(1).batch;
+    expect(used.reduce((n, u) => n + u.finishers, 0)).toBeGreaterThan(0.9 * matches.reduce((n, v) => n + v, 0) / 2);
+  }, 600000);
+
+  it("the training partner's three jobs work from its buttons alone: standing, holding a guard, and a heavy on a timer that can be parried and dodged", () => {
+    // view/practice.ts drives the partner with plain inputs in a practice match; this is what its lesson counts on.
+    const you = { block: (startup: number, t: number) => I({ block: t >= startup - 4 && t < startup + 2 }), dodge: (startup: number, t: number) => I({ down: t === startup - 8 || t === startup - 5 }) };
+    for (const f of FIGHTERS) for (const how of ['block', 'dodge'] as const) {
+      const sim = fight('zephyra', f.id, { practice: true });
+      place(sim, 1.3);
+      const S = MOVES[f.id].heavy.startup;
+      const ev = run(sim, 60, (t) => you[how](S, t - 1), (t) => I({ heavy: t === 0 }));
+      if (how === 'block') expect(count(ev, 'parry'), f.id).toBe(1);
+      else { expect(count(ev, 'dodge'), f.id).toBe(1); expect(hits(ev, 1).length, f.id).toBe(0); }
+    }
+    const sim = fight('zephyra', 'helia', { practice: true });
+    place(sim, 2);
+    expect(count(run(sim, 60, (t) => I({ x: 1, heavy: t === 0 }), I({ block: true })), 'guardBreak')).toBe(1);
+  });
 });

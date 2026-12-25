@@ -16,11 +16,14 @@ import { buildActs, burst, clash, dazed, hurl, laden, pickUp, restless, taunt, t
 import { buildFinale, finale, type Finale } from './finishers';
 import { buildMoments, dodge, entrance, parry, reel, stagger, victory, type Moments } from './moments';
 import { buildHelds, buildHolds, type Helds, type Holds } from './holds';
-import { clipsFor, type ClipSet } from './clips';
+import { clipsFor, flip, type ClipSet } from './clips';
 import { bodyOf, braced, breathing, charged, crouched, dropped, floored, foldedOver, hopped, landing, leapt, risen, rockedBack, setGuard, slid, sprint, strikeBody, stride, thrownBack, tumbled } from './clipmap';
-import { STORM_STANCE, stormKeys, storm, vault, vaultPoses, type StormKey, type StormSpec } from './stormforms';
+import { shuffle } from './katasteps';
+import { STORM_STANCE, stormKeys, storm, vault, type StormKey, type StormSpec } from './stormforms';
 import { LEAD_ROUND, OFF_FLOOR, strikeSpecs, type StrikeId } from './strikes';
 import { Hand } from './hands';
+import { playKata } from './kata';
+import { buildKatas, type Katas } from './katakicks';
 import { P, POSE_N, Part, copyLegs, legIK, lerpPose, makePose, type Dims, type Pose, type PoseSpec } from './rig';
 
 /** `r`, if there is one, is passed through on the way back to the stance (a kick folds before the foot is put down). */
@@ -41,13 +44,15 @@ export interface PoseSet {
   holds: Holds; helds: Helds;
   keys: Record<KeyId, AnimKeys>;
   acts: Acts; finale: Finale;
+  /** Moves with choreography of their own (kata.ts), by slot. */
+  katas: Katas;
+  /** Knees out of a clinch: right, then left. */
+  kneeing: [AnimKeys, AnimKeys];
   /** The other side's blow of an air string. */
   airOther: AnimKeys;
   lead: number; rear: number;
   /** Fights with a spear or a polearm. */
   shaft: boolean;
-  /** Storm Leap: the way up the planted shaft (Thunderhead only). */
-  vault: { set: Pose; hang: Pose; over: Pose } | null;
 }
 
 /** Which limb draws the swing trail (HandR = the right fist, nearer the camera). */
@@ -108,11 +113,13 @@ export interface AnimInfo {
   own: number;
   /** Just come down from a jump: 0 … 1 (1 = that is over). Set by the model. */
   land: number;
+  /** Palms on the floor, left and right: how firmly, and where (m to the left, and ahead). */
+  palm: [{ w: number; x: number; z: number }, { w: number; x: number; z: number }];
   /** The hero's size against the standard body (`costume.height`). Set by the model. */
   size: number;
 }
 
-export const newAnimInfo = (): AnimInfo => ({ rate: 14, legs: 0, limb: Limb.None, swing: 0, vis: 1, phase: -1, u: 0, handL: Hand.Ready, handR: Hand.Ready, handRate: 16, life: 0, flexL: 0, flexR: 0, planted: true, look: 0.8, lookX: 0, thrown: false, glow: 0, thin: 1, plantW: 0, plantZ: 0.4, own: 0, land: 1, size: 1, up: 0, gap: 1, close: 0, stow: false, other: false, shove: 0, left: 1, loaded: false, lob: false });
+export const newAnimInfo = (): AnimInfo => ({ rate: 14, legs: 0, limb: Limb.None, swing: 0, vis: 1, phase: -1, u: 0, handL: Hand.Ready, handR: Hand.Ready, handRate: 16, life: 0, flexL: 0, flexR: 0, planted: true, look: 0.8, lookX: 0, thrown: false, glow: 0, thin: 1, plantW: 0, plantZ: 0.4, own: 0, land: 1, palm: [{ w: 0, x: 0, z: 0 }, { w: 0, x: 0, z: 0 }], size: 1, up: 0, gap: 1, close: 0, stow: false, other: false, shove: 0, left: 1, loaded: false, lob: false });
 
 export const ANIM_LIMB: Record<AnimId, Limb> = {
   jab: Limb.HandL, strike: Limb.HandR, kick: Limb.FootL, sweep: Limb.FootR, uppercut: Limb.HandR, overhead: Limb.HandR,
@@ -417,13 +424,10 @@ export function buildPoses(id: FighterId, d: Dims): PoseSet {
     if (!spear) { turn('cross', P.aRt, -0.2, 1.35); if (!big) turn('strike', P.aRt, -0.2, 1.1); keys.flurry.h[P.aRt] = keys.flurry.h2[P.aLt] = 1.3; keys.flurry.a[P.aRt] = -0.2; }
   }
 
-  let up: PoseSet['vault'] = null;
   if (id === 'thunderhead') {
     const forms = stormKeys(py, cy, lead, rear), on = { stand: mk, crouch: mkC, air: mkA };
     for (const k in forms) { const q: StormSpec = forms[k as StormKey], make = on[q.on]; key(k as KeyId, make(q.a), make(q.h), make(q.f)); }
     keys.polevault.f = mk(forms.polevault.f);
-    const v = vaultPoses(py, lead, rear);
-    up = { set: mk(v.set), hang: mk(v.hang), over: mk(v.over) };
   }
 
   if (id === 'ramjack') for (const a of ['jab', 'strike', 'flurry'] as KeyId[]) for (const h of [keys[a].h, keys[a].h2]) h[P.px] += 0.06;
@@ -439,8 +443,18 @@ export function buildPoses(id: FighterId, d: Dims): PoseSet {
       : { ...plain, aLx: 1.35, eL: 2.2, aLz: 0.26, aLy: -0.45, aRx: 1.2, eR: 2.25, aRz: 0.24, aRy: -0.45, chX: 0.08 };
   const loose: PoseSpec = { ...plain, grL: 0 };
   const fin = MOVES[id].finisher;
+  const fall = mkA({ tLx: 0.5, kL: 0.6, tRx: 0.05, kR: 0.7, fL: 0.2, fR: 0.4, spX: 0.02, ...(spear ? { spP: 0.35 } : { aLz: 0.75, aRz: 0.8, aLx: 0.5, aRx: 0.3, eL: 0.9, eR: 0.9 }) });
+  const katas = buildKatas(id, d, { stand: makePose(S, d), crouch: makePose(C, d), air: fall });
+  // Finishers, clinches and Crown Arts are put together from single blows: give them the trained ones.
+  const learn = (k: KeyId, slot: MoveSlot, load: number) => { const q = katas[slot]; if (q) keys[k] = { a: q.p[load].slice(), h: q.p[q.hit].slice(), f: q.p[q.hit + 1].slice(), h2: q.p[q.hit].slice() }; };
+  if (id === 'helia') { learn('knee', 'light3', 2); learn('spinkick', 'heavy2', 2); }
+  if (id === 'zephyra') learn('roundhouse', 'light3', 2);
+  if (id === 'foldwalker') { learn('stab', 'light', 1); learn('stabHeavy', 'light3', 1); learn('stabLong', 'special1', 1); learn('backfist', 'light2', 1); learn('sweep', 'crouchHeavy', 1); }
+  if (id === 'thunderhead') { learn('shaftArc', 'heavy', 1); learn('scoop', 'heavy2', 1); }
+  const other = (k: AnimKeys): AnimKeys => { const m = (p: Pose) => { const q = p.slice(); flip(q); return q; }; return { a: m(k.a), h: m(k.h), f: m(k.f), h2: m(k.h2) }; };
   return {
     clips: clipsFor(d),
+    katas, kneeing: [keys.knee, other(keys.knee)],
     acts: buildActs(id, S, d),
     finale: buildFinale(id, S, d, keys, fin.hitTicks ?? [30, 90], fin.startup + fin.active + fin.recovery),
     airOther: otherSide(id, keys, mkA),
@@ -449,7 +463,7 @@ export function buildPoses(id: FighterId, d: Dims): PoseSet {
     block: mk({ px: -0.06, py: py - 0.05, spX: (S.spX ?? 0) + 0.08, ...guard }),
     crouchBlock: mkC({ ...guard, spX: (C.spX ?? 0) + 0.02 }),
     rise: mkA({ tLx: 1.15, kL: 1.8, tRx: 0.35, kR: 1.3, fR: 0.7, spX: (S.spX ?? 0) + 0.06, ...(spear ? {} : { aLz: 0.35, aRz: 0.45 }) }),
-    fall: mkA({ tLx: 0.5, kL: 0.6, tRx: 0.05, kR: 0.7, fL: 0.2, fR: 0.4, spX: 0.02, ...(spear ? { spP: 0.35 } : { aLz: 0.75, aRz: 0.8, aLx: 0.5, aRx: 0.3, eL: 0.9, eR: 0.9 }) }),
+    fall,
     dash: mk({ px: 0.12, py: py - 0.08, spX: 0.5, chX: 0.1, ...(spear ? { spP: 0.0 } : { aLx: -0.35, aLz: 0.35, eL: 0.9, aRx: -0.4, aRz: 0.4, eR: 0.9 }) }),
     backdash: mk({ px: -0.1, py: py + 0.02, spX: -0.3, chX: -0.1, ...(spear ? { spP: 0.25 } : { aLx: 0.8, aLz: 0.5, eL: 0.8, aRz: 0.6 }), fl: [lead + 0.16, 0.2], fr: [rear - 0.1, 0.1] }),
     hover: mkA({ ...plain, py: 0.02, spX: -0.03, chX: -0.04, pelY: -0.25, aLx: 0.15, aLz: 0.5, eL: 0.45, aRx: 0.05, aRz: 0.55, eR: 0.45, aLt: -0.4, aRt: -0.4, tLx: 0.62, kL: 1.15, fL: 0.7, tRx: -0.02, kR: 0.22, fR: 0.85, tLz: 0.05, tRz: 0.05 }),
@@ -463,7 +477,7 @@ export function buildPoses(id: FighterId, d: Dims): PoseSet {
     thrown: mkA({ ...loose, spX: -0.2, hdX: -0.4, tLx: 0.9, kL: 1.4, tRx: 0.4, kR: 1.0, aLx: 1.9, aLz: 0.9, eL: 0.5, aRx: 1.7, aRz: 0.8, eR: 0.5, spP: 0.9 }),
     moments: buildMoments(id, S, d, { ...plain, ...winOf(id, S) }),
     holds: buildHolds(S, d), helds: buildHelds(S, d),
-    keys, lead, rear, shaft: spear, vault: up,
+    keys, lead, rear, shaft: spear,
   };
 }
 
@@ -494,7 +508,7 @@ function keyFor(ps: PoseSet, def: MoveDef, slot: MoveSlot, air: boolean): AnimKe
  */
 export function targetPose(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState, def: MoveDef | undefined, time: number, walk: number, info: AnimInfo, react: Reaction, from: Pose | null = null) {
   info.rate = 14; info.legs = 0; info.limb = Limb.None; info.swing = 0; info.vis = 1; info.phase = -1; info.u = 0; info.handL = HANDS[id][0]; info.handR = HANDS[id][1]; info.handRate = 16; info.life = 0.25; info.flexL = 0; info.flexR = 0;
-  info.planted = true; info.look = 0.8; info.lookX = 0; info.thrown = false; info.glow = 0; info.thin = 1; info.plantW = 0; info.own = 0; info.up = 0; info.close = 0; info.stow = false;
+  info.planted = true; info.look = 0.8; info.lookX = 0; info.thrown = false; info.glow = 0; info.thin = 1; info.plantW = 0; info.own = 0; info.up = 0; info.close = 0; info.stow = false; info.palm[0].w = info.palm[1].w = 0;
   const t = Math.max(0, fs.stateTicks || 0);
   if ((fs.state === 'hit' || fs.state === 'launched' || fs.state === 'down' || fs.state === 'ko' || fs.state === 'thrown' || fs.state === 'getup' || fs.state === 'pulled' || fs.state === 'wallBounce')) { info.handL = info.handR = fs.state === 'launched' || fs.state === 'wallBounce' ? Hand.Spread : fs.state === 'down' || fs.state === 'ko' ? Hand.Relaxed : fs.state === 'getup' && t < 5 ? Hand.Brace : fs.state === 'getup' ? HANDS[id][0] : Hand.Claw; info.handRate = 13; }
   const breath = Math.sin(time * (id === 'ramjack' ? 1.6 : 2.3));
@@ -514,6 +528,7 @@ export function targetPose(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: F
     case 'walk': {
       // Fighting footwork: the leading foot steps, the other closes up behind it; they never cross and the hips stay turned.
       out.set(ps.stance);
+      if (fs.holding < 0) { shuffle(out, id, walk, fwd / info.size, ps.lead, ps.rear, ps.shaft, d, info, t); break; }
       if (C) {
         stride(out, C, walk, fwd / info.size, d, info, 0.5); info.legs = 110; info.rate = 26;
         break;
@@ -622,6 +637,10 @@ export function targetPose(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: F
         // the limbs trail the flight; each further blow of a juggle folds him round it again
         out[P.aLz] += 0.15 * Math.sin(time * 9); out[P.aRz] += 0.15 * Math.sin(time * 8 + 1); out[P.aLx] += drag * 0.4; out[P.aRx] += drag * 0.35;
         if (jerk > 0) { out[P.chX] += 0.45 * jerk; out[P.tLx] += 0.5 * jerk; out[P.tRx] += 0.4 * jerk; out[P.pelY] += react.side * 0.5 * jerk; out[P.hdX] -= 0.5 * jerk; }
+        // up there the turn goes on: head back and under at the top of it, a shoulder ahead of the other, and level again for the floor
+        const top = clamp01((fs.y - 0.35) / 1.2) * Math.max(0, 1 - Math.abs(fs.vy) / 12) * (0.55 + 0.45 * react.heavy);
+        out[P.tumble] -= 0.75 * top; out[P.yaw] += react.side * 0.55 * top; out[P.roll] += react.side * 0.3 * top; out[P.hdX] -= 0.3 * top;
+        out[P.aLz] += 0.5 * top; out[P.aRz] += 0.4 * top; out[P.tLx] += 0.25 * top; out[P.kR] += 0.5 * top;
         info.rate = t < 6 ? 60 : 34;
       }
       break;
@@ -847,6 +866,9 @@ function again(out: Pose, k: AnimKeys, t: number, at: number[]) {
   }
 }
 
+/** How fast the body takes up a new move: out of the middle of another one it needs a few ticks to turn its weight round. */
+const settling = (tick: number, from: Pose | null) => (from ? 42 + 53 * clamp01((tick - 0.5) / 3) : 95);
+
 function attack(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState, def: MoveDef, k: AnimKeys, tick: number, time: number, info: AnimInfo, from: Pose | null) {
   if (fs.move === 'finisher') {
     const F = ps.finale;
@@ -878,19 +900,26 @@ function attack(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState
     info.handRate = on ? 40 : tick < s ? 24 : 15;
   }
   info.life = 0;
+  const own = info.other && slot === 'airLight' ? ps.katas.again : ps.katas[slot];
+  if (own) {
+    playKata(out, own, from ?? base, tick, info);
+    info.rate = settling(tick, from); info.handRate = info.phase === 1 ? 40 : 24;
+    if (id === 'thunderhead') { storm(out, anim, slot, tick, s, a, info, time); if (anim === 'polevault') vault(tick, (fs.vx || 0) * (fs.facing || 1), info); }
+    if (!heavy) info.swing *= 0.5;
+    return;
+  }
   // The springs answer about two ticks late, so look that far ahead.
   const t = tick + (info.phase === 2 ? 1 : 1.7);
   phases(out, from ?? base, base, k, k.h, t, s, a, r, heavy);
   const more = def.hitTicks && def.hitTicks.length > 1 && anim !== 'flurry' && slot !== 'crownArt' ? def.hitTicks : null;
   if (id === 'thunderhead') {
-    if (anim === 'polevault' && ps.vault) vault(out, ps.vault, from ?? base, k.a, tick, (fs.vx || 0) * (fs.facing || 1), info);
     storm(out, anim, slot, tick, s, a, info, time);
   }
   if (more && info.phase === 1 && slot !== 'light3') again(out, k, t, more);
   const body = ps.clips && !air ? bodyOf(id, slot, anim) : undefined;
   if (body && ps.clips) {
     strikeBody(out, ps.clips, body, tick + (info.phase === 2 ? 0.8 : 1.1), s, a, r, d, info);
-    if (info.phase < 2) info.rate = 95;
+    if (info.phase < 2) info.rate = settling(tick, from);
   }
 
   const y = tick - s; // ticks since it first could hit

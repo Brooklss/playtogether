@@ -4,7 +4,6 @@
  *   beacons     points of light: aviation lamps, phones, camera flashes, sirens
  *   panels      flat screens and holograms, painted by a small shader per stage
  *   haze        sheets of mist between the depth layers
- *   Foreground  dark soft shapes between camera and fight that frame the picture
  *   crowd       hundreds of different people who watch and react
  */
 import * as THREE from 'three';
@@ -218,7 +217,7 @@ export class City {
         varying vec2 vUv; varying vec3 vT, vR; varying vec4 vPar; varying float vF, vW;
         void main() {
           vUv = uv; vPar = par;
-          vec3 l = vec3(0.55) + uKeyC * max(0.0, normal.x * uKeyX + normal.z * 0.12 + normal.y * 0.3) + uStreet * exp(-max(0.0, position.y) / uStreetH) + uFlash * (6.0 + 10.0 * abs(normal.x));
+          vec3 l = vec3(0.55) + uKeyC * max(0.0, normal.x * uKeyX + normal.z * 0.12 + normal.y * 0.3) + uStreet * exp(-max(0.0, position.y) / uStreetH) + uFlash * (3.0 + 5.0 * abs(normal.x));
           vT = par.x > 4.5 ? tint : tint * l;
           vR = reflect(normalize(position - cameraPosition), normal);
           vF = 1.0 - exp(-max(0.0, -position.z - uFogK.x) * uFogK.y); vF *= 0.72 + 0.28 * exp(-max(0.0, position.y) * 0.05);
@@ -230,7 +229,7 @@ export class City {
         varying vec2 vUv; varying vec3 vT, vR; varying vec4 vPar; varying float vF, vW;
         void main() {
           ${ruins ? 'float cut = 9.0; if (vPar.w < 3.0) { cut = vPar.w - texture2D(uNoise, vec2(vUv.x * 0.9 + vPar.y, vUv.y * 0.12)).b * 1.3 - 0.35 * step(0.5, fract(vUv.x * 4.0 + vPar.y)); if (cut < 0.0) discard; }' : ''}
-          vec3 t = texture(map, vec3(vUv, floor(vPar.x + 0.5))).rgb, c;
+          vec3 t = texture(map, vec3(vUv, floor(vPar.x + 0.5)), 1.1).rgb, c;
           if (vPar.x > 4.5) { float s = step(0.12, fract(sin(floor(uTime * 9.0) + vPar.y) * 43.7) + 0.6 * step(0.0, sin(uTime * 0.7 + vPar.y))); c = vT * t.g * (0.25 + 0.75 * s) + vT * 0.03; }
           else {
             vec2 id = floor(vUv * 8.0); float h = fract(sin(dot(id + floor(vPar.y), vec2(12.9898, 78.233))) * 43758.5453), k = fract(h * 17.31);
@@ -238,11 +237,11 @@ export class City {
             on = max(on, step(k, vW * 0.6) * step(0.01, uCrown.r + uCrown.g + uCrown.b));
             vec3 w = k < 0.5 ? uW0 : k < 0.8 ? uW1 : uW2; w *= 0.45 + 1.1 * fract(h * 7.7);
             vec3 sky = mix(uM0, uM1, clamp(vR.y * 2.2 + 0.25, 0.0, 1.0)) + uFlash;
-            c = vT * t.r * 2.0 + mix(sky * t.b * (0.35 + 0.65 * k), w * t.g * 1.7, on * step(0.02, t.g));
+            c = vT * t.r * 2.0 + mix(sky * t.b * (0.35 + 0.65 * k), w * t.g * 1.25, on * step(0.02, t.g));
           }
-          ${ruins ? 'float em = smoothstep(0.55, 0.0, cut); c = mix(c, vec3(0.02, 0.012, 0.012), em * 0.8) + vec3(1.0, 0.3, 0.06) * smoothstep(0.22, 0.02, cut) * (0.5 + 1.4 * uHeat) * (0.6 + 0.4 * sin(uTime * 7.0 + vUv.x * 30.0));' : ''}
+          ${ruins ? 'float em = smoothstep(0.55, 0.0, cut); c = mix(c, vec3(0.02, 0.012, 0.012), em * 0.8) + vec3(1.0, 0.3, 0.06) * smoothstep(0.22, 0.02, cut) * (0.04 + 0.3 * uHeat) * (0.6 + 0.4 * sin(uTime * 7.0 + vUv.x * 30.0));' : ''}
           c = mix(c, uFog + uFlash * 0.5, vF);
-          gl_FragColor = vec4(c * uDim + uCrown.rgb * vW * (0.04 + t.g * 0.9 + t.b * 0.25) * (1.0 - vF * 0.6), 1.0);${TAIL}}`,
+          gl_FragColor = vec4(c * uDim + uCrown.rgb * vW * (0.03 + t.g * 0.3 + t.b * 0.12) * (1.0 - vF * 0.6), 1.0);${TAIL}}`,
     }));
     const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.renderOrder = 0.2;
     return m;
@@ -277,8 +276,8 @@ export function beacons(bin: Bin, u: StageUniforms, list: Beacon[]): Beacons {
         gl_PointSize = clamp(s * uPx / -mv.z, 1.0, 420.0);
         vC = col * k * mix(0.25, 1.0, uDim) + uCrown.rgb * crownWave(position) * 0.4;
       }`,
-    fragmentShader: `varying vec3 vC; varying float vS;
-      void main() { vec2 q = gl_PointCoord - 0.5; float d = length(q) * 2.0; float a = max(0.0, 1.0 - d); a = a * a * a + 0.6 * smoothstep(0.16, 0.05, d); a += vS * (smoothstep(0.05, 0.0, abs(q.y)) * a + smoothstep(0.05, 0.0, abs(q.x)) * a); gl_FragColor = vec4(vC * a, 1.0);${TAIL}}`,
+    fragmentShader: `varying vec3 vC;
+      void main() { vec2 q = gl_PointCoord - 0.5; float d = length(q) * 2.0; float a = max(0.0, 1.0 - d); a = a * a * a + 0.6 * smoothstep(0.16, 0.05, d); gl_FragColor = vec4(vC * a, 1.0);${TAIL}}`,
   })));
   m.frustumCulled = false; m.renderOrder = 4.5;
   return Object.assign(m, { flash, px }) as Beacons;
@@ -312,7 +311,7 @@ export function panels(bin: Bin, u: StageUniforms, list: Panel[], paint: string,
   const m = new THREE.Mesh(geo, bin.add(new THREE.ShaderMaterial({
     uniforms: { ...u, ...own }, side: THREE.DoubleSide, transparent: additive, depthWrite: !additive, blending: additive ? THREE.CustomBlending : THREE.NoBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     vertexShader: `${CROWN} attribute vec3 par; varying vec2 vQ; varying vec3 vPar; varying float vW; void main() { vQ = uv * vec2(par.z, 1.0); vPar = par; vW = crownWave(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `uniform sampler2D uNoise; uniform float uTime, uDim, uPulse, uHeat; uniform vec4 uCrown; varying vec2 vQ; varying vec3 vPar; varying float vW;
+    fragmentShader: `uniform sampler2D uNoise; uniform float uTime, uDim, uPulse, uHeat; uniform vec3 uFlash; uniform vec4 uCrown; varying vec2 vQ; varying vec3 vPar; varying float vW;
       ${declare} ${PANEL_TOOLS}
       vec3 paint(vec2 q, float mode, float seed) { float vAsp = vPar.z; ${paint} }
       void main() { vec3 c = paint(vQ, vPar.x, vPar.y); float l = dot(c, vec3(0.3, 0.5, 0.2)); gl_FragColor = vec4(c * uDim + uCrown.rgb * vW * (0.15 + l) * ${additive ? 'min(1.0, l * 3.0)' : '1.0'}, ${additive ? 'min(0.8, 0.45 + l * 0.6)' : '1.0'});${TAIL}}`,
@@ -410,77 +409,10 @@ export function plumes(bin: Bin, u: StageUniforms, list: Plume[]): Plumes {
   return Object.assign(m, { on, tint }) as Plumes;
 }
 
-// ---------------------------------------------------------------- foreground
-
-/** A dark shape close to the lens. `x` is where it stands along the stage, `y` its lower edge in screen halves (−1 bottom … 1 top); sizes in screen halves. */
-export interface Fore { cell: number; x: number; y: number; w: number; h: number; /** How much faster than the fighters it slides by. */ rate?: number; flip?: boolean; sway?: number; k?: number; /** Along the bottom or the top edge: it may pass in front of the fighters' place, and makes way downwards or upwards instead of sideways. */ edge?: 'low' | 'top' }
-
-/**
- * Shapes between the lens and the fight. They slide past faster than the
- * fighters, and dissolve before they could ever cover one of them.
- */
-export class Foreground {
-  readonly mesh: THREE.Mesh;
-  private view = { value: new THREE.Vector4(0, 4.6, 1.78, 0) };
-  private safe = { value: new THREE.Vector4(-1, 1, -1, 1) };
-  private kick = { value: new THREE.Vector4() };
-  constructor(bin: Bin, u: StageUniforms, list: Fore[], edge: string, draw: (g: G2, cell: number, s: number) => void) {
-    const S = 192, map = tex(bin, S * 4, S * 2, (g) => {
-      for (let i = 0; i < 8; i++) {
-        const c = document.createElement('canvas'); c.width = c.height = S; const q = c.getContext('2d')!; q.translate(S / 2, S / 2); q.scale(S / 2 - 6, S / 2 - 6); draw(q, i, 1);
-        // Out of focus: the same shape laid down many times, slightly apart.
-        g.globalAlpha = 0.14; for (let k = 0; k < 18; k++) { const a = k * 2.4, d = Math.sqrt(k / 18) * 3.4; g.drawImage(c, (i % 4) * S + Math.cos(a) * d, Math.floor(i / 4) * S + Math.sin(a) * d); } g.globalAlpha = 1;
-      }
-    }, false);
-    const pos: number[] = [], uv: number[] = [], par: number[] = [], idx: number[] = [];
-    list.forEach((f, i) => {
-      const b = i * 4, e = 0.004, u0 = (f.cell % 4) / 4 + e, u1 = u0 + 0.25 - 2 * e, v1 = 1 - Math.floor(f.cell / 4) / 2 - e, v0 = v1 - 0.5 + 2 * e;
-      for (const [x, y] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) { pos.push(x * f.w / 2, f.y + y * f.h, f.x); uv.push((x < 0) !== !!f.flip ? u0 : u1, y ? v1 : v0); par.push(f.rate ?? 2, f.sway ?? 0, f.w / 2, (f.k ?? 1) + (f.edge === 'low' ? 10 : f.edge === 'top' ? 20 : 0)); }
-      idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
-    });
-    const geo = bin.add(new THREE.BufferGeometry());
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('par', new THREE.Float32BufferAttribute(par, 4)); geo.setIndex(idx);
-    this.mesh = new THREE.Mesh(geo, bin.add(new THREE.ShaderMaterial({
-      uniforms: { ...u, map: { value: map }, uView: this.view, uSafe: this.safe, uJolt: this.kick, uEdge: { value: new THREE.Color(edge) } }, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
-      vertexShader: `attribute vec4 par; uniform vec4 uView, uSafe, uJolt; uniform float uTime; varying vec2 vUv; varying float vA;
-        void main() {
-          vUv = uv;
-          // uView: camera x, metres in the picture's height, aspect, how much is shown at all.
-          float mid = (position.z - uView.x) * par.x * 2.0 / uView.y, half_ = par.z;
-          float sway = par.y * (sin(uTime * 0.9 + position.z) * 0.035 + uJolt.x * sin(uTime * 19.0) * 0.06) * (1.0 - uv.y);
-          float x = mid + position.x + sway + uJolt.y, y = position.y + uJolt.z, kind = floor(par.w / 10.0), k = par.w - kind * 10.0;
-          float room = mid < 0.0 ? uSafe.x - (mid + half_) : (mid - half_) - uSafe.y;
-          vA = (kind > 0.5 ? 1.0 : smoothstep(0.0, 0.14, room)) * uView.w * k;
-          if (kind > 1.5) y += uSafe.w + 1.2 * (1.0 - uView.w); else if (kind > 0.5) y += uSafe.z - 0.5 * (1.0 - uView.w);
-          gl_Position = vA < 0.01 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(x / uView.z, y, 0.0, 1.0);
-        }`,
-      fragmentShader: `uniform sampler2D map; uniform vec3 uEdge, uFlash; uniform vec4 uCrown; uniform float uDim; varying vec2 vUv; varying float vA;
-        void main() { vec4 t = texture2D(map, vUv); float l = t.r / max(0.02, t.a); gl_FragColor = vec4(uEdge * (0.035 + l * 0.8) * (0.4 + 0.6 * uDim) + (uFlash * 1.5 + uCrown.rgb * 0.5) * l, t.a * vA * 0.97);${TAIL}}`,
-    })));
-    this.mesh.frustumCulled = false; this.mesh.renderOrder = 20;
-  }
-  /** `lo`, `hi`: the outer edges of both fighters in metres. */
-  /** `foot`, `head`: how far (in screen halves) the lowest foot and the highest head are beyond where edge pieces may reach. */
-  update(camX: number, view: number, aspect: number, lo: number, hi: number, foot: number, head: number, shown: number, jolt: number, sx: number, sy: number) {
-    const k = 2 / view, least = 0.6 * aspect;
-    this.view.value.set(camX, view, aspect, shown);
-    this.safe.value.set(Math.min(-least, (lo - camX) * k), Math.max(least, (hi - camX) * k), Math.min(0, foot), Math.max(0, head));
-    this.kick.value.set(jolt, sx, sy, 0);
-    this.mesh.visible = shown > 0.01;
-  }
-}
-
 // ---------------------------------------------------------------- the crowd
 
 /** Where people are: a block of seats that rises towards the back. */
 export interface Stand { x0: number; x1: number; y: number; z: number; rows: number; dy: number; dz: number; /** Seat width and size of a person. */ step: number; size: number; lum: number }
-/** Pieces of a foreground spread along the stage, so the frame is never bare for long. `cells`: which shapes, and their size on screen. */
-export function along(cells: Omit<Fore, 'x'>[], step: number, half = 11): Fore[] {
-  const out: Fore[] = [];
-  for (let i = 0, x = -half; x <= half; i++, x += step) { const c = cells[i % cells.length]; out.push({ ...c, x, flip: x > 0 !== !!c.flip }); }
-  return out;
-}
-
 export type Crowd = THREE.Mesh & { /** x: how loud (0…1), y: standing (0…1), z: where a ripple started, w: how far it has run. */ mood: THREE.IUniform<THREE.Vector4>; colours: THREE.IUniform<THREE.Color[]> };
 
 const PEOPLE = 8;
@@ -539,8 +471,8 @@ export function crowd(core: RenderCore, bin: Bin, u: StageUniforms, stands: Stan
   const m = new THREE.Mesh(geo, bin.add(new THREE.ShaderMaterial({
     uniforms: { ...u, map: { value: people(bin) }, uMood: mood, uSide: colours },
     vertexShader: `${CROWN}
-      attribute vec2 par; attribute vec4 cloth; attribute vec3 skin; uniform vec4 uMood; uniform vec3 uSide[2], uFlash; uniform float uTime, uHeat; uniform vec4 uFxPos[3]; uniform vec3 uFxCol[3]; uniform vec2 uFogK;
-      varying vec2 vUv; varying vec3 vCl, vSk, vL, vX; varying float vF, vE;
+      attribute vec2 par; attribute vec4 cloth; attribute vec3 skin; uniform vec4 uMood; uniform vec3 uSide[2], uFlash; uniform float uTime, uHeat; uniform vec4 uFxPos[3]; uniform vec3 uFxCol[3], uLampB; uniform float uMain; uniform vec2 uFogK;
+      varying vec2 vUv; varying vec3 vCl, vSk, vL, vX, vB; varying float vF, vE;
       void main() {
         float id = par.x, t = uTime * (2.6 + uMood.x * 3.0) + id * 40.0, d = (abs(position.x - uMood.z) + max(0.0, -position.z - 7.0) - uMood.w) / 2.5, wave = exp(-d * d);
         float act = uMood.x * 0.75 + 0.35 * step(0.55, sin(uTime * 0.23 + id * 31.0)) * uHeat * 0.6 + wave, up = max(uMood.y, wave * 0.7);
@@ -549,15 +481,20 @@ export function crowd(core: RenderCore, bin: Bin, u: StageUniforms, stands: Stan
         vUv = vec2(uv.x, (uv.y * 0.985 + 0.0075 + 2.0 - pose) / 3.0);
         vCl = cloth.a > 1.5 ? uSide[1] : cloth.a > 0.5 ? uSide[0] : cloth.rgb; vSk = skin; vE = uv.y;
         vec3 l = vec3(0.0); for (int i = 0; i < 3; i++) { vec3 e = uFxPos[i].xyz - p; float r = uFxPos[i].w; l += uFxCol[i] * r * r / (dot(e, e) + r * r * 0.35); }
-        // Coloured show light that wanders over the stands.
-        float w0 = sin(position.x * 0.34 + uTime * 0.5) * sin(position.y * 0.8 - uTime * 0.37), w1 = sin(position.x * 0.27 - uTime * 0.41 + 2.0);
-        vL = par.y * (vec3(0.42, 0.36, 0.46) + vec3(0.9, 0.55, 0.25) * max(0.0, w0) * (0.6 + 0.5 * uHeat) + vec3(0.25, 0.4, 0.95) * max(0.0, w1) * (0.4 + 0.5 * uHeat)) + l + uFlash;
+        // Spill from the ring on the first rows, the show's colour on all of them, darkness behind.
+        float front = exp(-max(0.0, -position.z - 7.5) * 0.34);
+        vL = par.y * (vec3(0.13, 0.125, 0.12) * front * uMain + vec3(0.012, 0.014, 0.019) + uLampB * 0.16) + l * 0.35 + uFlash * 0.5;
+        vB = (vec3(0.20, 0.21, 0.24) * uMain + uLampB * 0.5 + uFlash * 0.6) * par.y;
         vX = uCrown.rgb * crownWave(position) * 0.55;
         vF = 1.0 - exp(-max(0.0, -p.z - uFogK.x) * uFogK.y);
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
       }`,
-    fragmentShader: `uniform sampler2D map; uniform vec3 uFog; uniform float uDim; varying vec2 vUv; varying vec3 vCl, vSk, vL, vX; varying float vF, vE;
-      void main() { vec4 t = texture2D(map, vUv); if (t.a < 0.5) discard; vec3 a = vCl * t.g + vSk * t.b + vec3(0.05, 0.03, 0.025) * t.r + 0.006; float top = 0.25 + 0.95 * smoothstep(0.15, 0.85, vE); vec3 c = mix(a * vL * top, uFog, vF); gl_FragColor = vec4(c * uDim + a * vX * top * 2.0, 1.0);${TAIL}}`,
+    fragmentShader: `uniform sampler2D map; uniform vec3 uFog; uniform float uDim; varying vec2 vUv; varying vec3 vCl, vSk, vL, vX, vB; varying float vF, vE;
+      void main() { vec4 t = texture2D(map, vUv, 2.4); if (t.a < 0.5) discard;
+        // Seen against the lamps behind them: dark shapes with a line of light along the top.
+        float edge = 1.0 - texture2D(map, vUv + vec2(0.0035, 0.011), 1.8).a;
+        vec3 a = vCl * t.g + vSk * t.b + vec3(0.05, 0.035, 0.03) * t.r + 0.004; a = mix(vec3(dot(a, vec3(0.3, 0.5, 0.2))), a, 0.55); float top = 0.2 + 0.95 * smoothstep(0.2, 0.9, vE);
+        vec3 c = mix(a * vL * top + vB * edge * (0.25 + a) * smoothstep(0.35, 0.8, vE), uFog, vF); gl_FragColor = vec4(c * uDim + a * vX * top, 1.0);${TAIL}}`,
   })));
   m.frustumCulled = false;
   return Object.assign(m, { mood, colours }) as Crowd;
@@ -601,3 +538,16 @@ export function markStrip(bin: Bin, marks: [Mark, Mark]): THREE.Texture {
     crackedCrown(g, 128 + 512, 128, 96, '#fff');
   }, false);
 }
+
+/** A sheet of words, one line each, white on clear. `at[i]` is how much of the sheet's width line i takes; lines are read with `wordAt` in GLSL. */
+export function words(bin: Bin, lines: string[], font = '700 {s}px "Barlow Condensed", "Arial Narrow", sans-serif'): { map: THREE.Texture; at: number[]; n: number } {
+  const W = 1024, H = 128, at: number[] = [];
+  const map = tex(bin, W, H * lines.length, (g) => {
+    g.fillStyle = '#fff'; g.textBaseline = 'middle';
+    lines.forEach((t, i) => { let s = 104; g.font = font.replace('{s}', String(s)); const w = g.measureText(t).width; if (w > W - 24) { s = Math.floor(s * (W - 24) / w); g.font = font.replace('{s}', String(s)); } g.fillText(t, 8, H * (i + 0.54)); at.push(Math.min(1, (g.measureText(t).width + 16) / W)); });
+  }, false);
+  map.colorSpace = THREE.NoColorSpace;
+  return { map, at, n: lines.length };
+}
+/** GLSL: `wordAt(line, p)`: ink of a line at p (across the sheet, and up the line, both 0…1). */
+export const wordAt = (n: number) => `float wordAt(float i, vec2 p) { return p.x < 0.0 || p.x > 1.0 || p.y < 0.02 || p.y > 0.98 ? 0.0 : texture2D(uWords, vec2(p.x, 1.0 - (i + 1.0 - p.y) / ${n.toFixed(1)})).a; }\n`;

@@ -12,6 +12,7 @@
  */
 import * as THREE from 'three';
 import type { Costume } from '../config/fighters';
+import { clothTexture } from './realkit';
 
 /** Body landmarks (rest pose, metres) the suit is laid out from. */
 export interface Marks {
@@ -56,8 +57,10 @@ uniform vec4 uTorso; // chestY, neckY, headY, waistX
 uniform vec4 uFace;  // eyeY, eyeZ, chinY, noseY
 uniform vec4 uEmb;   // emblemY, chestFrontZ, emblem size, faceZ
 uniform vec3 rimColor; uniform float rimStrength;
+uniform sampler2D uWear;
 varying vec3 vRest;
 varying vec3 vRestN;
+float suitH = 0.0; float suitAO = 1.0;
 
 float sAA(float d) { float f = max(fwidth(d), 1e-5); return smoothstep(-f, f, d); }
 float lAA(float d, float w) { float f = max(fwidth(d), 1e-5); return 1.0 - smoothstep(w - f, w + f, abs(d)); }
@@ -211,21 +214,32 @@ vec3 cloth = mix(uCloth, uCloth2, max(panel, max(glove, boot)));
 cloth = mix(cloth, uCloth * 1.5, onHead * (1.0 - onArm));
 #endif
 cloth = mix(cloth, uCloth2 * 0.55, binding);
-// woven stretch fabric: a fine twill that fades with distance
+// Worn fabric: creases where the body bends, pulled tight elsewhere; stains, faded where it rubs; a fine twill close up.
 float pxm = max(length(fwidth(P)), 1e-6), fineK = 1.0 - smoothstep(0.0004, 0.0010, pxm);
+vec2 cu = onArm > 0.5 ? vec2(P.x, abs(RN.y) > abs(RN.z) ? P.z : P.y) : (abs(RN.x) > abs(RN.z) ? P.zy : P.xy);
+vec4 wr = texture2D(uWear, (onArm > 0.5 ? cu.yx : cu) * vec2(3.2, 3.6)), wf = texture2D(uWear, cu * 9.0 + 0.3);
+float bend = exp(-pow((y - kneeY) * 9.0, 2.0)) + exp(-pow((y - thighY) * 8.0, 2.0)) + 0.9 * exp(-pow((y - pelvisY - 0.12) * 9.0, 2.0)) + 0.7 * exp(-pow((y - ankleY - 0.06) * 12.0, 2.0));
+bend = mix(bend, exp(-pow((ax - elX) * 11.0, 2.0)) + exp(-pow((ax - shX - 0.03) * 12.0, 2.0)) + 0.6 * exp(-pow((ax - wrX + 0.05) * 14.0, 2.0)), onArm);
+bend = min(1.0, bend) * (1.0 - onHead);
 float weave = sin((P.x + P.y) * 1250.0) * sin((P.y - P.x + P.z) * 1250.0);
 cloth *= 1.0 + 0.09 * weave * fineK;
-cloth *= 1.0 - 0.5 * seam;
+cloth *= 1.0 - 0.6 * seam;
+cloth *= (0.70 + 0.52 * wr.b) * (0.86 + 0.28 * wf.g) * (0.82 + 0.3 * mix(0.6, wr.r, 0.35 + 0.65 * bend));
+{ float cl = dot(cloth, vec3(0.3, 0.55, 0.15)); cloth = mix(vec3(cl), cloth, 0.86) + 0.004; }
 cloth = mix(cloth, uTrim, pat * 0.85);
 // keep a little of the sculpt's shading so folds and muscles read
 float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
 cloth *= mix(1.0, clamp(lum * 2.2, 0.55, 1.25), 0.3);
-diffuseColor.rgb = mix(diffuseColor.rgb * uSkinTint, cloth, suitM);
+vec3 skinC = diffuseColor.rgb * uSkinTint; skinC *= 0.9 + 0.2 * wf.b; skinC.r *= 1.0 + 0.10 * (wr.b - 0.5);
+diffuseColor.rgb = mix(skinC, cloth, suitM);
+suitH = (wr.r * (0.0022 + 0.0072 * bend) + wf.g * 0.00035) * suitM + wf.g * 0.00022 * (1.0 - suitM) + 0.0011 * (1.0 - seam) * suitM;
+// Parts of the body that face each other see little of the sky.
+{ float inner = smoothstep(0.25, -0.7, RN.x * sign(P.x)), legs = sAA(pelvisY + 0.02 - y) * (1.0 - onArm); suitAO = 1.0 - 0.55 * inner * legs - 0.45 * smoothstep(0.1, -0.9, RN.y) * (1.0 - legs * 0.6) - 0.35 * exp(-pow((y - collar) * 22.0, 2.0)) * (1.0 - onArm); suitAO *= 0.72 + 0.28 * smoothstep(0.0, 0.9, y); }
 #if SUIT_PATTERN == 3 || SUIT_PATTERN == 4
-float glowE = pat * uGlowAmt * suitM;
+float glowE = pat * uGlowAmt * 0.3 * suitM;
 #elif SUIT_PATTERN == 6
-float glowE = ink * uGlowAmt;
-diffuseColor.rgb = mix(diffuseColor.rgb, uGlowC * 0.5, ink * 0.75);
+float glowE = ink * uGlowAmt * 0.3;
+diffuseColor.rgb = mix(diffuseColor.rgb, uGlowC * 0.32, ink * 0.8);
 #else
 float glowE = 0.0;
 #endif
@@ -234,11 +248,23 @@ float plateM = suitM;
 
 const FRAG_ROUGH = /* glsl */ `
 #include <roughnessmap_fragment>
-roughnessFactor = mix(roughnessFactor, uSuitRough + 0.1 * panel + 0.12 * seam, suitM);
+roughnessFactor = mix(clamp(roughnessFactor * (0.78 + 0.35 * wf.g + 0.2 * wr.b), 0.34, 1.0), clamp((uSuitRough * 0.86 + 0.1 * panel + 0.12 * seam) * (0.66 + 0.5 * wr.b), 0.26, 1.0), suitM);
 `;
 const FRAG_METAL = /* glsl */ `
 #include <metalnessmap_fragment>
 metalnessFactor = mix(metalnessFactor, uSuitMetal * plateM, suitM);
+`;
+const FRAG_NORMAL = /* glsl */ `
+#include <normal_fragment_maps>
+{ vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition); vec2 dH = vec2(dFdx(suitH), dFdy(suitH));
+  vec3 r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1);
+  normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (dH.x * r1 + dH.y * r2)); }
+`;
+/** Skin lets some light through: the edge of a shadow on it is warm, and it is never quite black. */
+const FRAG_LIGHT = /* glsl */ `
+#include <aomap_fragment>
+reflectedLight.indirectDiffuse *= suitAO; reflectedLight.indirectSpecular *= suitAO * suitAO;
+{ vec3 d = reflectedLight.directDiffuse; float l = dot(d, vec3(0.33)); reflectedLight.directDiffuse += (diffuseColor.rgb * vec3(0.055, 0.018, 0.010) + d * vec3(0.12, 0.0, -0.03) * smoothstep(0.22, 0.02, l)) * (1.0 - suitM); }
 `;
 const FRAG_EMIT = /* glsl */ `
 #include <emissivemap_fragment>
@@ -259,6 +285,7 @@ export function suitUniforms(m: Marks, emblemSize: number): SuitUniforms {
   return {
     uCloth: { value: new THREE.Color() }, uCloth2: { value: new THREE.Color() }, uTrim: { value: new THREE.Color() },
     uGlowC: { value: new THREE.Color() }, uSkinTint: { value: new THREE.Color(1, 1, 1) },
+    uWear: { value: clothTexture() },
     uGlowAmt: { value: 0.6 }, uTrimGlow: { value: 0 }, uSuitRough: { value: 0.5 }, uSuitMetal: { value: 0 }, uTime: { value: 0 },
     uLeg: { value: new THREE.Vector4(m.ankleY, m.kneeY, m.thighY, m.pelvisY) },
     uArm: { value: new THREE.Vector4(m.shoulderX, m.elbowX, m.wristX, m.armY) },
@@ -282,6 +309,8 @@ export function applySuit(mat: THREE.MeshStandardMaterial, u: SuitUniforms, defi
     f = swap(f, '#include <map_fragment>', FRAG_PAINT);
     f = swap(f, '#include <roughnessmap_fragment>', FRAG_ROUGH);
     f = swap(f, '#include <metalnessmap_fragment>', FRAG_METAL);
+    f = swap(f, '#include <normal_fragment_maps>', FRAG_NORMAL);
+    f = swap(f, '#include <aomap_fragment>', FRAG_LIGHT);
     f = swap(f, '#include <emissivemap_fragment>', FRAG_EMIT);
     s.fragmentShader = f;
   };
