@@ -7,7 +7,7 @@
 import { Pad, RATE, hash, rnd, round, toLevel, toPeak, type Rnd } from './synth';
 
 export type Stereo = [Float32Array, Float32Array];
-export const PLACES = ['rooftops', 'avenue', 'reactor', 'hall'] as const;
+export const PLACES = ['rooftops', 'avenue', 'reactor', 'hall', 'nightline', 'docks'] as const;
 export type Place = (typeof PLACES)[number];
 
 // ------------------------------------------------------------------- beds
@@ -61,9 +61,40 @@ const BEDS: Record<Place, [() => Stereo, () => Stereo]> = {
       p.noise({ ...on(p), f0: 4300, q: 0.6, g: 0.16, flutter: [0.4, 0.7] }).noise({ ...on(p), f0: 1100, q: 1, g: 0.22, flutter: [2, 0.5] });
     }, (p) => { p.tone({ ...on(p), f0: 82.4, wave: 'saw', g: 0.3, flutter: [4, 0.6] }).tone({ ...on(p), f0: 164.8, wave: 'saw', g: 0.14, flutter: [4, 0.7] }).filter(700).noise({ ...on(p), f0: 180, type: 'lp', g: 0.6, flutter: [4, 0.4] }); }),
   ],
+  docks: [
+    // Drizzle on steel and concrete, water slapping the wall, rigging that ticks against a mast.
+    () => wide(16, 'quay', (p, at) => {
+      p.noise({ ...on(p), f0: 4800, q: 0.5, g: 0.14 }).noise({ ...on(p), f0: 1500, q: 0.6, g: 0.07, flutter: [0.27, 0.35] }).grains({ dur: p.seconds, n: 560, lo: 1500, hi: 7000, g: 0.3, len: 0.005, even: true }).grains({ dur: p.seconds, n: 40, lo: 520, hi: 1300, ring: 0.03, g: 0.22, even: true });
+      for (const t of at ? [0.8, 5.1, 9.6, 13.4] : [2.6, 7.2, 11.3]) p.noise({ t, dur: 2.2, f0: 620, f1: 340, q: 0.6, g: 0.34, hill: 0.28 }).grains({ t: t + 0.5, dur: 1.4, n: 26, lo: 500, hi: 2200, g: 0.22, len: 0.012 });
+      for (const t of at ? [1.9, 2.5, 8.8, 9.3] : [4.2, 12.1, 12.8]) p.ring({ t, f: [1240, 2210, 3480], ring: 0.22, g: 0.09, soft: 0.002 });
+    }, (p) => {
+      p.noise({ ...on(p), f0: 120, type: 'lp', q: 0.8, g: 0.7, flutter: [0.125, 0.5] }).noise({ ...on(p), f0: 300, q: 0.7, g: 0.14, flutter: [0.19, 0.6] });
+    }),
+    // The storm: hard rain, a gale in the wires, seas that fall on the quay.
+    () => wide(13, 'quay2', (p, at) => {
+      p.noise({ ...on(p), f0: 3300, q: 0.45, g: 0.46, flutter: [0.31, 0.25] }).noise({ ...on(p), f0: 900, q: 0.6, g: 0.3 }).grains({ dur: p.seconds, n: 820, lo: 1100, hi: 6000, g: 0.4, len: 0.006, even: true });
+      for (const t of at ? [1.2, 7.4] : [4.3, 9.9]) p.noise({ t, dur: 2.6, f0: 1500, f1: 420, q: 0.5, g: 0.85, hill: 0.16 });
+    }, (p) => { p.noise({ ...on(p), f0: 95, type: 'lp', q: 0.9, g: 0.9, flutter: [0.23, 0.4] }); for (const t of [0.5, 3.8, 6.9, 9.4]) p.noise({ t, dur: 3.2, f0: 340, f1: p.between(620, 900), q: 3.2, g: 0.42, hill: 0.5, pass: true }); }),
+  ],
   hall: [
     () => { const c = people(12, 'murmur', { n: 30, voiced: 0.5, low: 95, high: 230, chatter: true, bright: 0.35 }); return toLevel(c, 0.1) as Stereo; },
     () => { const c = people(10, 'lively', { n: 34, voiced: 0.45, low: 130, high: 340, chatter: true, bright: 0.8, claps: 60 }); return toLevel(c, 0.1) as Stereo; },
+  ],
+  nightline: [
+    // On the roof of a goods train: wheels under the floor, two and two over the joints, air, and the wire's hum.
+    () => wide(12, 'rail', (p) => {
+      p.noise({ ...on(p), f0: 620, q: 0.5, g: 0.3, flutter: [0.25, 0.3] }).noise({ ...on(p), f0: 2300, q: 0.6, g: 0.07, flutter: [0.42, 0.45] }).grains({ dur: p.seconds, n: 260, lo: 1800, hi: 6500, g: 0.2, len: 0.004, even: true });
+    }, (p) => {
+      p.tone({ ...on(p), f0: 100, wave: 'saw', g: 0.02 }).tone({ ...on(p), f0: 200, g: 0.03, flutter: [0.5, 0.4] }).noise({ ...on(p), f0: 105, type: 'lp', q: 0.9, g: 0.85, flutter: [3, 0.2] });
+      for (let t = 0.1; t < 11.7; t += 1) for (const [d, g] of [[0, 1], [0.13, 0.85], [0.42, 0.45], [0.55, 0.4]]) p.noise({ t: t + d, dur: 0.11, f0: 210, f1: 95, type: 'lp', q: 1.5, g: 0.95 * g, a: 0.003 }).noise({ t: t + d, dur: 0.035, f0: 1250, q: 2, g: 0.16 * g, a: 0.001 });
+    }),
+    // Faster, in the storm: the gale round the containers, flanges that sing, the wire spitting.
+    () => wide(10, 'rail2', (p) => {
+      p.noise({ ...on(p), f0: 900, q: 0.5, g: 0.5, flutter: [0.3, 0.3] }).noise({ ...on(p), f0: 3400, q: 0.5, g: 0.3, flutter: [0.7, 0.3] }).grains({ dur: p.seconds, n: 700, lo: 1400, hi: 6000, g: 0.35, len: 0.005, even: true });
+    }, (p) => {
+      p.noise({ ...on(p), f0: 130, type: 'lp', q: 0.9, g: 0.9, flutter: [4, 0.25] }); for (const t of [0.8, 4.3, 7]) p.noise({ t, dur: 2.6, f0: 300, f1: 560, q: 2.2, g: 0.45, hill: 0.5, pass: true });
+      for (const t of [2.4, 6.1]) p.noise({ t, dur: 1.2, f0: 2700, f1: 2950, q: 18, g: 0.12, hill: 0.4 }); for (const t of [1.6, 5.2, 8.7]) p.grains({ t, dur: 0.3, n: 40, lo: 2500, hi: 8000, g: 0.4, len: 0.004 });
+    }),
   ],
 };
 export const makeBed = (place: Place, hot: 0 | 1): Stereo => BEDS[place][hot]();
@@ -173,8 +204,12 @@ const ROOMS: Record<Place, { size: number; wait: number; dark: number; walls: [n
   avenue: { size: 1.5, wait: 0.028, dark: 3000, walls: [[0.031, 0.5], [0.047, 0.45], [0.083, 0.34], [0.127, 0.3], [0.196, 0.2]], tail: 0.7 },
   // steel and concrete, and a lot of it
   reactor: { size: 2.1, wait: 0.016, dark: 5200, walls: [[0.014, 0.5], [0.023, 0.45], [0.039, 0.4], [0.058, 0.35]], tail: 1, ring: [186, 297, 463] },
+  // open water in front, walls of steel boxes left and right
+  docks: { size: 1.3, wait: 0.026, dark: 3600, walls: [[0.024, 0.55], [0.037, 0.42], [0.061, 0.34], [0.29, 0.16]], tail: 0.45, ring: [231] },
   // an arena full of people, who swallow the treble
   hall: { size: 1.9, wait: 0.034, dark: 2300, walls: [[0.036, 0.4], [0.052, 0.36], [0.071, 0.3], [0.098, 0.26]], tail: 1 },
+  // open air that rushes past, and the two steel walls at the ends of the car
+  nightline: { size: 0.9, wait: 0.022, dark: 3400, walls: [[0.021, 0.5], [0.049, 0.42], [0.077, 0.26], [0.105, 0.16]], tail: 0.35, ring: [212, 341] },
 };
 
 /** At the sample rate of whoever plays it: a convolver takes no other. Its energy is 1, whatever the room. */

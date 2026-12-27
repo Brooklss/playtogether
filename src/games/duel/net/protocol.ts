@@ -19,7 +19,7 @@ export const SNAP_VERSION = 3;
 
 // ------------------------------------------------------------------ events
 
-const KINDS: ProjectileKind[] = ['boulder', 'spike', 'knife', 'beam', 'tether', 'swarm', 'hive', 'blast', 'rocket', 'bolt', 'storm'];
+const KINDS: ProjectileKind[] = ['boulder', 'spike', 'knife', 'beam', 'tether', 'swarm', 'hive', 'blast', 'rocket', 'bolt', 'storm', 'hook'];
 
 /** How a field is written: a small number, a position (cm), a damage value (tenths), a yes/no, or a word from a list. */
 type Field = 'small' | 'pos' | 'amount' | 'flag' | readonly string[];

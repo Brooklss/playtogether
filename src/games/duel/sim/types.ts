@@ -78,11 +78,18 @@ export function unpackInput(b: number): FighterInput {
  *  arcback    the swing brought back, rising         scoop      from behind, under and up
  *  crossram   charge behind the level shaft          vaultkick  both feet, hanging off the planted shaft
  *  polevault  up and over on the planted shaft, coming down with an overhead
+ *
+ * Steel cable (Highwire):
+ *  barswing   both hands on a line from above, both feet swung in
+ *  anchor     a hook thrown underarm along its line, then reeled in after it, boots first
+ *  overswing  up on a line and over the rival's head, a kick on the way down
+ *  cradle     lines thrown from every side, and three swings through the middle
  */
 export type AnimId = 'jab' | 'strike' | 'kick' | 'sweep' | 'uppercut' | 'overhead' | 'lunge' | 'spin' | 'slam' | 'cast' | 'throw' | 'airkick' | 'dive' | 'flurry' | 'vanish' | 'crown'
   | 'slash' | 'stab' | 'toss' | 'eyebeam' | 'tether' | 'summon' | 'blast' | 'rise' | 'salvo'
   | 'cross' | 'hook' | 'backfist' | 'elbow' | 'palm' | 'shoulder' | 'headbutt' | 'knee' | 'frontkick' | 'roundhouse' | 'spinkick' | 'axekick' | 'flyknee' | 'slide' | 'leap'
-  | 'butt' | 'arc' | 'arcback' | 'scoop' | 'crossram' | 'vaultkick' | 'polevault';
+  | 'butt' | 'arc' | 'arcback' | 'scoop' | 'crossram' | 'vaultkick' | 'polevault'
+  | 'barswing' | 'anchor' | 'overswing' | 'cradle';
 
 /**
  * Which move a fighter is doing. Every fighter has all of them.
@@ -224,7 +231,8 @@ export type ProjectileKind =
   | 'blast'   // Ramjack: a bolt from his palm
   | 'rocket'  // Ramjack: a rocket from his back, arcing down
   | 'bolt'    // Thunderhead: a mark on the floor at `x` that lightning strikes; `size` = how far it has built (0…1; it strikes at 1)
-  | 'storm';  // Thunderhead: the storm cell of The Herd Arrives, which makes bolts; it touches nobody itself
+  | 'storm'   // Thunderhead: the storm cell of The Herd Arrives, which makes bolts; it touches nobody itself
+  | 'hook';   // Highwire: the hook at the end of her cable; the cable runs back to her hand
 
 export interface Projectile {
   /** Unique within a round, so the view can keep its mesh. */
@@ -265,7 +273,7 @@ export type DuelPhase =
  */
 export type PropKind = 'throwable' | 'explosive' | 'hazard';
 /** How the stage dresses a prop: each stage uses a couple of these. */
-export type PropSkin = 'dish' | 'steamvent' | 'cardoor' | 'barrel' | 'canister' | 'coil' | 'speaker' | 'sparkjet';
+export type PropSkin = 'dish' | 'steamvent' | 'cardoor' | 'barrel' | 'canister' | 'coil' | 'speaker' | 'sparkjet' | 'strapbox' | 'fuelcan' | 'livewire' | 'lifering' | 'gasbottle' | 'breaker';
 
 export interface StageProp {
   /** Unique within a round. */
@@ -381,6 +389,16 @@ export interface DuelOptions {
   stage?: number;
   /** Practice: nobody can be knocked out, health and meter refill, the clock stands still. */
   practice?: boolean;
+  /** A stated advantage per side, for the final of the Crown Circuit (see ladder.ts). Never set online. */
+  boost?: [SideBoost | null, SideBoost | null];
+}
+
+/** Factors on what a fighter has anyway: 1.25 = a quarter more. */
+export interface SideBoost {
+  /** On the health they start every round with. */
+  health?: number;
+  /** On the Crown meter they earn by fighting (a taunt pays the same to everybody). */
+  meter?: number;
 }
 
 /**
@@ -405,6 +423,7 @@ export type CpuInput = (state: DuelState, me: 0 | 1, skill: number, memory: CpuM
 export interface CpuMemory { [key: string]: number }
 
 export interface DuelViewOptions {
+  blood?: boolean;
   /** Index into FIGHTERS and into OUTFITS for each side. */
   fighters: [number, number];
   outfits: [number, number];

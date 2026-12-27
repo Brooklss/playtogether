@@ -10,6 +10,8 @@
  * Q/C = tertiary, Space/V = camera, T = repair, R = reset, Esc = pause.
  * Players can change all but Esc in Settings (see bindings.ts).
  */
+import { connectedPads } from './pads';
+import { PadNav } from './padnav';
 import { ACTIONS, boundTo, hintFor, type BindAction, type Binds, type Button, type Device, type Dir } from './bindings';
 export type { Button } from './bindings';
 export type Axis = 'moveX' | 'moveY' | 'throttle' | 'brake';
@@ -55,7 +57,11 @@ export class Input {
   private padMap: [number, Button][] = [];
   private onPad: ((index: number) => void) | null = null;
 
+  /** Menus by gamepad: see padnav.ts. */
+  private nav: PadNav;
+
   constructor(private uiRoot: HTMLElement) {
+    this.nav = new PadNav(uiRoot);
     this.setBinds({});
     addEventListener('keydown', (e) => this.onKey(e, true));
     addEventListener('keyup', (e) => this.onKey(e, false));
@@ -148,10 +154,9 @@ export class Input {
   update() {
     this.padButtons.clear();
     this.padAxes = { moveX: 0, moveY: 0, throttle: 0, brake: 0 };
-    const pads = navigator.getGamepads?.() ?? [];
+    const pads = connectedPads();
     const down = new Set<number>();
     for (const pad of pads) {
-      if (!pad || !pad.connected) continue;
       const dz = (v: number) => (Math.abs(v) < 0.15 ? 0 : (v - Math.sign(v) * 0.15) / 0.85);
       const ax = dz(pad.axes[0] ?? 0);
       const ay = dz(pad.axes[1] ?? 0);
@@ -185,7 +190,12 @@ export class Input {
       // The button just chosen is still down: it must not count as a press of its new action.
       for (const [i, b] of this.padMap) if (down.has(i)) this.prevHeld.add(b);
     }
+    // (while a button is being chosen, the pad does nothing else)
+    this.nav.update(pads, !!choosing || !!this.onPad);
   }
+
+  /** Press a button from code (a pulled gamepad opens the menu). */
+  press(b: Button) { this.latched.add(b); }
 
   held(b: Button): boolean {
     if (!this.enabled) return false;

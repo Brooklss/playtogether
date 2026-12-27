@@ -19,7 +19,6 @@ import { Emitter, type Transport, type TransportError } from './transport';
 import type { GameOptions, PlayerInfo } from '../types';
 import type { Profile } from '../storage';
 
-// 3: Crownbreakers' snapshots and select messages changed shape; players on older pages are asked to refresh.
 export const PROTOCOL_VERSION = 3;
 
 export interface LobbyState {

@@ -9,10 +9,15 @@
  * plan of the match that comes out of it is the host's.
  */
 import type { GameContext, PlayerInfo } from '../../../platform/types';
-import { FIGHTERS, OUTFITS } from '../config/fighters';
+import { ROSTER as FIGHTERS, OUTFITS } from '../config/fighters';
 import { STAGE_LIST } from '../config/stages';
 import { SelectScreen, type SeatView } from './select';
 import type { SelectSet } from './selectset';
+import type { Act, MenuInput } from './menuinput';
+
+export { MenuInput } from './menuinput';
+import { RECORD_KEY, isChampion, readRecord } from '../ladder';
+import { loadGameData } from '../../../platform/storage';
 
 export type SeatWho = 'local' | 'local2' | 'remote' | 'cpu' | 'none';
 export interface Seat { who: SeatWho; fighter: number; outfit: number; locked: boolean }
@@ -29,52 +34,6 @@ const FIGHTER_SECONDS = 20, STAGE_SECONDS = 8;
 const PATIENCE = 25;
 const SEAT_LIGHT = ['#ff2d46', '#4cc4ff'];
 const CPU_LIGHT = '#c3ccd8';
-const CONFIRM_KEYS: Record<string, string> = { solo: 'J or Enter', p1: 'F', p2: 'Numpad 1, comma or Enter' };
-
-type Act = 'left' | 'right' | 'up' | 'down' | 'ok' | 'back';
-const KEYS: Record<'solo' | 'p1' | 'p2', Record<string, Act>> = {
-  solo: { KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyJ: 'ok', KeyZ: 'ok', Enter: 'ok', NumpadEnter: 'ok', Space: 'ok', KeyK: 'back', KeyX: 'back', Backspace: 'back' },
-  p1: { KeyA: 'left', KeyD: 'right', KeyW: 'up', KeyS: 'down', KeyF: 'ok', Space: 'ok', KeyG: 'back' },
-  p2: { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Numpad1: 'ok', Comma: 'ok', Enter: 'ok', NumpadEnter: 'ok', Numpad2: 'back', Period: 'back', Backspace: 'back' },
-};
-
-/** Menu presses from keys and gamepads, one event per press. */
-export class MenuInput {
-  couch = false;
-  private held: Act[][] = [];
-  private repeat = [0, 0];
-  constructor(private enabled: () => boolean, private on: (who: 0 | 1, a: Act) => void) { addEventListener('keydown', this.key); }
-
-  private key = (e: KeyboardEvent) => {
-    const t = e.target as HTMLElement | null;
-    if (!this.enabled() || e.altKey || e.ctrlKey || e.metaKey || (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT'))) return;
-    const a = this.couch ? KEYS.p1[e.code] : KEYS.solo[e.code], b = this.couch ? KEYS.p2[e.code] : undefined;
-    if (!a && !b) return;
-    e.preventDefault();
-    if (e.repeat && (a ?? b) !== 'left' && (a ?? b) !== 'right') return;
-    if (e.repeat && performance.now() - this.repeat[a ? 0 : 1] < 160) return;
-    this.repeat[a ? 0 : 1] = performance.now();
-    if (a) this.on(0, a); else this.on(1, b!);
-  };
-
-  /** Gamepads have no events: look at them once a tick. */
-  poll() {
-    const pads = [...(navigator.getGamepads?.() ?? [])].filter((p): p is Gamepad => !!p && p.connected);
-    pads.forEach((p, i) => {
-      const b = (n: number) => !!p.buttons[n]?.pressed, x = p.axes[0] ?? 0, y = p.axes[1] ?? 0, now: Act[] = [];
-      if (b(14) || x < -0.5) now.push('left'); if (b(15) || x > 0.5) now.push('right');
-      if (b(12) || y < -0.6) now.push('up'); if (b(13) || y > 0.6) now.push('down');
-      if (b(0) || b(2) || b(9)) now.push('ok'); if (b(1) || b(3)) now.push('back');
-      const was = this.held[i];
-      this.held[i] = now;
-      if (!was || !this.enabled()) return; // what was held when we came in does not count
-      if (this.couch && i > 1) return;
-      for (const a of now) if (!was.includes(a)) this.on(this.couch && i === 1 ? 1 : 0, a);
-    });
-  }
-  dispose() { removeEventListener('keydown', this.key); }
-}
-
 export interface FlowSetup {
   seats: [Seat, Seat];
   /** The side of the (first) player on this device. */
@@ -86,6 +45,10 @@ export interface FlowSetup {
   cpuFighter: number;
   /** Peer id of whoever plays against the host. */
   guest: () => string | null;
+  /** What the menu's keys are called, for what each player holds. */
+  names: MenuInput['names'];
+  /** What this is for, beside the heading. */
+  note?: string;
 }
 
 export class SelectFlow {
@@ -97,9 +60,14 @@ export class SelectFlow {
   watching = false;
   step: Step = 'fighter';
   stage: number;
+  private note: string;
+  /** What this player has won in the Crown Circuit: a mark beside the name, nothing more. */
+  private record = readRecord(loadGameData('duel', RECORD_KEY));
   private stageFixed: boolean;
   private cpuFighter: number;
   private guest: () => string | null;
+  private names: MenuInput['names'];
+  private named = '';
   private left = FIGHTER_SECONDS;
   private waited = 0;
   /** Host: the guest has been heard from on this screen. */
@@ -114,12 +82,14 @@ export class SelectFlow {
   onStageKnown: (stage: number) => void = () => {};
 
   constructor(private ctx: GameContext, readonly set: SelectSet, s: FlowSetup, touch: boolean) {
-    this.seats = s.seats; this.mine = s.mine; this.serial = s.serial; this.stage = Math.max(0, s.stage); this.stageFixed = s.stage >= 0; this.cpuFighter = s.cpuFighter; this.guest = s.guest;
+    this.note = s.note ?? '';
+    this.seats = s.seats; this.mine = s.mine; this.serial = s.serial; this.stage = Math.max(0, s.stage); this.stageFixed = s.stage >= 0; this.cpuFighter = s.cpuFighter; this.guest = s.guest; this.names = s.names;
     this.screen = new SelectScreen(ctx.hud, {
       move: (d) => this.act(this.handOf(), d < 0 ? 'left' : 'right'),
       outfit: (d) => this.act(this.handOf(), d < 0 ? 'up' : 'down'),
       confirm: () => { const i = this.handOf(); if (this.step === 'fighter' && this.seats[i].locked) this.act(i, 'back'); else this.act(i, 'ok'); },
       back: () => this.act(this.handOf(), 'back'),
+      pick: (f) => this.pick(f),
       tap: (x, y) => this.tap(x, y),
       stage: (i) => { if (this.step !== 'stage' || !this.host || this.pause > 0) return; if (this.stage === i) this.act(this.mine, 'ok'); else this.moveStage(i); },
     }, touch);
@@ -131,6 +101,11 @@ export class SelectFlow {
 
   private get host() { return this.ctx.net.isHost(); }
   private get online() { return this.seats.some((s) => s.who === 'remote'); }
+  /** Who will most likely fight where, as soon as both have decided (null before that). */
+  get likely(): { picks: [Pick, Pick]; stage: number } | null {
+    if ((this.step !== 'stage' && !(this.stageFixed && this.step === 'reveal')) || !this.seats.every((s) => s.who === 'none' || (s.locked && s.fighter >= 0))) return null;
+    return { picks: this.seats.map((s) => ({ fighter: s.fighter, outfit: s.outfit })) as [Pick, Pick], stage: this.stage };
+  }
   get couch() { return this.seats.some((s) => s.who === 'local2'); }
 
   /** Which seat the mouse and touch act for: the first of ours that has not decided. */
@@ -184,8 +159,12 @@ export class SelectFlow {
   }
 
   private tap(x: number, y: number) {
-    if (this.step !== 'fighter' || this.watching) return;
-    const i = this.handOf(), f = this.set.pick(x, y);
+    this.pick(this.set.pick(x, y));
+  }
+
+  private pick(f: number) {
+    if (this.step !== 'fighter' || this.watching || this.pause > 0) return;
+    const i = this.handOf();
     if (f >= 0 && !this.seats[i].locked) this.choose(i, f);
   }
 
@@ -377,6 +356,8 @@ export class SelectFlow {
   /** Once per drawn frame. */
   draw(dt: number) {
     this.set.update(dt);
+    const named = JSON.stringify([this.names(0), this.names(1)]);
+    if (named !== this.named) { this.named = named; this.dirty = true; }
     if (this.dirty) { this.dirty = false; this.redraw(); }
     this.screen.time(this.asked() && this.step !== 'done' && this.pause <= 0 ? Math.ceil(this.left) : null);
     this.screen.tags(this.seats.map((s) => (s.fighter >= 0 && s.who !== 'none' ? this.copy(this.set.above(s.fighter)) : null)));
@@ -390,13 +371,13 @@ export class SelectFlow {
       if (s.who === 'cpu' && s.fighter < 0) return null; // the controls have that side until the reveal
       const who = s.who === 'cpu' ? 'Computer' : couch ? `Player ${i + 1}` : s.who === 'local' ? self.name || 'You' : this.person(i)?.name ?? 'Rival';
       const status = s.locked ? 'Locked in' : s.who === 'cpu' ? 'Who will it be?' : 'Choosing';
-      const k = i === this.mine ? 'p1' : 'p2';
-      return { who, light: this.light(i), fighter: s.fighter, outfit: s.outfit, colour: this.colour(i), locked: s.locked, status, keys: couch ? (s.locked ? `${k === 'p1' ? 'G' : 'Numpad 2 or full stop'}: change` : `${k === 'p1' ? 'A D: fighter, W S: outfit' : 'Arrows: fighter and outfit'}, ${CONFIRM_KEYS[k]}: confirm`) : undefined };
+      const n = this.names(i === this.mine ? 0 : 1);
+      return { who, light: this.light(i), fighter: s.fighter, outfit: s.outfit, colour: this.colour(i), locked: s.locked, status, champion: s.who === 'local' && isChampion(this.record, s.fighter), keys: couch ? (s.locked ? `${n.back}: change` : `${n.move}: fighter, ${n.outfit}: outfit, ${n.ok}: confirm`) : undefined };
     }) as [SeatView | null, SeatView | null];
-    const hand = this.handOf(), choosing = this.step === 'fighter';
-    this.screen.title(this.step === 'stage' ? 'Choose the stage' : 'Choose your fighter', this.step === 'stage' ? (this.host ? '' : `${this.person(1 - this.mine)?.name ?? 'The host'} is choosing`) : this.step === 'reveal' ? 'Your rival' : '');
-    this.screen.draw(views, hand, choosing, couch ? 'Click a hero, or use your keys' : 'Left and right: fighter. Up and down: outfit. J or Enter: confirm. K: change your mind.');
-    this.screen.pickStage(this.step === 'stage' ? this.stage : null, this.host, this.host ? (solo || couch ? 'Left and right to choose, J or Enter to fight. K goes back to the fighters.' : 'Left and right to choose, J or Enter to fight.') : 'The host picks the stage.');
+    const hand = this.handOf(), choosing = this.step === 'fighter', me = this.names(0);
+    this.screen.title(this.step === 'stage' ? 'Choose the stage' : 'Choose your fighter', this.step === 'stage' ? (this.host ? '' : `${this.person(1 - this.mine)?.name ?? 'The host'} is choosing`) : this.step === 'reveal' ? 'Your rival' : this.online ? '' : this.note);
+    this.screen.draw(views, hand, choosing, couch ? 'Click a hero, or use your keys' : `Left and right: fighter. Up and down: outfit. ${me.ok}: confirm. ${me.back}: change your mind.`);
+    this.screen.pickStage(this.step === 'stage' ? this.stage : null, this.host, this.host ? (solo || couch ? `Left and right to choose, ${me.ok} to fight. ${me.back} goes back to the fighters.` : `Left and right to choose, ${me.ok} to fight.`) : 'The host picks the stage.');
   }
 
   dispose() { this.screen.dispose(); }

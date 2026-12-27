@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { DuelSim } from '../src/games/duel/sim/duel';
-import { MOVES, MOVE_DATA, PROJ, STORM } from '../src/games/duel/sim/moves';
+import { DuelSim, hurtSpan } from '../src/games/duel/sim/duel';
+import { CAST, castAt, castFar, MOVES, MOVE_DATA, PROJ, STORM } from '../src/games/duel/sim/moves';
 import { BLAST, GRAB, HAZARD, PROP_RETURN, STAGE_PROPS, THROW_FAST, THROW_LOB } from '../src/games/duel/sim/props';
 import { cpuInput, newCpuMemory } from '../src/games/duel/sim/ai';
 import { beginner, computer, meanRound, playAll, playMatch, useTable, winTable, MECHANICS, type Batch, type Hands } from '../src/games/duel/sim/bench';
 import { SKILLS } from '../src/games/duel/sim/persona';
-import { FIGHTERS, type FighterId } from '../src/games/duel/config/fighters';
+import { FIGHTERS, FIGHTER_GROUPS, OUTFITS, packPick, ROSTER, unpackPick, type FighterId } from '../src/games/duel/config/fighters';
 import { STAGE_LIST } from '../src/games/duel/config/stages';
 import {
   MAX_GAP, MAX_METER, MOVE_SLOTS, NO_INPUT, STAGE_HALF, packInput,
@@ -15,7 +15,7 @@ import {
 const ANIMS = ['jab', 'strike', 'kick', 'sweep', 'uppercut', 'overhead', 'lunge', 'spin', 'slam', 'cast', 'throw', 'airkick', 'dive', 'flurry', 'vanish', 'crown',
   'slash', 'stab', 'toss', 'eyebeam', 'tether', 'summon', 'blast', 'rise', 'salvo',
   'cross', 'hook', 'backfist', 'elbow', 'palm', 'shoulder', 'headbutt', 'knee', 'frontkick', 'roundhouse', 'spinkick', 'axekick', 'flyknee', 'slide', 'leap',
-  'butt', 'arc', 'arcback', 'scoop', 'crossram', 'vaultkick', 'polevault'];
+  'butt', 'arc', 'arcback', 'scoop', 'crossram', 'vaultkick', 'polevault', 'barswing', 'anchor', 'overswing', 'cradle'];
 const idx = (id: FighterId) => FIGHTERS.findIndex((f) => f.id === id);
 const I = (o: Partial<FighterInput>): FighterInput => ({ ...NO_INPUT, ...o });
 
@@ -63,6 +63,39 @@ function cpuMatch(a: number, b: number, seed: number, skill = 0.7, roundSeconds 
   }
   return { sim, ticks, maxAbsX, maxGap, rounds };
 }
+
+describe('extended roster', () => {
+  it('keeps saved outfits compatible and maps every studio choice into a match', async () => {
+    const { getPart, setPart } = await import('../src/platform/ui/looks');
+    for (let fighter = 0; fighter < ROSTER.length; fighter++) {
+      for (let outfit = 0; outfit < OUTFITS.length; outfit++) {
+        const pick = { fighter, outfit };
+        const packed = packPick(pick);
+        if (fighter < 8) expect(packed).toBe(fighter + 8 * outfit);
+        expect(unpackPick(packed, 0)).toEqual(pick);
+        expect(getPart(packed, FIGHTER_GROUPS, 0)).toBe(fighter);
+        expect(getPart(packed, FIGHTER_GROUPS, 1)).toBe(outfit);
+        expect(setPart(setPart(63, FIGHTER_GROUPS, 0, fighter), FIGHTER_GROUPS, 1, outfit)).toBe(packed);
+      }
+    }
+  });
+
+  it('plays and restores all four additional fighters in either seat', () => {
+    expect(ROSTER.slice(8).map(f => f.name)).toEqual(['Strait', 'Quip', 'Raze', 'Kiln']);
+    for (const pair of [[8, 9], [9, 10], [10, 11], [11, 8]]) {
+      const sim = fight(pair[0], pair[1]);
+      place(sim, 6);
+      run(sim, 5, tap({ special: true }), tap({ heavy: true }));
+      const bytes = sim.save();
+      expect(sim.state.fighters.map(f => f.fighter)).toEqual(pair);
+      expect(sim.state.fighters[0].move).toBe('special1');
+      sim.load(bytes);
+      expect(sim.state.fighters.map(f => f.fighter)).toEqual(pair);
+      run(sim, 90);
+      expect(sim.state.fighters.every(f => Number.isFinite(f.x + f.y + f.health))).toBe(true);
+    }
+  });
+});
 
 describe('determinism and snapshots', () => {
   it('the same inputs give the same bytes', () => {
@@ -114,6 +147,23 @@ describe('determinism and snapshots', () => {
 });
 
 describe('move data', () => {
+  it('a strike lands on a body in the air only where the body is: nothing under drawn-up feet or a body laid out in flight is hit', () => {
+    for (const f of FIGHTERS) for (const slot of ['light', 'heavy', 'crouchLight', 'crouchHeavy'] as const) for (const state of ['jump', 'launched'] as const) for (let y = 0.1; y < 3; y += 0.2) {
+      const sim = fight(f.id, 'helia'), press = { light: slot.endsWith('ight'), heavy: slot.endsWith('eavy'), down: slot.startsWith('crouch') };
+      place(sim, 1);
+      const b = sim.state.fighters[1], box = MOVE_DATA[f.id][slot].box;
+      let struck = false;
+      for (let t = 0; t < 24 && !struck; t++) {
+        Object.assign(b, { state, y, vy: 0, vx: 0, x: 0.5 });
+        struck = hits(sim.step([tap(press, { down: press.down })(t), NO_INPUT]), 0).length > 0;
+      }
+      const [low] = hurtSpan({ ...b, state, y });
+      if (Math.abs(low - box.hi) < 0.05) continue; // (a hair either way)
+      expect(low).toBeGreaterThan(y < 0.6 ? y - 1e-9 : y);
+      expect(struck, `${f.id}.${slot} at ${y.toFixed(1)} (${state})`).toBe(low < box.hi);
+    }
+  });
+
   it('covers every fighter and slot with sane numbers', () => {
     for (const f of FIGHTERS) {
       const set = MOVES[f.id];
@@ -173,11 +223,11 @@ describe('move data', () => {
       expect(set.crouchHeavy.anim === 'sweep' || set.crouchHeavy.anim === 'uppercut').toBe(true);
     }
     const anims = (slot: 'special1' | 'special2' | 'crownArt') => FIGHTERS.map((f) => MOVES[f.id][slot].anim);
-    expect(anims('special1')).toEqual(['summon', 'toss', 'eyebeam', 'stab', 'tether', 'blast', 'summon']);
-    expect(anims('special2')).toEqual(['lunge', 'dive', 'rise', 'vanish', 'cast', 'flurry', 'polevault']);
+    expect(anims('special1')).toEqual(['summon', 'toss', 'eyebeam', 'stab', 'tether', 'blast', 'summon', 'anchor']);
+    expect(anims('special2')).toEqual(['lunge', 'dive', 'rise', 'vanish', 'cast', 'flurry', 'polevault', 'overswing']);
     expect(MOVES.ramjack.crownArt.anim).toBe('salvo');
-    expect(FIGHTERS.map((f) => MOVES[f.id].special1.projectile)).toEqual(['boulder', 'knife', 'beam', undefined, 'tether', 'blast', 'bolt']);
-    expect(FIGHTERS.map((f) => MOVES[f.id].crownArt.projectile)).toEqual(['spike', undefined, 'beam', undefined, 'hive', 'rocket', 'storm']);
+    expect(FIGHTERS.map((f) => MOVES[f.id].special1.projectile)).toEqual(['boulder', 'knife', 'beam', undefined, 'tether', 'blast', 'bolt', 'hook']);
+    expect(FIGHTERS.map((f) => MOVES[f.id].crownArt.projectile)).toEqual(['spike', undefined, 'beam', undefined, 'hive', 'rocket', 'storm', 'hook']);
     expect(MOVES.tessel.special2.projectile).toBe('swarm');
     // The specials carry the names on the fighters' cards, and no two normals share one.
     const names = FIGHTERS.flatMap((f) => MOVE_SLOTS.map((slot) => MOVES[f.id][slot].name));
@@ -523,7 +573,7 @@ describe('Helia', () => {
     expect(full).toBeGreaterThanOrEqual(70);
     expect(full).toBeLessThanOrEqual(76);
     expect(hoverTicks(40)).toBeLessThan(30);
-    // Nobody else can.
+    // A ground fighter cannot hover.
     const sim = fight('zephyra', 'ironroot');
     run(sim, 60, () => { expect(sim.state.fighters[0].state).not.toBe('hover'); return I({ up: true }); });
   });
@@ -748,6 +798,29 @@ describe('Tessel', () => {
 });
 
 describe('Ramjack', () => {
+  it('uses a short jet hover and fires a descending shot from it', () => {
+    const sim = fight('ramjack', 'ironroot');
+    place(sim, 8);
+    const f = sim.state.fighters[0];
+    let hovering = 0;
+    const thrust = I({ up: true });
+    sim.step([thrust, NO_INPUT]);
+    for (let t = 0; t < 90 && f.y > 0; t++) {
+      if (f.state === 'hover') hovering++;
+      sim.step([thrust, NO_INPUT]);
+    }
+    expect(f.y).toBe(0);
+    expect(hovering).toBe(32);
+    const air = fight('ramjack', 'ironroot');
+    place(air, 8);
+    run(air, 28, I({ up: true }));
+    expect(air.state.fighters[0].state).toBe('hover');
+    run(air, MOVES.ramjack.special1.startup + 2, tap({ special: true }, { up: true }));
+    const shot = kinds(air, 'blast')[0];
+    expect(shot.vx).toBeGreaterThan(0);
+    expect(shot.vy).toBeLessThan(0);
+  });
+
   it('Palm Cannon is fast and one at a time; Pile Driver hits four times and ends in a wall bounce at the edge', () => {
     const sim = fight('ramjack', 'helia');
     place(sim, 9);
@@ -840,6 +913,48 @@ describe('Thunderhead', () => {
     place(sim, 6);
     const ev = run(sim, 110, tap({ special: true }), (t) => I({ up: t === S + DELAY - 12 }));
     expect(hits(ev, 0).map((h) => h.blocked)).toEqual([false]);
+  });
+
+  it('Call Down: the thrown hammer strikes a rival in its way once, out where it is; far off or in the air it misses; a guard holds', () => {
+    const { dmg } = MOVE_DATA.thunderhead.special1.cast!, flight = S + CAST.ticks;
+    for (const gap of [1.2, 2.5, 4]) {
+      const sim = fight('thunderhead', 'helia');
+      place(sim, gap);
+      const [a, b] = sim.state.fighters, ax = a.x, bx = b.x;
+      let at = -1;
+      for (let t = 0; t < flight && at < 0; t++) {
+        const [h] = hits(sim.step([tap({ special: true })(t), NO_INPUT]), 0);
+        if (!h) continue;
+        at = t;
+        expect(h.damage).toBe(dmg);
+        // The hammer is at the rival's body on that very tick, at the height it is drawn at.
+        const p = castAt(t - S + 1, castFar(gap)), [y0, y1] = hurtSpan(b);
+        expect(Math.abs(ax + p.x - bx)).toBeLessThan(1.2);
+        expect(p.y + CAST.half).toBeGreaterThan(y0);
+        expect(p.y - CAST.half).toBeLessThan(y1);
+        expect(b.state).toBe('hit');
+        expect(b.vx).toBeGreaterThan(0);
+      }
+      expect(at, `${gap} m`).toBeGreaterThanOrEqual(S);
+      expect(hits(run(sim, flight + 6 - at), 0).length).toBe(0);
+      expect(kinds(sim, 'bolt').length).toBe(1);
+    }
+    const far = fight('thunderhead', 'helia');
+    place(far, 7);
+    expect(hits(run(far, flight, tap({ special: true })), 0).length).toBe(0);
+    const over = fight('thunderhead', 'helia');
+    place(over, 3);
+    expect(hits(run(over, flight, tap({ special: true }), (t) => I({ up: t === 4 })), 0).length).toBe(0);
+    const held = fight('thunderhead', 'helia');
+    place(held, 3);
+    expect(hits(run(held, flight, tap({ special: true }), I({ block: true })), 0).map((h) => h.blocked)).toEqual([true]);
+    // Saved in the middle of the flight, it goes on the same.
+    const one = fight('thunderhead', 'helia'), two = fight('thunderhead', 'helia');
+    place(one, 4);
+    run(one, S + 2, tap({ special: true }));
+    two.load(one.save());
+    expect(run(two, 60)).toEqual(run(one, 60));
+    expect(two.save()).toEqual(one.save());
   });
 
   it('only one mark at a time', () => {
@@ -939,6 +1054,148 @@ describe('Thunderhead', () => {
     const ev = run(sim, 90, (t) => I({ light: t % 3 === 0 && t < 40 }));
     expect(swings(ev).slice(0, 3)).toEqual(['light', 'light2', 'light3']);
     expect(hits(ev, 0).length).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe('Highwire', () => {
+  const A = MOVES.highwire.special1, S = MOVES.highwire.special2;
+
+  it('Anchor hooks a rival on the floor and takes her in to them, boots first, near or far', () => {
+    for (const gap of [1.5, 3, 4.5, 5.5]) {
+      const sim = fight('highwire', 'ironroot');
+      place(sim, gap);
+      const [a, b] = sim.state.fighters, bx = b.x;
+      let up = 0, far = 0, free = -1, stun = -1;
+      const ev: DuelEvent[] = [];
+      for (let t = 0; t < 110; t++) {
+        const e = sim.step([tap({ special: true })(t), NO_INPUT]);
+        ev.push(...e);
+        if (b.state === 'pulled') { up = Math.max(up, a.y); far = Math.max(far, Math.abs(b.x - bx)); }
+        if (hits(e, 0).length && !e.some((q) => q.type === 'hit' && q.projectile)) stun = t;
+        if (stun >= 0 && free < 0 && a.state === 'idle') free = t;
+        if (free === t) expect(b.state, `${gap} m`).toBe('hit'); // she is free first
+      }
+      expect(hits(ev, 0).map((h) => h.projectile), `${gap} m`).toEqual([true, false]);
+      expect(far, `${gap} m`).toBeLessThan(0.05); // they stay where they are; she does the travelling
+      if (gap > 2) expect(up, `${gap} m`).toBeGreaterThan(0.2);
+      expect(Math.abs(b.x - a.x), `${gap} m`).toBeLessThan(2.6);
+      expect(ev.some((e) => e.type === 'projectile' && e.kind === 'hook')).toBe(true);
+    }
+  });
+
+  it('a light rival in the air is reeled down to her instead; a heavy one is not', () => {
+    for (const [id, comes] of [['zephyra', true], ['ironroot', false]] as const) {
+      const sim = fight('highwire', id);
+      place(sim, 3.6);
+      const [a, b] = sim.state.fighters;
+      const ax = a.x;
+      let moved = 0, rx = b.x;
+      for (let t = 0; t < 70; t++) {
+        if (t === A.startup) airborne(sim, 1, 1.4);
+        sim.step([tap({ special: true })(t), NO_INPUT]);
+        if (b.state === 'pulled') { moved = Math.max(moved, Math.abs(a.x - ax)); rx = b.x; }
+      }
+      if (comes) { expect(moved).toBeLessThan(0.1); expect(Math.abs(rx - ax)).toBeLessThan(1.8); } else expect(moved).toBeGreaterThan(1);
+    }
+  });
+
+  it('guarded, or out of reach, the hook leaves her standing there', () => {
+    const guarded = fight('highwire', 'helia');
+    place(guarded, 3);
+    run(guarded, 10, NO_INPUT, I({ block: true }));
+    const ev = run(guarded, 60, tap({ special: true }), I({ block: true }));
+    expect(hits(ev, 0).map((h) => h.blocked)).toEqual([true]);
+    const sim = fight('highwire', 'helia');
+    place(sim, 7);
+    const x = sim.state.fighters[0].x;
+    expect(hits(run(sim, 60, tap({ special: true })), 0)).toEqual([]);
+    expect(Math.abs(sim.state.fighters[0].x - x)).toBeLessThan(0.05);
+    expect(A.recovery).toBeGreaterThanOrEqual(24); // time to walk over and say so
+  });
+
+  it('a hit on her on the way in lets the rival go', () => {
+    const sim = fight('highwire', 'helia');
+    place(sim, 5);
+    const [a, b] = sim.state.fighters;
+    for (let t = 0; b.state !== 'pulled'; t++) { if (t > 60) throw new Error('never caught'); sim.step([tap({ special: true })(t), NO_INPUT]); }
+    run(sim, 10);
+    Object.assign(a, { state: 'hit', move: null, stun: 20, stateTicks: 0 });
+    run(sim, 3);
+    expect(b.state).not.toBe('pulled');
+    expect(kinds(sim, 'hook')).toEqual([]);
+  });
+
+  it('Swing goes over their head and kicks them from the other side; it is the way out of a corner', () => {
+    for (const [gap, at] of [[1, 0], [2.5, 0], [4.5, 0], [1, -8.4]] as const) {
+      const sim = fight('highwire', 'ironroot');
+      place(sim, gap);
+      const [a, b] = sim.state.fighters;
+      a.x += at; b.x += at;
+      const side = Math.sign(b.x - a.x);
+      let over = 9;
+      const ev: DuelEvent[] = [];
+      for (let t = 0; t < 75; t++) {
+        ev.push(...sim.step([tap({ special: true, x: 1 })(t), NO_INPUT]));
+        if (Math.abs(a.x - b.x) < 0.25 && a.state === 'attack' && !hits(ev, 0).length) over = Math.min(over, a.y);
+      }
+      expect(Math.sign(b.x - a.x), `${gap} m`).toBe(-side);
+      expect(hits(ev, 0).map((h) => h.damage), `${gap} m`).toEqual([S.damage]);
+      expect(over, `${gap} m`).toBeGreaterThan(1.5);
+    }
+    // No room behind a rival in the corner: down in front of them.
+    const sim = fight('highwire', 'ironroot');
+    place(sim, 2);
+    const [a, b] = sim.state.fighters;
+    a.x += STAGE_HALF - b.x; b.x = STAGE_HALF;
+    expect(hits(run(sim, 75, tap({ special: true, x: 1 })), 0).length).toBe(1);
+    expect(b.x).toBeGreaterThan(a.x);
+  });
+
+  it("Cat's Cradle: three swings through a held rival, one from each side in turn; guarded or missed, only the hook", () => {
+    for (const [gap, at] of [[1.4, 0], [6, 0], [3, 7.5], [3, -7.5]] as const) {
+      const sim = fight('highwire', 'ironroot');
+      place(sim, gap);
+      const [a, b] = sim.state.fighters;
+      a.x = Math.max(-STAGE_HALF, Math.min(STAGE_HALF, a.x + at)); b.x = Math.max(-STAGE_HALF, Math.min(STAGE_HALF, b.x + at));
+      a.meter = MAX_METER;
+      const sides: number[] = [];
+      let dealt = 0;
+      for (let t = 0; t < 260; t++) {
+        const e = sim.step([tap({ special: true, down: true })(t), NO_INPUT]);
+        for (const h of hits(e, 0)) { dealt += h.damage; if (!h.projectile) sides.push(a.facing); }
+        expect(Math.abs(a.x)).toBeLessThanOrEqual(STAGE_HALF);
+      }
+      expect(dealt, `${gap} m at ${at}`).toBe(MOVES.highwire.crownArt.damage);
+      expect(sides, `${gap} m at ${at}`).toEqual([sides[0], -sides[0], sides[0]]);
+      expect(a.y).toBe(0);
+    }
+    for (const guard of [true, false]) {
+      const sim = fight('highwire', 'ironroot');
+      place(sim, guard ? 3 : 1.5);
+      const [a, b] = sim.state.fighters;
+      if (!guard) b.x = a.x - 1.5; // behind her
+      a.meter = MAX_METER;
+      if (guard) run(sim, 10, NO_INPUT, I({ block: true }));
+      else a.facing = 1;
+      const ev = run(sim, 150, tap({ special: true, down: true }), I({ block: guard }));
+      if (guard) expect(hits(ev, 0).map((h) => h.blocked)).toEqual([true]);
+      expect(a.state).toBe('idle');
+    }
+  });
+
+  it('kicks off the edge of the stage once per jump; nobody else does', () => {
+    const go = (id: FighterId) => {
+      const sim = fight(id, 'ironroot');
+      place(sim, 4);
+      const [a, b] = sim.state.fighters;
+      a.x = -STAGE_HALF; b.x = -STAGE_HALF + 6;
+      const ev = [...run(sim, 14, I({ up: true })), ...run(sim, 24, I({ up: true, x: 1 }))];
+      return { jumps: count(ev, 'jump'), x: a.x };
+    };
+    const her = go('highwire');
+    expect(her.jumps).toBeGreaterThanOrEqual(2);
+    expect(her.x).toBeGreaterThan(-STAGE_HALF + 2);
+    expect(go('zephyra').jumps).toBe(1);
   });
 });
 
@@ -1058,6 +1315,7 @@ describe('snapshots of every power', () => {
       ['tessel', { special: true }, 5], ['tessel', { special: true, down: true }, 6], ['tessel', { special: true, x: 1 }, 5],
       ['ramjack', { special: true }, 6], ['ramjack', { special: true, down: true }, 6], ['ramjack', { special: true, x: 1 }, 1.3],
       ['thunderhead', { special: true }, 5], ['thunderhead', { special: true, down: true }, 5], ['thunderhead', { special: true, x: 1 }, 3.5],
+      ['highwire', { special: true }, 4.5], ['highwire', { special: true, down: true }, 5], ['highwire', { special: true, x: 1 }, 2.5],
     ];
     const kindsSeen = new Set<string>(), statesSeen = new Set<string>();
     const make = (id: FighterId, gap: number) => {
@@ -1088,7 +1346,7 @@ describe('snapshots of every power', () => {
         expect(Array.from(other.save())).toEqual(end);
       }
     }
-    expect([...kindsSeen].sort()).toEqual(['beam', 'blast', 'bolt', 'boulder', 'hive', 'knife', 'rocket', 'spike', 'storm', 'swarm', 'tether']);
+    expect([...kindsSeen].sort()).toEqual(['beam', 'blast', 'bolt', 'boulder', 'hive', 'hook', 'knife', 'rocket', 'spike', 'storm', 'swarm', 'tether']);
     for (const st of ['hover', 'pulled', 'wallBounce', 'launched', 'down']) expect(statesSeen).toContain(st);
   }, 30000);
 });
@@ -1220,10 +1478,12 @@ describe('strings', () => {
     expect(after('ramjack', 'HH', true).wall).toBe(1);
     expect(after('thunderhead', 'LLL').down).toBe(1);
     expect(after('thunderhead', 'HH').peak).toBeGreaterThan(1.8);
+    expect(after('highwire', 'LLL').down).toBe(1);
+    expect(after('highwire', 'HH').peak).toBeGreaterThan(1.5);
   });
 
   it("each hero's good combo without meter takes 18-30% of a bar, and long ones pay less and less", () => {
-    const full: Record<FighterId, string> = { ironroot: 'LHH2H', zephyra: 'LH2H', helia: 'LU2', foldwalker: 'LLHH1', tessel: 'LHHJLHH', ramjack: 'LUJH2', thunderhead: 'LHH2H' };
+    const full: Record<FighterId, string> = { ironroot: 'LHH2H', zephyra: 'LH2H', helia: 'LU2', foldwalker: 'LLHH1', tessel: 'LHHJLHH', ramjack: 'LUJH2', thunderhead: 'LHH2H', highwire: 'LH1LHH' };
     for (const f of FIGHTERS) {
       const sim = fight(f.id, 'helia');
       place(sim, 1);
@@ -1307,7 +1567,7 @@ describe('command strikes', () => {
 });
 
 describe('throws', () => {
-  const styles = { ironroot: ['slam', 'suplex'], zephyra: ['spin', 'toss'], helia: ['knees', 'toss'], foldwalker: ['toss', 'spin'], tessel: ['spin', 'shoulder'], ramjack: ['shoulder', 'slam'], thunderhead: ['shoulder', 'toss'] };
+  const styles = { ironroot: ['slam', 'suplex'], zephyra: ['spin', 'toss'], helia: ['knees', 'toss'], foldwalker: ['toss', 'spin'], tessel: ['spin', 'shoulder'], ramjack: ['shoulder', 'slam'], thunderhead: ['shoulder', 'toss'], highwire: ['toss', 'suplex'] };
   it('both throws of every hero: held smoothly, let go on releaseTick, full damage, sides swapped by the back throw', () => {
     for (const f of FIGHTERS) for (const back of [false, true]) for (const at of [0, 8.4, -8.4]) {
       const slot = back ? 'backThrow' : 'throw';
@@ -2082,8 +2342,8 @@ describe('stage objects', () => {
 
   it('each stage has its own, mirrored about the centre', () => {
     expect(STAGE_PROPS.length).toBe(STAGE_LIST.length);
-    const skins = [['dish', 'steamvent'], ['barrel', 'cardoor'], ['canister', 'coil'], ['sparkjet', 'speaker']];
-    for (let k = 0; k < 4; k++) {
+    const skins = [['dish', 'steamvent'], ['barrel', 'cardoor'], ['canister', 'coil'], ['sparkjet', 'speaker'], ['fuelcan', 'livewire', 'strapbox'], ['breaker', 'gasbottle', 'lifering']];
+    for (let k = 0; k < STAGE_LIST.length; k++) {
       const { props } = on(k).state;
       expect([...new Set(props.map((p) => p.skin))].sort()).toEqual(skins[k]);
       for (const p of props) {
@@ -2095,7 +2355,7 @@ describe('stage objects', () => {
     }
     expect(fight(0, 1).state.props.some((p) => p.skin === 'dish')).toBe(true); // stage 0 by default
     // Not a matter of who is player 1: mirrored fighters doing mirrored things stay mirrored.
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < STAGE_LIST.length; k++) {
       const sim = on(k, 'helia', 'helia');
       const act = (t: number, d: 1 | -1) => I({ x: t % 90 < 50 ? d : -d as 1 | -1, light: t % 37 === 0, heavy: t % 53 === 0 });
       for (let t = 0; t < 700; t++) {
@@ -2109,7 +2369,7 @@ describe('stage objects', () => {
   });
 
   it('throwables: picked up, carried slowly, thrown straight or lobbed, broken, and back once later in the round', () => {
-    expect(stagesWith('throwable')).toEqual([0, 1, 3]);
+    expect(stagesWith('throwable')).toEqual([0, 1, 3, 4, 5]);
     for (const stage of stagesWith('throwable')) for (const button of ['light', 'heavy'] as const) {
       const sim = on(stage);
       const [a, b] = sim.state.fighters, p = prop(sim, 'throwable'), tag = `stage ${stage} ${button}`;
@@ -2183,7 +2443,7 @@ describe('stage objects', () => {
   });
 
   it('explosives: struck, they slide away and go off on the first fighter in the way, or when the fuse ends, and come back once', () => {
-    expect(stagesWith('explosive')).toEqual([1, 2]);
+    expect(stagesWith('explosive')).toEqual([1, 2, 4, 5]);
     for (const stage of stagesWith('explosive')) {
       const sim = on(stage);
       const [a, b] = sim.state.fighters, p = prop(sim, 'explosive');
@@ -2243,7 +2503,7 @@ describe('stage objects', () => {
   });
 
   it('hazards warn for a second, then fire; the gaps shorten; a pair fires together', () => {
-    expect(stagesWith('hazard')).toEqual([0, 2, 3]);
+    expect(stagesWith('hazard')).toEqual([0, 2, 3, 4, 5]);
     for (const stage of stagesWith('hazard')) {
       const sim = on(stage);
       const n = sim.state.props.filter((p) => p.kind === 'hazard').length;

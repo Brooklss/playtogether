@@ -206,6 +206,11 @@ export const SOUNDS = {
   coil: one(1, 1.2, (p) => { p.noise({ dur: 0.03, f0: 5000, type: 'hp', a: 0.0003, g: 1.3 }).tone({ dur: 0.75, f0: 100, f1: 97, wave: 'pulse', g: 0.55, k: 2.4, flutter: [50, 0.8] }).tone({ dur: 0.3, f0: 150, f1: 48, drop: 0.04, g: 1 }).grains({ dur: 0.75, n: 70, lo: 2200, hi: 8800, g: 1, len: 0.005, even: true }).noise({ dur: 0.75, f0: 4300, q: 0.8, g: 0.35, k: 2.4, flutter: [33, 0.8] }); }),
   sparks: one(1, 1.4, (p) => { p.tone({ dur: 0.35, f0: 165, f1: 50, drop: 0.05, g: 1.1 }).noise({ dur: 0.95, f0: 5600, f1: 4200, q: 0.6, g: 0.9, a: 0.006, k: 3 }).noise({ dur: 0.9, f0: 700, f1: 420, q: 0.6, g: 0.6, a: 0.01, k: 3.4 }).grains({ dur: 1.2, n: 80, lo: 2600, hi: 9000, g: 0.55, len: 0.005, even: true }); }),
 
+  // the sea over the wall: it draws breath and rises, then falls on the concrete and runs off
+  warnWave: one(1, 1.1, (p) => { p.noise({ dur: 1, f0: 190, f1: 900, q: 0.7, hill: 0.97 }).noise({ dur: 1, f0: 1800, f1: 3600, q: 0.6, g: 0.4, hill: 0.97, flutter: [9, 0.4] }).tone({ dur: 1, f0: 58, f1: 87, g: 0.5, hill: 0.97 }); for (const t of [0.05, 0.4, 0.68, 0.88]) p.ring({ t, f: [622, 1244, 1890], ring: 0.09, g: 0.32 }); }),
+  wave: one(1, 2, (p) => p.tone({ dur: 0.45, f0: 92, f1: 36, drop: 0.07, g: 1.2 }).noise({ dur: 1.0, f0: 1500, f1: 480, q: 0.45, g: 1.3, a: 0.008, k: 3 }).noise({ dur: 1.6, f0: 4200, f1: 2300, q: 0.5, g: 0.6, a: 0.05, k: 3 }).grains({ t: 0.25, dur: 1.6, n: 90, lo: 700, hi: 4200, g: 0.4, len: 0.012 })),
+  horn: one(1, 3.6, (p) => p.tone({ dur: 3.2, f0: 92.5, f1: 91.4, wave: 'saw', g: 0.6, a: 0.3, k: 1.1 }).tone({ dur: 3.2, f0: 138.6, f1: 137.4, wave: 'saw', g: 0.35, a: 0.3, k: 1.1 }).filter(520).noise({ dur: 3, f0: 180, type: 'lp', g: 0.12, a: 0.3, k: 1.2 })),
+
   // --- the match itself
   bell: one(1, 3.2, (p) => p.ring({ f: [349, 698, 847, 1192, 1741, 2389, 3120], ring: 2.9, tilt: 0.75, loose: 0, soft: 0.001 }).ring({ f: [350.4, 851], ring: 2.6, g: 0.4, loose: 0 }).noise({ dur: 0.03, f0: 2700, f1: 1500, q: 0.7, g: 0.5, a: 0.0004 })),
   go: one(1, 1.6, (p) => { for (const t of [0, 0.16]) p.tone({ t, dur: 0.6, f0: 165, f1: t ? 49 : 65, drop: 0.045, g: t ? 1.5 : 0.8 }).noise({ t, dur: 0.12, f0: 1700, f1: 300, q: 0.6, g: t ? 1 : 0.5 }).ring({ t, f: [131, 197, 294, 441], ring: t ? 0.9 : 0.25, g: 0.5 }); p.drive(1.7); }),

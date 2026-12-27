@@ -12,7 +12,9 @@
  */
 import * as THREE from 'three';
 import type { Costume } from '../config/fighters';
+import { DAMAGE_BODY, DAMAGE_DECL, damageFinish } from './damage';
 import { clothTexture } from './realkit';
+import { HERO_DECL, bindRim, heroLight, type Rim } from './rim';
 
 /** Body landmarks (rest pose, metres) the suit is laid out from. */
 export interface Marks {
@@ -30,11 +32,14 @@ export interface SuitUniforms {
   [k: string]: THREE.IUniform;
 }
 
-const PATTERNS: Costume['pattern'][] = ['strata', 'streaks', 'rays', 'stars', 'hexes', 'plates', 'tattoos'];
+const PATTERNS: Costume['pattern'][] = ['strata', 'streaks', 'rays', 'stars', 'hexes', 'plates', 'tattoos', 'rigger'];
 const MASKS: Costume['mask'][] = ['none', 'domino', 'cowl', 'visor', 'helmet'];
 
-export function suitDefines(c: Costume): Record<string, number> {
+/** `variant`: who of those who share a costume's outline it is: some have bare hands, and Kiln is made of clay. */
+export function suitDefines(c: Costume, variant?: string): Record<string, number> {
   return {
+    SUIT_BARE: variant === 'strait' || variant === 'kiln' ? 1 : 0,
+    SUIT_CLAY: variant === 'kiln' ? 1 : 0,
     SUIT_SLEEVES: c.sleeves ? 1 : 0,
     SUIT_CUT: PATTERNS.indexOf(c.pattern),
     SUIT_PATTERN: PATTERNS.indexOf(c.pattern),
@@ -48,7 +53,7 @@ varying vec3 vRest;
 varying vec3 vRestN;
 `;
 
-const FRAG_DECL = /* glsl */ `
+const FRAG_DECL = HERO_DECL + /* glsl */ `
 uniform vec3 uCloth; uniform vec3 uCloth2; uniform vec3 uTrim; uniform vec3 uGlowC; uniform vec3 uSkinTint;
 uniform float uGlowAmt; uniform float uTrimGlow; uniform float uSuitRough; uniform float uSuitMetal; uniform float uTime;
 uniform vec4 uLeg;   // ankleY, kneeY, thighY, pelvisY
@@ -56,7 +61,6 @@ uniform vec4 uArm;   // shoulderX, elbowX, wristX, armY
 uniform vec4 uTorso; // chestY, neckY, headY, waistX
 uniform vec4 uFace;  // eyeY, eyeZ, chinY, noseY
 uniform vec4 uEmb;   // emblemY, chestFrontZ, emblem size, faceZ
-uniform vec3 rimColor; uniform float rimStrength;
 uniform sampler2D uWear;
 varying vec3 vRest;
 varying vec3 vRestN;
@@ -66,6 +70,7 @@ float sAA(float d) { float f = max(fwidth(d), 1e-5); return smoothstep(-f, f, d)
 float lAA(float d, float w) { float f = max(fwidth(d), 1e-5); return 1.0 - smoothstep(w - f, w + f, abs(d)); }
 float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 vec2 h22(vec2 p) { return vec2(h21(p), h21(p + 17.3)); }
+${DAMAGE_DECL}
 float sdSeg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0); return length(pa - ba * h); }
 float sdBox(vec2 p, vec2 b) { vec2 d = abs(p) - b; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0); }
 float sdHex(vec2 p, float r) { const vec3 k = vec3(-0.866025404, 0.5, 0.577350269); p = abs(p); p -= 2.0 * min(dot(k.xy, p), 0.0) * k.xy; p -= vec2(clamp(p.x, -k.z * r, k.z * r), r); return length(p) * sign(p.y); }
@@ -99,7 +104,7 @@ float skin = sAA(y - collar) * (1.0 - onArm);
 // painted gloves reach under the gauntlet cuffs
 float gloveX = wrX - 0.05;
 float glove = onArm * sAA(ax - gloveX);
-#if SUIT_CUT == 6
+#if SUIT_CUT == 6 || SUIT_BARE == 1
 glove = 0.0; // bare hands
 #endif
 #if SUIT_SLEEVES == 0
@@ -136,6 +141,10 @@ float sideZ = P.z + 0.035;
 #elif SUIT_CUT == 6
   // herdsman: plain wool, one piece
   cut = 1.0;
+#elif SUIT_CUT == 7
+  // The side panel snakes from the shoulder to the outside of the shin.
+  cut = abs(sideZ + 0.042 * sin((y - pelvisY) * 7.0)) - 0.045;
+  cut = min(cut, y - (pelvisY + 0.19 - 1.25 * ax));
 #else
   cut = -1.0;
 #endif
@@ -176,6 +185,8 @@ float pat = 0.0;
   float row = abs(fract(y * 26.0 + 0.12 * sin(P.x * 40.0)) - 0.5);
   seam = max(seam, (1.0 - smoothstep(0.02, 0.02 + fwidth(y) * 26.0, row)) * panel * (1.0 - onArm) * 0.7);
 }
+#elif SUIT_PATTERN == 7
+  pat = (lAA(cut - 0.006, 0.004) + 0.5 * lAA(cut - 0.018, 0.0018)) * (1.0 - onHead);
 #elif SUIT_PATTERN == 1
   pat = (1.0 - smoothstep(0.0016, 0.0016 + fwidth(cut), abs(cut + 0.006))) * (1.0 - onHead);
 #elif SUIT_PATTERN == 2
@@ -200,18 +211,25 @@ float ink = 0.0;
 }
 #endif
 
-// --- hood lining on the face: leaves the mouth and jaw free
+// Full masks continue under the jaw and into the collar.
 #if SUIT_MASK == 2 || SUIT_MASK == 4
-float lowerFace = sAA(uFace.w - y) * sAA(P.z - (uEmb.w - 0.06));
-skin = skin * lowerFace;
+skin = 0.0;
 #endif
 
+#if SUIT_CUT == 0
+// Let the sculpted chest and back show above the waist.
+skin = max(skin, sAA(y - pelvisY - 0.07) * (1.0 - onArm));
+float crack = abs(fract((y - chestY) * 19.0) - 0.5) * 0.033;
+float vein = ax - 0.09 + (y - chestY) * 0.61 + crack + 0.005 * sin(y * 125.0);
+ink = max(lAA(vein, 0.0025), lAA(vein - (y - chestY) * 0.42, 0.0013))
+    * smoothstep(chestY - 0.14, chestY, y) * (1.0 - onHead) * front * (1.0 - onArm) * skin;
+#endif
 float suitM = 1.0 - skin;
 
 // --- colour
 vec3 cloth = mix(uCloth, uCloth2, max(panel, max(glove, boot)));
 #if SUIT_MASK == 2 || SUIT_MASK == 4
-cloth = mix(cloth, uCloth * 1.5, onHead * (1.0 - onArm));
+cloth = mix(cloth, uCloth2 * 0.75, onHead * (1.0 - onArm));
 #endif
 cloth = mix(cloth, uCloth2 * 0.55, binding);
 // Worn fabric: creases where the body bends, pulled tight elsewhere; stains, faded where it rubs; a fine twill close up.
@@ -230,25 +248,32 @@ cloth = mix(cloth, uTrim, pat * 0.85);
 // keep a little of the sculpt's shading so folds and muscles read
 float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
 cloth *= mix(1.0, clamp(lum * 2.2, 0.55, 1.25), 0.3);
-vec3 skinC = diffuseColor.rgb * uSkinTint; skinC *= 0.9 + 0.2 * wf.b; skinC.r *= 1.0 + 0.10 * (wr.b - 0.5);
+vec3 skinC = diffuseColor.rgb * uSkinTint; skinC *= 0.9 + 0.2 * wf.b; skinC.r *= 1.0 + 0.10 * (wr.b - 0.5); skinC /= 1.0 + 0.9 * max(0.0, dot(skinC, vec3(0.3, 0.55, 0.15)) - 0.3);
+#if SUIT_CLAY == 1
+// Fired clay: only the light and dark of the sculpt is kept, no blood under it; chalky where it is worn, brown where dirt has settled.
+{ float cl = clamp(lum * 2.4, 0.5, 1.15); skinC = vec3(0.58, 0.515, 0.44) * uSkinTint / 1.3 * mix(0.62, 1.0, cl) * (0.84 + 0.26 * wf.b); skinC = mix(skinC, skinC * vec3(0.70, 0.60, 0.50), 0.6 * smoothstep(0.5, 0.78, wr.b)); }
+#endif
 diffuseColor.rgb = mix(skinC, cloth, suitM);
 suitH = (wr.r * (0.0022 + 0.0072 * bend) + wf.g * 0.00035) * suitM + wf.g * 0.00022 * (1.0 - suitM) + 0.0011 * (1.0 - seam) * suitM;
 // Parts of the body that face each other see little of the sky.
 { float inner = smoothstep(0.25, -0.7, RN.x * sign(P.x)), legs = sAA(pelvisY + 0.02 - y) * (1.0 - onArm); suitAO = 1.0 - 0.55 * inner * legs - 0.45 * smoothstep(0.1, -0.9, RN.y) * (1.0 - legs * 0.6) - 0.35 * exp(-pow((y - collar) * 22.0, 2.0)) * (1.0 - onArm); suitAO *= 0.72 + 0.28 * smoothstep(0.0, 0.9, y); }
-#if SUIT_PATTERN == 3 || SUIT_PATTERN == 4
-float glowE = pat * uGlowAmt * 0.3 * suitM;
-#elif SUIT_PATTERN == 6
+#if SUIT_PATTERN == 3 || SUIT_PATTERN == 4 || SUIT_PATTERN == 7
+float glowE = pat * uGlowAmt * 0.12 * suitM; // (a line of inlay, not a lamp)
+#elif SUIT_PATTERN == 6 || SUIT_PATTERN == 0
 float glowE = ink * uGlowAmt * 0.3;
 diffuseColor.rgb = mix(diffuseColor.rgb, uGlowC * 0.32, ink * 0.8);
 #else
 float glowE = 0.0;
 #endif
 float plateM = suitM;
-`;
+// ---- battle damage (damage.ts) ----
+${DAMAGE_BODY}`;
 
 const FRAG_ROUGH = /* glsl */ `
 #include <roughnessmap_fragment>
-roughnessFactor = mix(clamp(roughnessFactor * (0.78 + 0.35 * wf.g + 0.2 * wr.b), 0.34, 1.0), clamp((uSuitRough * 0.86 + 0.1 * panel + 0.12 * seam) * (0.66 + 0.5 * wr.b), 0.26, 1.0), suitM);
+roughnessFactor = mix(clamp(roughnessFactor * (0.92 + 0.35 * wf.g + 0.2 * wr.b) - 0.10 * smoothstep(0.35, 0.8, wr.g), 0.46, 0.9), clamp((uSuitRough * 0.9 + 0.06 + 0.1 * panel + 0.12 * seam) * (0.74 + 0.42 * wr.b), 0.34, 1.0), suitM);
+// Rain: a film that runs down in streaks; it lies on what looks up.
+{ float film = uHk.x * clamp(0.45 + 0.45 * RN.y + 0.7 * smoothstep(0.35, 0.65, texture2D(uWear, vec2((ax + P.z) * 5.0, y * 0.7)).g), 0.0, 1.0); roughnessFactor = mix(roughnessFactor, 0.24 + 0.12 * wf.g, film * 0.75); diffuseColor.rgb *= 1.0 - (0.10 + 0.16 * suitM) * film; }
 `;
 const FRAG_METAL = /* glsl */ `
 #include <metalnessmap_fragment>
@@ -259,17 +284,12 @@ const FRAG_NORMAL = /* glsl */ `
 { vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition); vec2 dH = vec2(dFdx(suitH), dFdy(suitH));
   vec3 r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1);
   normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (dH.x * r1 + dH.y * r2)); }
-`;
-/** Skin lets some light through: the edge of a shadow on it is warm, and it is never quite black. */
-const FRAG_LIGHT = /* glsl */ `
-#include <aomap_fragment>
-reflectedLight.indirectDiffuse *= suitAO; reflectedLight.indirectSpecular *= suitAO * suitAO;
-{ vec3 d = reflectedLight.directDiffuse; float l = dot(d, vec3(0.33)); reflectedLight.directDiffuse += (diffuseColor.rgb * vec3(0.055, 0.018, 0.010) + d * vec3(0.12, 0.0, -0.03) * smoothstep(0.22, 0.02, l)) * (1.0 - suitM); }
+// (what the shared light needs to know, see rim.ts)
+hAO = suitAO; hSkin = (1.0 - suitM) * (SUIT_CLAY == 1 ? 0.12 : 1.0); hSoft = suitM * smoothstep(0.42, 0.7, uSuitRough);
 `;
 const FRAG_EMIT = /* glsl */ `
 #include <emissivemap_fragment>
 totalEmissiveRadiance += uGlowC * glowE;
-{ float rimF = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0); totalEmissiveRadiance += rimColor * (rimStrength * rimF * rimF * rimF); }
 `;
 
 function swap(src: string, find: string, put: string): string {
@@ -296,23 +316,21 @@ export function suitUniforms(m: Marks, emblemSize: number): SuitUniforms {
 }
 
 /** Turn a (cloned) body material into the suit. `rim` uniforms are shared with the stage. */
-export function applySuit(mat: THREE.MeshStandardMaterial, u: SuitUniforms, defines: Record<string, number>, rim: { color: THREE.IUniform; strength: THREE.IUniform }, key: string) {
+export function applySuit(mat: THREE.MeshStandardMaterial, u: SuitUniforms, defines: Record<string, number>, rim: Rim, key: string) {
   mat.defines = { ...(mat.defines ?? {}), ...defines };
   const prev = mat.onBeforeCompile.bind(mat);
   mat.onBeforeCompile = (s, r) => {
     prev(s, r);
     Object.assign(s.uniforms, u);
-    s.uniforms.rimColor = rim.color;
-    s.uniforms.rimStrength = rim.strength;
+    bindRim(s.uniforms, rim);
     s.vertexShader = VERT_DECL + swap(s.vertexShader, '#include <begin_vertex>', '#include <begin_vertex>\nvRest = restPos;\nvRestN = normal;');
     let f = FRAG_DECL + s.fragmentShader;
     f = swap(f, '#include <map_fragment>', FRAG_PAINT);
     f = swap(f, '#include <roughnessmap_fragment>', FRAG_ROUGH);
     f = swap(f, '#include <metalnessmap_fragment>', FRAG_METAL);
     f = swap(f, '#include <normal_fragment_maps>', FRAG_NORMAL);
-    f = swap(f, '#include <aomap_fragment>', FRAG_LIGHT);
     f = swap(f, '#include <emissivemap_fragment>', FRAG_EMIT);
-    s.fragmentShader = f;
+    s.fragmentShader = heroLight(damageFinish(f));
   };
   mat.customProgramCacheKey = () => `duel-suit-${key}`;
   mat.needsUpdate = true;

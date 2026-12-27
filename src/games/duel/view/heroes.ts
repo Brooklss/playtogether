@@ -17,55 +17,53 @@
  */
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { AssetLoader } from '../../../platform/assets/loader';
 import type { RenderCore } from '../../../platform/render/renderCore';
-import type { FighterInfo } from '../config/fighters';
+import { ROSTER as FIGHTERS, type FighterInfo } from '../config/fighters';
+import { loadPoses, loadWear, readyCut } from './ahead';
 import type { Bin } from './bin';
 import { Cape, capeMaterial, type CapeSpec } from './cape';
+import { Dangle, fit as fitHanging } from './dangle';
 import type { AnchorName } from './anchors';
 import { dress } from './costume';
+import { Face } from './face';
 import { costumeMaterial } from './costumeMaterial';
-import { loadReal } from './realkit';
-import { loadClips, warmClips } from './clips';
-import { BodyScan, Slot } from './garment';
+import { Damage, damageDefine } from './damage';
+import { loadFirst, loadLineUp, loadReal } from './realkit';
+import { loadClips, takeClips, warmClips } from './clips';
+import { prepare, type BodyKind, type Template } from './bodies';
+import { Slot } from './garment';
 import { withRim, type Rim } from './rim';
 import type { Grip } from './holds';
 import { Hands } from './hands';
 import { P, type Dims, type Pose, type Rig } from './rig';
 import { applySuit, suitDefines, suitUniforms, type Marks, type SuitUniforms } from './suit';
-import { DAGGER_TIP, SPEAR_BUTT, SPEAR_TIP, VANE_BUTT, VANE_PIVOT, VANE_TIP, arrowGeometry, daggerGeometry, spearGeometry, vaneGeometry } from './weapons';
-
-type BodyKind = 'male' | 'female';
-
-interface Template {
-  kind: BodyKind;
-  scene: THREE.Object3D;
-  dark: THREE.Texture | null;
-  marks: Marks;
-  dims: Dims;
-  /** Rest matrix of every bone in armature (= rig model) space, by name. */
-  rest: Map<string, THREE.Matrix4>;
-  /** Rest positions of the body's vertices. */
-  verts: Float32Array;
-  head: THREE.Box3;
-  scan: BodyScan;
-  /** Turns armature space into the space the shared skeleton is bound in. */
-  bind: THREE.Matrix4;
-}
+import { CAST, castAt } from '../sim/moves';
+import { DAGGER_TIP, SPEAR_BUTT, SPEAR_TIP, HAMMER_BUTT, HAMMER_CORE, HAMMER_TIP, daggerGeometry, hammerGeometry, spearGeometry } from './weapons';
 
 const templates = new Map<BodyKind, Template>();
 let loading: Promise<void> | null = null;
 
 /**
- * Load both bodies, the animation clips and the light of real places (cached; safe to call again).
+ * Load both bodies, their costumes, the animation clips and the light of real places (cached; safe to call again).
  * `stages`: also what the stages are made of (the customise page can do without). Failures are
  * logged and leave the blocky fallback, and poses without clips.
  */
 export function preloadHeroes(assets: AssetLoader, stages = true): Promise<void> {
-  const real = loadReal(assets, stages);
-  if (!loading) {
-    loading = Promise.all((['male', 'female'] as const).map(async (kind) => {
+  return Promise.all([preloadBodies(assets), loadReal(assets, stages)]).then(() => undefined);
+}
+
+/** What the line-up needs, and nothing else. `step` hears how much of it is there (0…1). */
+export function preloadLineUp(assets: AssetLoader, step: (done: number) => void = () => {}): Promise<void> {
+  const jobs = [preloadBodies(assets), loadWear(FIGHTERS.map((f) => f.variant ?? f.id)), loadPoses(), loadFirst(assets), loadLineUp()];
+  let n = 0;
+  return Promise.all(jobs.map((j) => (j as Promise<unknown>).then(() => step(++n / jobs.length)))).then(() => undefined);
+}
+
+function preloadBodies(assets: AssetLoader): Promise<void> {
+  loading ??= (async () => {
+    const poses = loadPoses(), wear = loadWear(FIGHTERS.map((f) => f.variant ?? f.id));
+    await Promise.all((['male', 'female'] as const).map(async (kind) => {
       try {
         const [gltf, dark] = await Promise.all([
           assets.gltf(`duel/heroes/${kind}.glb`),
@@ -75,111 +73,21 @@ export function preloadHeroes(assets: AssetLoader, stages = true): Promise<void>
       } catch (e) {
         console.warn(`[duel] hero body "${kind}" failed to load; using the simple figure`, e);
       }
-    }).concat(loadClips(assets))).then(async () => {
-      for (const t of templates.values()) await warmClips(t.dims);
-      if (templates.size < 2) loading = null; // let a later call try again
-    });
-  }
-  return Promise.all([loading, real]).then(() => undefined);
+    }));
+    const sets = await poses, todo = [...templates.values()].filter((t) => !takeClips(t.dims, sets));
+    if (todo.length) { await loadClips(assets); for (const t of todo) await warmClips(t.dims); }
+    await wear;
+    if (templates.size < 2) loading = null; // let a later call try again
+  })();
+  return loading;
 }
 
-/** Cut a hero's costume to fit ahead of time (it takes a while, and is kept). Call after `preloadHeroes`. */
-export function cutCostume(info: FighterInfo) { const t = templates.get(info.costume.body); if (t) dress(info, t.scan, t.marks, t.head); }
+/** Cut a hero's costume to fit ahead of time, if it did not come out of a file (that takes a while, and is kept). Call after `preloadHeroes`. */
+export function cutCostume(info: FighterInfo) { const t = templates.get(info.costume.body); if (t) dress(info, t.scan, t.marks, t.head, readyCut(info.variant ?? info.id)); }
 
 export function heroReady(kind: BodyKind): boolean { return templates.has(kind); }
 
-// ---------------------------------------------------------------- measuring
-
-const v3 = () => new THREE.Vector3();
-
-function prepare(kind: BodyKind, gltf: GLTF, dark: THREE.Texture | null): Template {
-  const scene = gltf.scene;
-  scene.updateMatrixWorld(true);
-  if (dark) { dark.flipY = false; dark.wrapS = dark.wrapT = THREE.ClampToEdgeWrapping; dark.needsUpdate = true; }
-  const arm = scene.getObjectByName('Armature') ?? scene;
-  const armInv = arm.matrixWorld.clone().invert();
-  const rest = new Map<string, THREE.Matrix4>();
-  scene.traverse((o) => { if ((o as THREE.Bone).isBone) rest.set(o.name, armInv.clone().multiply(o.matrixWorld)); });
-  const at = (n: string) => new THREE.Vector3().setFromMatrixPosition(rest.get(n) ?? new THREE.Matrix4());
-
-  const body = scene.getObjectByName('Body') as THREE.SkinnedMesh;
-  const eyes = scene.getObjectByName('Eyes') as THREE.SkinnedMesh | undefined;
-  const restOf = (m: THREE.SkinnedMesh) => {
-    const n = m.geometry.getAttribute('position').count;
-    const out = new Float32Array(n * 3);
-    const t = v3();
-    m.updateMatrixWorld(true);
-    const toArm = armInv.clone().multiply(m.matrixWorld);
-    for (let i = 0; i < n; i++) { m.getVertexPosition(i, t); t.applyMatrix4(toArm); out[i * 3] = t.x; out[i * 3 + 1] = t.y; out[i * 3 + 2] = t.z; }
-    return out;
-  };
-  const verts = restOf(body);
-  if (!body.geometry.getAttribute('restPos')) body.geometry.setAttribute('restPos', new THREE.BufferAttribute(verts, 3));
-
-  const each = (f: (x: number, y: number, z: number) => void) => { for (let i = 0; i < verts.length; i += 3) f(verts[i], verts[i + 1], verts[i + 2]); };
-  const thigh = at('thigh_l'), calf = at('calf_l'), foot = at('foot_l'), pelvis = at('pelvis');
-  const sp3 = at('spine_03'), neck = at('neck_01'), headB = at('Head');
-  const ua = at('upperarm_l'), la = at('lowerarm_l'), hand = at('hand_l');
-
-  // Eyes: centre height and front.
-  let eyeY = headB.y + 0.08, eyeZ = headB.z + 0.09;
-  if (eyes) {
-    const ev = restOf(eyes);
-    const b = new THREE.Box3();
-    for (let i = 0; i < ev.length; i += 3) b.expandByPoint(new THREE.Vector3(ev[i], ev[i + 1], ev[i + 2]));
-    eyeY = (b.min.y + b.max.y) / 2; eyeZ = b.max.z;
-  }
-  // Head box (above the neck).
-  const head = new THREE.Box3();
-  each((x, y, z) => { if (y > neck.y + 0.045 && Math.abs(x) < 0.16) head.expandByPoint(new THREE.Vector3(x, y, z)); });
-  // Nose tip and chin from the midline profile.
-  let noseZ = -1, noseY = eyeY - 0.04;
-  each((x, y, z) => { if (Math.abs(x) < 0.012 && y < eyeY && y > eyeY - 0.08 && z > noseZ) { noseZ = z; noseY = y; } });
-  let chinY = neck.y + 0.03;
-  for (let yy = eyeY - 0.06; yy > neck.y; yy -= 0.004) {
-    let mz = -1;
-    each((x, y, z) => { if (Math.abs(x) < 0.015 && Math.abs(y - yy) < 0.003 && z > mz) mz = z; });
-    if (mz < noseZ - 0.065) { chinY = yy; break; }
-  }
-  const emblemY = sp3.y + (kind === 'female' ? 0.1 : 0.085);
-  let chestFrontZ = -1;
-  each((x, y, z) => { if (Math.abs(x) < 0.05 && Math.abs(y - emblemY) < 0.04 && z > chestFrontZ) chestFrontZ = z; });
-  let waistX = 0.1;
-  each((x, y) => { if (Math.abs(y - (pelvis.y + 0.065)) < 0.01 && Math.abs(x) < 0.3) waistX = Math.max(waistX, Math.abs(x)); });
-
-  const marks: Marks = {
-    ankleY: foot.y, kneeY: calf.y, thighY: thigh.y, pelvisY: pelvis.y,
-    chestY: sp3.y, neckY: neck.y, headY: headB.y,
-    shoulderX: ua.x, elbowX: la.x, wristX: hand.x, armY: ua.y,
-    eyeY, eyeZ, chinY, noseY: noseY - 0.012, faceZ: noseZ,
-    chestFrontZ, emblemY, waistX,
-  };
-
-  // Rig measurements from the skeleton, so feet land where the poses put them.
-  const L1 = thigh.distanceTo(calf), L2 = calf.distanceTo(foot);
-  const hipY = L1 + L2 + foot.y;
-  const spine = sp3.y - (hipY + 0.06);
-  const chest = ua.y + 0.06 - sp3.y;
-  const neckLen = (neck.y + headB.y) / 2 - sp3.y - chest;
-  const f = kind === 'female';
-  const dims: Dims = {
-    L1, L2, ankle: foot.y, hipY, hipW: thigh.x,
-    spine, chest, neck: Math.max(0.02, neckLen), headR: f ? 0.11 : 0.12,
-    sw: ua.x, UA: ua.distanceTo(la), FA: la.distanceTo(hand),
-    rThigh: f ? 0.075 : 0.085, rShin: f ? 0.055 : 0.062, rUA: f ? 0.045 : 0.055, rFA: f ? 0.04 : 0.048,
-    chestW: f ? 0.15 : 0.18, chestD: f ? 0.11 : 0.12,
-  };
-  const g = body.geometry, sk = body.skeleton, N = g.getAttribute('normal');
-  const normals = new Float32Array(verts.length);
-  for (let i = 0; i < N.count; i++) { normals[i * 3] = N.getX(i); normals[i * 3 + 1] = N.getY(i); normals[i * 3 + 2] = N.getZ(i); }
-  const scan = new BodyScan({
-    verts, normals, index: g.index!.array, skinIndex: g.getAttribute('skinIndex').array, skinWeight: g.getAttribute('skinWeight').array,
-    boneNames: sk.bones.map((b) => b.name), bone: (n) => at(n).toArray(),
-  });
-  const pi = sk.bones.findIndex((b) => b.name === 'pelvis');
-  const bind = rest.get('pelvis')!.clone().multiply(sk.boneInverses[pi]).invert();
-  return { kind, scene, dark, marks, dims, rest, verts, head, scan, bind };
-}
+// ---------------------------------------------------------------- the body's numbers
 
 /** Measured body numbers a hero's setup needs (rest pose, armature space). */
 function sectionZ(t: Template, yLo: number, yHi: number, xLo: number, xHi: number) {
@@ -219,7 +127,7 @@ interface Link {
 }
 
 /** Radius of the rod in the hand, by weapon: what the fingers close on. */
-const ROD: Record<string, number> = { spear: 0.0175, vane: 0.0205, knives: 0.0155 };
+const ROD: Record<string, number> = { spear: 0.0175, hammer: 0.023, knives: 0.0155 };
 
 const MAP: [string, number, number, number][] = [
   ['pelvis', Q.H, Q.Pel, 0.5], ['spine_01', Q.Sp, Q.Sp, 0], ['spine_02', Q.Sp, Q.Ch, 0.5], ['spine_03', Q.Ch, Q.Ch, 0],
@@ -250,10 +158,16 @@ const _m = new THREE.Matrix4();
 /** The costume's colours by slot, from the outfit and each hero's own leathers and metals. */
 function palette(info: FighterInfo, c: HeroColours): THREE.Color[] {
   const own = ({
-    ironroot: ['#8d9298', '#5a3a26', '#17181a', '#77706a'], zephyra: ['#dfe6ea', '#275a5c', '#10201f', '#ffffff'], helia: ['#d9b27a', '#3a1530', '#140a16', '#ffffff'],
-    foldwalker: ['#a9bcc6', '#5b4230', '#0a1316', '#ffffff'], tessel: ['#9097a3', '#3d4049', '#101115', '#ffffff'], ramjack: ['#9ba1a8', '#3a3a3a', '#14161a', '#ffffff'],
-    thunderhead: ['#a85a34', '#3f2d22', '#1c1512', '#b3a288'],
-  } as Record<string, string[]>)[info.id] ?? ['#9aa0a6', '#4a3a2c', '#141518', '#777777'];
+    ironroot: ['#b78556', '#39242b', '#17181a', '#292439'], zephyra: ['#e7ac55', '#275a5c', '#10201f', '#ffffff'], helia: ['#d9b27a', '#3a1530', '#140a16', '#ffffff'],
+    foldwalker: ['#ffc968', '#171b3b', '#0a1316', '#ffffff'], tessel: ['#838aa0', '#201925', '#101115', '#ffffff'], ramjack: ['#9ba1a8', '#3a3a3a', '#14161a', '#ffffff'],
+    thunderhead: ['#f9be53', '#14224b', '#1c1512', '#f4e6cc'],
+    strait: ['#dfae57', '#a03f2b', '#2b211d', '#e9dcc0'],
+    quip: ['#c1c5cd', '#4a2a22', '#15171d', '#ed7425'],
+    raze: ['#a9aeb8', '#28252d', '#0b0d11', '#f8ffff'],
+    kiln: ['#3b3d42', '#4a2f22', '#0d0d10', '#cfc4ad'],
+    // galvanised steel, saddle leather, black webbing; tape and canvas
+    highwire: ['#b9bdbf', '#7a4f2c', '#191a1c', '#ebe3d0'],
+  } as Record<string, string[]>)[info.variant ?? info.id] ?? ['#9aa0a6', '#4a3a2c', '#141518', '#777777'];
   const col = own.map((h) => new THREE.Color(h));
   const out: THREE.Color[] = [];
   out[Slot.Cloth] = c.cloth; out[Slot.Cloth2] = c.cloth2; out[Slot.Trim] = c.trim; out[Slot.Glow] = c.glow;
@@ -290,12 +204,16 @@ export class HeroBody {
   readonly dims: Dims;
   readonly marks: Marks;
   readonly cape: Cape | null = null;
+  /** Aprons, coat tails, sashes, plaits, chains and loose ends. */
+  readonly dangle: Dangle;
   /** Trail and effect anchors on the bones. */
   readonly elbowL: THREE.Object3D; readonly elbowR: THREE.Object3D;
   readonly fistL: THREE.Object3D; readonly fistR: THREE.Object3D;
   readonly kneeL: THREE.Object3D; readonly kneeR: THREE.Object3D;
   readonly toeL: THREE.Object3D; readonly toeR: THREE.Object3D;
   readonly headBone: THREE.Object3D;
+  /** Their own face and what it does, or the visor of their helmet (face.ts). */
+  readonly face: Face;
   private readonly tpl: Template;
   private readonly bones = new Map<string, THREE.Bone>();
   private readonly chain: Link[] = [];
@@ -306,17 +224,16 @@ export class HeroBody {
   /** The finger bones. */
   readonly hands: Hands;
   private readonly suit: SuitUniforms;
+  /** What the round has done to body and costume (damage.ts). */
+  readonly damage: Damage;
   private readonly glowBase: number;
   /** The weapon's edge, for swing trails (null when fighting bare-handed). */
   blade: { base: THREE.Object3D; tip: THREE.Object3D } | null = null;
   private readonly power: { value: number };
   private readonly spots: Record<AnchorName, THREE.Object3D>;
-  /** The spear or the storm vane. */
+  /** The spear or the storm hammer. */
   private spear: THREE.Mesh | null = null;
-  /** The vane's arrow, and where it points (hero space): it turns into its own wind. */
-  private arrow: THREE.Mesh | null = null;
-  private readonly wind = new THREE.Vector3(0, 0, 1);
-  private readonly lastTip = new THREE.Vector3();
+  private hammer = false;
   /** The shaft's butt stands on the floor: how firmly, and where (hero space: up, forward). */
   readonly plant = { w: 0, y: 0, z: 0.4 };
   private daggers: THREE.Mesh[] = [];
@@ -355,21 +272,24 @@ export class HeroBody {
     bodyMat.roughness = 1; bodyMat.metalness = 0;
     const id = info.id;
     this.suit = suitUniforms(tpl.marks, 0.075);
-    this.glowBase = ({ ironroot: 0.4, zephyra: 0.15, helia: 0.5, foldwalker: 0.4, tessel: 0.45, ramjack: 0.15, thunderhead: 0.8 } as Record<string, number>)[id] ?? 0.5;
+    this.damage = new Damage(info.variant ?? id, colours.skin, tpl.marks); Object.assign(this.suit, this.damage.uniforms); damageDefine(bodyMat, core.preset.name === 'low');
+    this.glowBase = ({ ironroot: 0.4, zephyra: 0.15, helia: 0.5, foldwalker: 0.4, tessel: 0.45, ramjack: 0.68, thunderhead: 1.1, highwire: 0.3 } as Record<string, number>)[id] ?? 0.5;
     this.paint(colours);
-    const rough = ({ ramjack: 0.7, tessel: 0.55, foldwalker: 0.66, helia: 0.6, zephyra: 0.66, ironroot: 0.74, thunderhead: 0.85 } as Record<string, number>)[id] ?? 0.5;
+    const rough = ({ ramjack: 0.39, tessel: 0.38, foldwalker: 0.66, helia: 0.6, zephyra: 0.66, ironroot: 0.74, thunderhead: 0.85, highwire: 0.36 } as Record<string, number>)[id] ?? 0.5;
     this.suit.uSuitRough.value = rough;
-    this.suit.uSuitMetal.value = 0;
+    this.suit.uSuitMetal.value = id === 'highwire' ? 0.22 : 0;
     // The pack's "dark" skin is a medium brown: deepen it a little.
-    if (c.skin === 'dark') (this.suit.uSkinTint.value as THREE.Color).setRGB(0.72, 0.65, 0.6);
+    // (Kiln is fired clay: paler and cooler than any skin)
+    if (info.variant === 'kiln') (this.suit.uSkinTint.value as THREE.Color).setRGB(1.22, 1.3, 1.4);
+    else if (c.skin === 'dark') (this.suit.uSkinTint.value as THREE.Color).setRGB(0.72, 0.65, 0.6);
     else (this.suit.uSkinTint.value as THREE.Color).setRGB(1, 0.97, 0.95);
-    applySuit(bodyMat, this.suit, suitDefines(c), rim, `${id}-${c.body}`);
+    applySuit(bodyMat, this.suit, suitDefines(c, info.variant), rim, `${info.variant ?? id}-${c.body}`);
     body.material = bodyMat;
 
     const eyes = this.group.getObjectByName('Eyes') as THREE.Mesh | undefined;
     const brows = this.group.getObjectByName('Eyebrows') as THREE.Mesh | undefined;
-    if (eyes && id === 'helia') {
-      // Her eyes burn: they glow a little always and flare when she fires.
+    if (eyes && (id === 'ironroot' || id === 'helia' || id === 'thunderhead')) {
+      // Elemental eyes flare with the power of the attack.
       const m = this.bin.add((eyes.material as THREE.MeshStandardMaterial).clone());
       m.emissive.copy(colours.glow); m.emissiveIntensity = 0.55;
       eyes.material = m;
@@ -403,6 +323,8 @@ export class HeroBody {
     }
 
     oneSkeleton(body, this.meshes);
+    // They are always drawn, and sorted by where the body stands: no need to measure them bone by bone when first seen.
+    for (const o of this.meshes) if ((o as THREE.SkinnedMesh).isSkinnedMesh) (o as THREE.SkinnedMesh).boundingSphere = tpl.round.clone();
 
     // ---- skeleton
     this.buildChain(c.bulk);
@@ -427,18 +349,24 @@ export class HeroBody {
     this.toeL = toe(1); this.toeR = toe(-1);
     this.headBone = this.bones.get('Head')!;
     // ---- costume: one mesh on the body's own skeleton
-    const made = dress(info, tpl.scan, m, tpl.head);
-    const look = costumeMaterial(core, { palette: palette(info, colours), glow: colours.glow }, rim, this.bin);
+    const made = dress(info, tpl.scan, m, tpl.head, readyCut(info.variant ?? info.id));
+    const look = costumeMaterial(core, { palette: palette(info, colours), glow: colours.glow }, rim, this.bin, this.damage);
     this.power = look.power;
-    const wear = new THREE.SkinnedMesh(made.geometry, look.material);
+    const hung = fitHanging(info.variant ?? info.id, made.geometry, tpl.scan, m, core.preset.name === 'low');
+    this.dangle = new Dangle(hung, body.skeleton, tpl.bind, tpl.rest, c.bulk);
+    const wear = new THREE.SkinnedMesh(hung.geometry, look.material);
     wear.name = 'Costume';
     wear.bind(body.skeleton, tpl.bind);
     wear.frustumCulled = false;
+    wear.boundingSphere = tpl.round.clone();
     wear.castShadow = shadows;
     body.parent!.add(wear);
     this.meshes.push(wear);
-    this.triangles = made.triangles;
+    this.triangles = hung.geometry.index!.count / 3;
     this.cull(body, made.hidden);
+    this.face = new Face({ key: info.variant ?? id, tpl, group: this.group, body, wear, head: this.headBone, covered: c.mask === 'helmet' || c.mask === 'cowl', calm: core.reducedMotion, bin: this.bin });
+    if (this.face.teeth) this.meshes.push(this.face.teeth);
+    { const t = this.suit.uSkinTint.value as THREE.Color, k = this.face.skin; t.setRGB(t.r * k[0], t.g * k[1], t.b * k[2]); }
 
     // ---- weapons
     const L = (n: string) => this.chain.find((l) => l.bone.name === n)!;
@@ -454,7 +382,11 @@ export class HeroBody {
       return o;
     };
     if (c.weapon === 'spear') this.spear = carry(spearGeometry(), this.group);
-    if (c.weapon === 'vane') { this.spear = carry(vaneGeometry(), this.group); this.arrow = carry(arrowGeometry(), this.spear); this.arrow.position.z = VANE_PIVOT; }
+    if (c.weapon === 'hammer') {
+      this.hammer = true;
+      this.spear = carry(hammerGeometry(), this.group);
+      this.spear.name = 'Storm Hammer';
+    }
     if (c.weapon === 'knives') for (const a of [this.arms.l, this.arms.r]) { const d = carry(daggerGeometry(), a.hand.bone); d.position.copy(a.grip); d.name = a === this.arms.l ? 'DaggerL' : 'DaggerR'; this.daggers.push(d); }
 
     // ---- anchors
@@ -465,11 +397,11 @@ export class HeroBody {
       eyes: anchor('Head', 0, m.eyeY, m.eyeZ + 0.012), head: anchor('Head', 0, hc.y, hc.z),
       chest: anchor('spine_03', 0, m.emblemY, m.chestFrontZ), back: anchor('spine_03', 0, m.chestY + 0.12, chestBack - (c.gear === 'jetpack' ? 0.09 : 0.02)),
       handL: this.fistL, handR: this.fistR, footL: this.toeL, footR: this.toeR,
-      weaponTip: this.spear ? tipOf(this.spear, this.arrow ? VANE_TIP : SPEAR_TIP) : this.daggers[1] ? tipOf(this.daggers[1], DAGGER_TIP) : this.fistR,
-      weaponButt: this.arrow ? tipOf(this.spear!, -VANE_BUTT) : this.fistR,
+      weaponTip: this.spear ? tipOf(this.spear, this.hammer ? HAMMER_TIP : SPEAR_TIP) : this.daggers[1] ? tipOf(this.daggers[1], DAGGER_TIP) : this.fistR,
+      weaponButt: this.hammer ? tipOf(this.spear!, -HAMMER_BUTT) : this.fistR,
     };
 
-    if (this.spear) this.blade = { base: tipOf(this.spear, (this.arrow ? VANE_TIP : SPEAR_TIP) - 0.5), tip: this.spots.weaponTip };
+    if (this.spear) this.blade = { base: tipOf(this.spear, (this.hammer ? HAMMER_TIP : SPEAR_TIP) - 0.5), tip: this.spots.weaponTip };
     else if (this.daggers[1]) this.blade = { base: this.daggers[1], tip: this.spots.weaponTip };
     if (c.cape !== 'none') (this as { cape: Cape | null }).cape = this.buildCape(core, colours, rim, shadows);
   }
@@ -499,7 +431,11 @@ export class HeroBody {
   }
 
   /** Show or hide the dagger in one hand (0 = left, 1 = right). */
-  showDagger(i: 0 | 1, on: boolean) { const d = this.daggers[i]; if (d) d.visible = on; }
+  /** Whatever was in the hands has been dropped (see `disarm`). */
+  private disarmed = false;
+  showDagger(i: 0 | 1, on: boolean) { const d = this.daggers[i]; if (d) d.visible = on && !this.disarmed; }
+  /** Hide what the hero carries (the hands that held it are gone), or give it back. */
+  disarm(on: boolean) { this.disarmed = on; if (this.spear) this.spear.visible = !on; for (const d of this.daggers) if (d) d.visible = !on; }
 
   /** Leave out the skin that solid pieces hide completely. */
   private cull(body: THREE.SkinnedMesh, hidden: (x: number, y: number, z: number, bone: string) => boolean) {
@@ -547,11 +483,13 @@ export class HeroBody {
     const down = new THREE.Vector3(0, -1, 0);
     const dir = (a: string, b: string) => restP(b).sub(restP(a)).normalize();
     const armC = { l: new THREE.Quaternion().setFromUnitVectors(dir('upperarm_l', 'lowerarm_l'), down), r: new THREE.Quaternion().setFromUnitVectors(dir('upperarm_r', 'lowerarm_r'), down) };
-    const k = bulk - 1, fist = this.info.costume.weapon === 'stonefists' ? 1.2 : 1;
+    const c = this.info.costume, k = bulk - 1, fist = c.weapon === 'stonefists' ? 1.39 : c.hands ?? 1, tall = c.trunk ?? 1, skull = c.head ?? 1;
     const sc = (n: string): THREE.Vector3 => {
       switch (n) {
-        case 'spine_03': return new THREE.Vector3(1 + k, 1, 1 + k * 0.6);
-        case 'spine_02': return new THREE.Vector3(1 + k * 0.7, 1, 1 + k * 0.5);
+        case 'spine_01': return new THREE.Vector3(1, tall, 1);
+        case 'spine_03': return new THREE.Vector3(1 + k, tall, 1 + k * 0.6);
+        case 'spine_02': return new THREE.Vector3(1 + k * 0.7, tall, 1 + k * 0.5);
+        case 'Head': return new THREE.Vector3(skull, skull, skull);
         case 'neck_01': return new THREE.Vector3(1 + k * 0.9, 1, 1 + k * 0.9);
         case 'upperarm_l': case 'upperarm_r': return new THREE.Vector3(1 + k * 1.4, 1, 1 + k * 1.4);
         case 'lowerarm_l': case 'lowerarm_r': return new THREE.Vector3(1 + k, 1, 1 + k);
@@ -738,11 +676,12 @@ export class HeroBody {
         _d.lerp(_k.multiplyScalar(1 / far), plant.w).normalize();
         this.grasp(r, _d, 1);
         _o.copy(r.grip).applyMatrix4(r.hand.M);
-        slide = p[P.slide] + (Math.max(-0.92, (this.arrow ? VANE_BUTT : SPEAR_BUTT) - far) - p[P.slide]) * plant.w;
+        slide = p[P.slide] + (Math.max(-0.92, (this.hammer ? HAMMER_BUTT : SPEAR_BUTT) - far) - p[P.slide]) * plant.w;
       }
     }
     else if (p[P.grL] > 0.02) this.bringNear(l, r, p[P.grL]);
     if (p[P.grL] > 0.02) slide += this.makeRoom(l, r, p[P.grL]);
+    if (this.hammer) slide = THREE.MathUtils.clamp(slide, -0.42, 0.14);
     _o.addScaledVector(_d, slide);
     // blade edge-on to the body: x across, y up
     _x.set(0, 1, 0).applyQuaternion(this.D[Q.H]).cross(_d);
@@ -750,7 +689,6 @@ export class HeroBody {
     _x.normalize();
     _y.crossVectors(_d, _x);
     if (this.stow <= 0.02) { spear.quaternion.setFromRotationMatrix(_m.makeBasis(_x, _y, _d)); spear.position.copy(_o); }
-    if (this.arrow) this.turnArrow(spear);
     let w = Math.min(1, Math.max(0, p[P.grL]));
     // Slide along the shaft to the nearest place the arm can reach without locking the elbow; if there is none, let go.
     _t.copy(r.grip).applyMatrix4(r.hand.M);
@@ -758,6 +696,7 @@ export class HeroBody {
     _c.setFromMatrixPosition(l.up.M).sub(_t);
     const foot = _c.dot(_d), gap = Math.sqrt(Math.max(0, _c.lengthSq() - foot * foot)), half = Math.sqrt(Math.max(0, (arm - 0.03) ** 2 - gap * gap));
     let at = Math.min(foot + half, Math.max(foot - half, p[P.grD]));
+    if (this.hammer) at = THREE.MathUtils.clamp(at, slide - 0.13, slide + 0.45);
     if (Math.abs(at) < 0.13) at = foot >= 0 || foot + half > 0.13 ? 0.13 : -0.13; // not on top of the other hand
     w *= 1 - Math.min(1, Math.max(0, (gap - arm - 0.06) / 0.12, (Math.abs(at - foot) - half - 0.05) / 0.12));
     this.offHand = this.offWeight = w;
@@ -830,19 +769,22 @@ export class HeroBody {
     spear.quaternion.slerp(_qs, 1 - u); spear.position.lerpVectors(_c, _o, u * u);
   }
 
-  /** A weather vane points into the wind, and here most of the wind is its own swing. */
-  private turnArrow(spear: THREE.Mesh) {
-    _c.copy(_o).addScaledVector(_d, VANE_PIVOT);
-    _k.copy(_c).sub(this.lastTip); this.lastTip.copy(_c);
-    _k.addScaledVector(_d, -_k.dot(_d));
-    const far = _k.length(), W = this.wind;
-    if (far > 0.006 && far < 0.9) W.lerp(_k.multiplyScalar(1 / far), Math.min(0.55, far * 5));
-    else { _k.set(0, 0.15, 1).addScaledVector(_d, -(0.15 * _d.y + _d.z)); W.lerp(_k, 0.04); }
-    W.addScaledVector(_d, -W.dot(_d));
-    if (W.lengthSq() < 1e-4) W.copy(_y);
-    W.normalize();
-    _k.copy(W).applyQuaternion(_qa.copy(spear.quaternion).invert());
-    this.arrow!.rotation.z = Math.atan2(-_k.x, _k.y);
+  /** `distance`: where it turns round, ahead of where the simulation has him, which is `shift` ahead of where he is drawn.
+   * Pose restores the gripped transform every frame. Orbit the weight in the
+   * head, then put the grip back into the moving palm at the end of recovery. */
+  castHammer(root: THREE.Group, age: number, distance: number, shift = 0) {
+    const mesh = this.spear;
+    if (!mesh || !this.hammer || age <= 0 || age >= CAST.ticks) return;
+    // The path is the simulation's own (it strikes with it); only the first and last ticks lead out of the hand and back into it.
+    const u = age / CAST.ticks, at = castAt(age, distance), out = Math.min(1, age / 2.5, (CAST.ticks - age) / 2.5);
+    _m.copy(this.group.matrixWorld).invert().multiply(root.matrixWorld);
+    _t.set(at.x + shift, at.y, 0).applyMatrix4(_m);
+    _d.set(0, 0, HAMMER_CORE).applyQuaternion(mesh.quaternion);
+    _o.copy(mesh.position).add(_d).lerp(_t, out);
+    _x.set(0, 0, 1).transformDirection(_m);
+    mesh.quaternion.premultiply(_qa.setFromAxisAngle(_x, -4 * Math.PI * u));
+    mesh.position.copy(_o).sub(_d.set(0, 0, HAMMER_CORE).applyQuaternion(mesh.quaternion));
+    mesh.updateMatrixWorld(true);
   }
 
   /** Two-bone solve: bring the wrist to `goal`, keeping the elbow on the side it is on. */
@@ -902,7 +844,7 @@ export class HeroBody {
       spec = {
         kind: 'full',
         pins: [0.165, 0.12, 0.06, 0, -0.06, -0.12, -0.165].map((x) => pin('spine_03', x, y + 0.012 * (1 - Math.abs(x) / 0.165) + (Math.abs(x) > 0.15 ? 0.012 : 0), back(y, Math.max(0, Math.abs(x) - 0.03), Math.abs(x) + 0.03) - 0.024 + (Math.abs(x) > 0.15 ? 0.035 : 0))),
-        rows: 12, seg: (uaY - m.kneeY + 0.1) / 11, flare: 2.0, outer: col.cloth.clone().multiplyScalar(0.9), lining: col.trim, hem: col.trim,
+        rows: 12, seg: (uaY - m.kneeY + 0.1) / 11, flare: 2.0, outer: col.cloth.clone().multiplyScalar(0.9), lining: this.info.id === 'tessel' ? col.cloth2 : col.trim, hem: col.trim,
       };
     }
     const sp3 = t.rest.get('spine_03')!, pel = t.rest.get('pelvis')!;
@@ -916,7 +858,7 @@ export class HeroBody {
       chest: this.bones.get('spine_03')!, chestFwd: fwd(sp3), chestBack,
       hips: this.bones.get('pelvis')!, hipsFwd: fwd(pel), hipsBack,
       scale: () => { const e = yaw.matrixWorld.elements; return Math.hypot(e[4], e[5], e[6]); },
-    }, (flip) => capeMaterial(withRim(this.bin.add(core.material({ flat: false, roughness: spec.kind === 'scarf' ? 0.85 : 0.7, color: '#ffffff' })), rim, 'duel-cape'), spec, flip));
+    }, (flip) => capeMaterial(withRim(this.bin.add(core.material({ flat: false, roughness: spec.kind === 'scarf' ? 0.85 : 0.7, color: '#ffffff' })), rim, 'duel-cape', 1), spec, flip));
     cape.mesh.castShadow = shadows;
     return cape;
   }

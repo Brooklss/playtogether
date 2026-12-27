@@ -33,6 +33,8 @@ export interface LookGroup {
   key: string;
   label: string;
   bits: number;
+  /** Optional extra high bit for growing a group without shifting existing saved choices. */
+  extensionBit?: number;
   choices: { name: string; blurb?: string; fresh?: boolean; swatch?: string; /** Bars shown in the garage, value 0..1. */ stats?: { label: string; value: number; text: string }[] }[];
 }
 
@@ -46,7 +48,7 @@ export type LookPreviewFactory = (ctx: { render: RenderCore; assets: AssetLoader
 
 /** A lobby option the host can change (e.g. number of bots, laps). */
 export type GameOptionDef =
-  | { key: string; label: string; type: 'select'; choices: { value: string; label: string }[]; default: string }
+  | { key: string; label: string; type: 'select'; choices: { value: string; label: string; /** Only offered when playing solo, never in a room others can join. */ solo?: boolean }[]; default: string }
   | { key: string; label: string; type: 'number'; min: number; max: number; step?: number; default: number }
   | { key: string; label: string; type: 'toggle'; default: boolean };
 
@@ -90,6 +92,8 @@ export interface GameModule {
    * match alone with these options on top of the defaults, without stopping in the lobby.
    */
   training?: { label?: string; options: GameOptions };
+  /** More ways to play alone that deserve a button of their own on the home page. They start like `training`. */
+  soloEntries?: { label: string; icon?: string; options: GameOptions }[];
   /**
    * Set by a game that draws its newest simulation step as it is and ignores the `alpha` given
    * to `render`: the platform then steps it evenly on 60 Hz screens (see `App.steadySteps`).

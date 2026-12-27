@@ -9,8 +9,9 @@
  * meanwhile is answered first. What it sees is old (`senses.ts`); how good it
  * is at each skill and what each hero likes to do are numbers in `persona.ts`.
  */
-import { FIGHTERS } from '../config/fighters';
-import { MOVE_DATA, PROJ, moveLength, type MoveData } from './moves';
+import { ROSTER as FIGHTERS } from '../config/fighters';
+import { CAST, MOVE_DATA, PROJ, castFar, moveLength, type MoveData } from './moves';
+import { LAID, tuck } from './duel';
 import { OPENERS, PERSONAS, handsFor, type Hands, type Opener, type Persona } from './persona';
 import { BLAST, GRAB, HAZARD } from './props';
 import { guess, halfWidth, idOf, look, newEyes, type Eyes, type Picture, type Rival } from './senses';
@@ -345,9 +346,14 @@ class Turn {
     // About to leave the hand: the wind-up gives it away.
     if (r.state === 'attack' && r.move) {
       const d = this.theirs[r.move], k = d.def.projectile, S = d.def.startup;
-      if (k && !['boulder', 'bolt', 'storm', 'rocket', 'swarm'].includes(k) && r.t < S + (k === 'beam' ? d.def.active : 2) && this.dist < d.def.reach + 8 && (k !== 'spike' || this.dist < 9)) {
+      const cast = d.cast && r.t < S + CAST.ticks / 2 && this.dist < CAST.most + 0.6;
+      if (cast) {
+        // The storm hammer leaves his hand: it is there in a few ticks (out by 4u(1-u), so soonest up close).
+        const far = castFar(this.dist), u = (1 - Math.sqrt(Math.max(0, 1 - Math.min(1, (this.dist - halfWidth(f)) / far)))) / 2;
+        eta = Math.max(0, S + u * CAST.ticks - r.t); id = 1000 + m.strikes; x = r.x; vx = this.toward * -1;
+      } else if (k && !['boulder', 'bolt', 'storm', 'rocket', 'swarm'].includes(k) && r.t < S + (k === 'beam' ? d.def.active : 2) && this.dist < d.def.reach + 8 && (k !== 'spike' || this.dist < 9)) {
         const flight = k === 'beam' ? this.dist / 54 : k === 'spike' ? this.dist * 3.7 : this.dist / (Math.abs(PROJ[k].vx) / 60);
-        eta = Math.max(0, S - r.t) + flight; id = 1000 + m.strikes; beam = k === 'beam' || k === 'spike'; tether = k === 'tether'; single = PROJ[k].hits === 1 && !beam; x = r.x; vx = this.toward * -1;
+        eta = Math.max(0, S - r.t) + flight; id = 1000 + m.strikes; beam = k === 'beam' || k === 'spike'; tether = k === 'tether' || k === 'hook'; single = PROJ[k].hits === 1 && !beam; x = r.x; vx = this.toward * -1;
         if (tether && this.dist > 6.8) return false;
       }
     }
@@ -358,7 +364,7 @@ class Turn {
       const now = q.x + q.vx * late / 60, gap = (f.x - now) * sgn(q.vx || 1);
       if (gap < -0.6) continue;
       const t = Math.max(0, gap - halfWidth(f) - d.w) / (Math.abs(q.vx) / 60 + 0.001);
-      if (t < eta) { eta = t; id = 2000 + (p.tick - q.ticks) % 5000; single = d.hits === 1; tether = q.kind === 'tether'; x = now; vx = q.vx; beam = q.kind === 'hive'; }
+      if (t < eta) { eta = t; id = 2000 + (p.tick - q.ticks) % 5000; single = d.hits === 1; tether = q.kind === 'tether' || q.kind === 'hook'; x = now; vx = q.vx; beam = q.kind === 'hive'; }
     }
     for (const q of p.props) {
       if (q.state !== 'flying' || q.owner === this.me) continue;
@@ -398,7 +404,7 @@ class Turn {
       if (slot === 'special2' && !this.ready2) slot = 'heavy';
       const d = this.moves[slot], t = (d.def.startup + 1) / 60;
       const x = Math.abs(r.x + r.vx * t - f.x), y = r.y + r.vy * t - 23 * t * t;
-      if (x < d.box.reach + this.half - 0.05 && y < d.box.hi - 0.15 && y > -0.3) {
+      if (x < d.box.reach + this.half - 0.05 && y + tuck(y) < d.box.hi - 0.1 && y > -0.3) {
         m.aa = 3;
         if (slot === 'crouchHeavy') this.out.down = true;
         if (slot === 'special2') this.out.x = this.toward;
@@ -531,7 +537,7 @@ class Turn {
     }
     if (p.state === 'launched' || p.state === 'wallBounce') {
       const gap = r.y - f.y;
-      if (dist < 2 && gap < 1.1 && gap > -1.6 && dist < moves.airLight.box.reach + this.half + 0.1) this.press(B_LIGHT);
+      if (dist < 2 && gap < moves.airLight.box.hi - LAID.low && gap > -1.2 && dist < moves.airLight.box.reach + this.half + 0.1) this.press(B_LIGHT);
       return;
     }
     if (m.fly === 1 && moves.special1.air) {
@@ -656,7 +662,7 @@ class Turn {
       if (!m.open) m.open = this.chance(h.finish) ? 1 : 2;
       if (m.open === 2 || r.y > 3.2) return false;
       const t = moves.heavy.def.startup / 60, y = r.y + r.vy * t - 17 * t * t, x = Math.abs(r.x + r.vx * t - f.x);
-      if (y > 0.05 && y < moves.heavy.box.hi && x < moves.heavy.box.reach + this.half) { m.open = 2; return this.press(B_HEAVY); }
+      if (y > 0.05 && y + LAID.low < moves.heavy.box.hi && x < moves.heavy.box.reach + this.half) { m.open = 2; return this.press(B_HEAVY); }
       if (p.state === 'wallBounce' || dist > 1.4) this.walk(this.toward);
       return r.vy > -14;
     } else if (r.state === 'attack' && r.move) {

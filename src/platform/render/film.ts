@@ -28,6 +28,30 @@ export interface FinishLook {
   curve?: 'aces' | 'soft';
   /** Dynamic resolution shrinks only the image the scene is drawn into, not the canvas: quicker to change, and sharper. */
   steady?: boolean;
+  /** The grade: colour added to the darks and to the lights of the finished picture (r, g, b; about ±0.03). Without them, a mild cool/warm split. */
+  shadows?: [number, number, number]; highlights?: [number, number, number];
+  /** Black is lifted to this grey and tinted with `shadows`, like printed film (0 … 0.08). */
+  fade?: number;
+  /** Light from a lamp scattering in the air: streaks run from everything bright towards `x`, `y` (picture coordinates, 0…1; may lie outside). The owner moves it every frame; `k` 0 = off. */
+  shafts?: { x: number; y: number; k: number; c: [number, number, number] };
+  /** What stands behind the subject is out of focus. The owner moves it every frame; `k` 0 = off, and then it costs nothing. */
+  dof?: DepthOfField;
+}
+
+/** The lens: how the background goes soft. Made with `depthOfField()`. */
+export interface DepthOfField {
+  /** How far open the lens is, 0…1. */
+  k: number;
+  /** Metres from the camera up to which everything is sharp. Behind that it softens as it does in a real lens. */
+  focus: number;
+  /** Lays the soft background into the picture. The owner puts it in its scene and leaves it hidden. */
+  readonly sheet: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  /**
+   * Things without a depth of their own (sparks, light, smoke) would go soft with
+   * whatever is behind them. So the scene is drawn in two parts, one over the other:
+   * show the solid things only ('set'), those only ('front'), and at last everything again ('all').
+   */
+  part(which: 'set' | 'front' | 'all'): void;
 }
 
 /** A solid box that moves by itself (a car), so it blurs by its own motion. */
@@ -48,7 +72,8 @@ const FRAG = /* glsl */ `
   uniform vec3 uBodyC[${MAX_BODIES}], uBodyH[${MAX_BODIES}];
   uniform int uBodies;
   uniform vec4 uGrade; // saturation, contrast, warmth, vignette
-  uniform float uGrain, uShutter, uTime, uSpeed, uBloom, uPaint, uLens;
+  uniform float uGrain, uShutter, uTime, uSpeed, uBloom, uPaint, uLens, uFade;
+  uniform vec3 uLo, uHi, uShaftC; uniform vec4 uShaft; // shafts: x, y, strength, aspect
   #include <tonemapping_pars_fragment>
 
   vec3 worldAt(vec2 uv) { vec4 w = uInv * vec4(vec3(uv, texture2D(tDepth, uv).r) * 2.0 - 1.0, 1.0); return w.xyz / w.w; }
@@ -99,6 +124,17 @@ const FRAG = /* glsl */ `
     }
 
     if (uBloom > 0.0) col += texture2D(tBloom, vUv).rgb * uBloom;
+    // Light scattering in the air: what glows is smeared away from the lamp, so anything dark in front of it cuts a shadow into the haze.
+    if (uShaft.z > 0.0) {
+      vec2 to = uShaft.xy - vUv; float far = length(to * vec2(uShaft.w, 1.0));
+      float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)) + fract(uTime) * 7.0));
+      vec3 sum = vec3(0.0); float w = 1.0, all = 0.0;
+      for (int i = 0; i < 10; i++) {
+        vec2 uv = vUv + to * ((float(i) + jit) / 10.0) * 0.82;
+        sum += texture2D(tBloom, clamp(uv, 0.002, 0.998)).rgb * w; all += w; w *= 0.88;
+      }
+      col += sum / all * uShaftC * uShaft.z * (0.25 + 0.75 * smoothstep(1.5, 0.05, far));
+    }
     col *= vec3(1.0 + uGrade.z * 0.6, 1.0 + uGrade.z * 0.12, 1.0 - uGrade.z * 0.6);
     if (uPaint > 0.5) { vec3 over = max(col - 0.8, 0.0); col = min(col, 0.8) + 0.2 * (1.0 - exp(-over * 4.0)); }
     else if (uPaint < -0.5) col = AgXToneMapping(clamp(col, 0.0, 80.0));
@@ -108,7 +144,8 @@ const FRAG = /* glsl */ `
     col = clamp((col - 0.46) * uGrade.y + 0.46, 0.0, 1.0);
     float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
     col = mix(vec3(l), col, uGrade.x);
-    col += (vec3(0.010, 0.002, -0.010) * smoothstep(0.4, 1.0, l) + vec3(-0.006, 0.0, 0.012) * (1.0 - smoothstep(0.0, 0.4, l)));
+    col += uHi * smoothstep(0.4, 1.0, l) + uLo * (1.0 - smoothstep(0.0, 0.4, l));
+    col = mix(col, vec3(1.0), uFade * (1.0 - l) * (1.0 - l)) + uLo * uFade * 4.0 * (1.0 - l);
     col *= 1.0 - uGrade.w * smoothstep(0.12, 0.62, edge * (1.0 + uSpeed * 0.35));
     float g = fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 61.7, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
     col += g * (uGrain * (1.0 - l * 0.6) + 1.0 / 255.0);
@@ -138,6 +175,65 @@ const UP = /* glsl */ `
     gl_FragColor = vec4(s / 12.0 * uGain, 1.0);
   }`;
 
+/** Metres from the camera of what is drawn at a point, from its depth; and how far out of focus that is (0…1). */
+const FOCUS = /* glsl */ `
+  uniform sampler2D tDepth; uniform vec3 uLensZ; // two numbers of the projection, metres in focus
+  float softAt(float depth) { float d = uLensZ.y / (depth * 2.0 - 1.0 + uLensZ.x); return clamp((1.0 - uLensZ.z / d) * 2.2, 0.0, 1.0); }`;
+/** The background by itself at a quarter of the size: what is in focus is left out, so that nobody's colours leak into it. */
+const APART = /* glsl */ `
+  varying vec2 vUv; uniform sampler2D tSrc; uniform vec2 uTexel;
+  ${FOCUS}
+  void main() {
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 4; i++) {
+      vec2 uv = vUv + vec2(i < 2 ? -1.0 : 1.0, i == 0 || i == 2 ? -1.0 : 1.0) * uTexel;
+      // (the nearest of everything round this point: a bright edge must not count as background, not even half a pixel of it)
+      float near = 1.0;
+      for (int j = 0; j < 8; j++) { vec2 o = vec2(j % 2 == 0 ? -1.0 : 1.0, (j / 2) % 2 == 0 ? -1.0 : 1.0) * (j < 4 ? 0.5 : 1.5); near = min(near, texture2D(tDepth, uv + o * uTexel).r); }
+      float w = smoothstep(0.0, 0.2, softAt(near));
+      sum += vec4(min(texture2D(tSrc, uv).rgb, vec3(14.0)), 1.0) * w;
+    }
+    gl_FragColor = sum / 4.0;
+  }`;
+/** Spreads every point into a disc, as an open lens does with a lamp: a turned spiral, then a small second round that fills its gaps. */
+const DISC = /* glsl */ `
+  varying vec2 vUv; uniform sampler2D tSrc; uniform vec2 uReach; uniform float uTaps;
+  void main() {
+    vec4 sum = texture2D(tSrc, vUv);
+    for (int i = 0; i < 18; i++) {
+      if (float(i) >= uTaps) break;
+      float a = float(i) * 2.39996, r = sqrt((float(i) + 0.5) / uTaps);
+      sum += texture2D(tSrc, vUv + vec2(cos(a), sin(a)) * r * uReach);
+    }
+    gl_FragColor = sum / (uTaps + 1.0);
+  }`;
+/** Drawn into the scene's own image, against its own depth: edges stay as clean as they were drawn. */
+const SHEET_V = 'varying vec2 vUv; uniform float uAt; void main() { vUv = uv; gl_Position = vec4(position.xy, uAt, 1.0); }';
+const SHEET_F = /* glsl */ `
+  varying vec2 vUv; uniform sampler2D tSoft; uniform vec2 uTexel; uniform float uK;
+  ${FOCUS}
+  void main() {
+    // (the farthest of the neighbours: on somebody's edge this is asked for the background beside it)
+    float d = max(texture2D(tDepth, vUv).r, max(max(texture2D(tDepth, vUv + vec2(uTexel.x, 0.0)).r, texture2D(tDepth, vUv - vec2(uTexel.x, 0.0)).r), max(texture2D(tDepth, vUv + vec2(0.0, uTexel.y)).r, texture2D(tDepth, vUv - vec2(0.0, uTexel.y)).r)));
+    vec4 c = texture2D(tSoft, vUv);
+    gl_FragColor = vec4(c.rgb / max(c.a, 1e-3), smoothstep(0.0, 0.4, softAt(d)) * smoothstep(0.0, 0.3, uK) * smoothstep(0.0, 0.02, c.a));
+  }`;
+/** What the sheet is called: a scene that has one needs the shaders of the lens. */
+export const LENS_SHEET = 'depth of field';
+/** Reach of the blur at `k` 1, as a part of the picture's height. */
+const REACH = 0.017;
+
+/** Depth of field for a look; `part` as in `DepthOfField`. Put its `sheet` in the scene, and dispose of the sheet's geometry and material with it. */
+export function depthOfField(part: DepthOfField['part']): DepthOfField {
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: SHEET_V, fragmentShader: SHEET_F, transparent: true, depthWrite: false, toneMapped: false,
+    uniforms: { tSoft: { value: null }, tDepth: { value: null }, uTexel: { value: new THREE.Vector2() }, uLensZ: { value: new THREE.Vector3(-1, -1, 1) }, uK: { value: 0 }, uAt: { value: 0 } },
+  });
+  const sheet = new THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>(new THREE.PlaneGeometry(2, 2), mat);
+  sheet.name = LENS_SHEET; sheet.frustumCulled = false; sheet.visible = false; sheet.renderOrder = -1000; // before everything else that can be seen through
+  return { k: 0, focus: 8, sheet, part };
+}
+
 const quad = (frag: string, uniforms: Record<string, THREE.IUniform>, blending: THREE.Blending = THREE.NoBlending) =>
   new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: frag, uniforms, blending, toneMapped: false, depthTest: false, depthWrite: false });
 
@@ -147,10 +243,13 @@ export interface FilmOptions { samples: number; bloom: boolean }
 export class FilmKit {
   readonly down = quad(DOWN, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uFirst: { value: 0 } });
   readonly up = quad(UP, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uGain: { value: 1 } }, THREE.AdditiveBlending);
+  /** (only for looks with depth of field) */
+  readonly apart = quad(APART, { tSrc: { value: null }, tDepth: { value: null }, uTexel: { value: new THREE.Vector2() }, uLensZ: { value: new THREE.Vector3() } });
+  readonly disc = quad(DISC, { tSrc: { value: null }, uReach: { value: new THREE.Vector2() }, uTaps: { value: 18 } });
   readonly mat = quad(FRAG, {
     tDiffuse: { value: null }, tDepth: { value: null }, tBloom: { value: null }, uInv: { value: new THREE.Matrix4() }, uPrev: { value: new THREE.Matrix4() },
     uBodies: { value: 0 }, uBodyInv: { value: list(() => new THREE.Matrix4()) }, uBodyPrev: { value: list(() => new THREE.Matrix4()) }, uBodyC: { value: list(() => new THREE.Vector3()) }, uBodyH: { value: list(() => new THREE.Vector3()) },
-    uGrade: { value: new THREE.Vector4() }, uGrain: { value: 0 }, uShutter: { value: 0 }, uTime: { value: 0 }, uSpeed: { value: 0 }, uBloom: { value: 0 }, uPaint: { value: 0 }, uLens: { value: 1 }, toneMappingExposure: { value: 1 },
+    uGrade: { value: new THREE.Vector4() }, uLo: { value: new THREE.Vector3() }, uHi: { value: new THREE.Vector3() }, uFade: { value: 0 }, uShaft: { value: new THREE.Vector4() }, uShaftC: { value: new THREE.Vector3(1, 1, 1) }, uGrain: { value: 0 }, uShutter: { value: 0 }, uTime: { value: 0 }, uSpeed: { value: 0 }, uBloom: { value: 0 }, uPaint: { value: 0 }, uLens: { value: 1 }, toneMappingExposure: { value: 1 },
   });
 }
 
@@ -162,6 +261,8 @@ export class FilmPipeline {
   private readonly mat: THREE.ShaderMaterial;
   private readonly down: THREE.ShaderMaterial;
   private readonly up: THREE.ShaderMaterial;
+  /** The soft background, and the image it is made through. */
+  private soft: THREE.WebGLRenderTarget[] = [];
   private screen = new FullScreenQuad();
   private prev = new THREE.Matrix4();
   private prevBody = new WeakMap<MovingBody, THREE.Matrix4>();
@@ -169,7 +270,7 @@ export class FilmPipeline {
   private primed = false;
   private time = 0;
 
-  constructor(public look: FinishLook, private readonly o: FilmOptions, kit: FilmKit) {
+  constructor(public look: FinishLook, private readonly o: FilmOptions, private readonly kit: FilmKit) {
     // Packed float colour needs half the memory traffic of the usual format.
     const packed = { type: THREE.UnsignedInt101111Type, format: THREE.RGBFormat } as const;
     this.target = new THREE.WebGLRenderTarget(4, 4, { ...packed, samples: o.samples });
@@ -177,18 +278,23 @@ export class FilmPipeline {
     // the multisampled image, which costs more than copying the picture itself.
     this.target.resolveDepthBuffer = !!look.motionBlur;
     if (look.motionBlur) this.target.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
+    // Depth of field reads it too, but only while there is any: see `render`. (Without samples the depth cannot be read while it is drawn against.)
+    if (look.dof && o.samples > 0) {
+      this.target.depthTexture ??= new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
+      for (let i = 0; i < 2; i++) this.soft.push(new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false }));
+    }
     if (o.bloom) for (let i = 0; i < (look.smallGlow ? 5 : 6); i++) this.glow.push(new THREE.WebGLRenderTarget(4, 4, { ...packed, depthBuffer: false }));
     this.down = kit.down; this.up = kit.up; this.mat = kit.mat;
   }
 
   /** Can this pipeline show another look, or does that need other images? */
-  fits(look: FinishLook, o: FilmOptions) { return !!look.smallGlow === !!this.look.smallGlow && !!look.motionBlur === !!this.look.motionBlur && !!look.steady === !!this.look.steady && o.samples === this.o.samples && o.bloom === this.o.bloom; }
+  fits(look: FinishLook, o: FilmOptions) { return !!look.smallGlow === !!this.look.smallGlow && !!look.motionBlur === !!this.look.motionBlur && !!look.steady === !!this.look.steady && !!look.dof === !!this.look.dof && o.samples === this.o.samples && o.bloom === this.o.bloom; }
 
-  /** Have the shaders of the passes made in the background. Resolves when they are ready. */
-  async compile(r: THREE.WebGLRenderer) {
+  /** Have the shaders of the passes made in the background (`lens`: those of depth of field too). Resolves when they are ready. */
+  async compile(r: THREE.WebGLRenderer, lens = false) {
     // (a mesh without normals, like the quad the passes are drawn with: normals would make them other shaders)
     const cam = new THREE.PerspectiveCamera(), geo = new THREE.PlaneGeometry(2, 2).deleteAttribute('normal'), before = r.getRenderTarget(), jobs: Promise<unknown>[] = [];
-    for (const [m, to] of [[this.down, this.glow[0]], [this.up, this.glow[0]], [this.mat, null]] as const) {
+    for (const [m, to] of [[this.down, this.glow[0]], [this.up, this.glow[0]], [this.mat, null], [this.kit.apart, lens ? this.target : undefined], [this.kit.disc, lens ? this.target : undefined]] as const) {
       if (to === undefined) continue;
       r.setRenderTarget(to);
       jobs.push(r.compileAsync(new THREE.Scene().add(new THREE.Mesh(geo, m)), cam));
@@ -207,6 +313,7 @@ export class FilmPipeline {
     this.target.setSize(Math.max(1, w), Math.max(1, h));
     const s = this.look.smallGlow ? 2 : 1;
     this.glow.forEach((g, i) => g.setSize(Math.max(2, w >> (i + s)), Math.max(2, h >> (i + s))));
+    for (const g of this.soft) g.setSize(Math.max(2, w >> 2), Math.max(2, h >> 2));
   }
 
   private pass(r: THREE.WebGLRenderer, mat: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null) {
@@ -219,7 +326,8 @@ export class FilmPipeline {
     r.setRenderTarget(this.target);
     // (drawing a scene clears the image by itself; twice is a waste of a big multisampled one)
     if (!r.autoClear) r.clear();
-    r.render(scene, cam);
+    const lens = this.soft.length && this.look.dof && this.look.dof.k > 0.01 ? this.look.dof : null;
+    if (lens) this.focused(r, scene, cam, lens); else r.render(scene, cam);
     const auto = r.autoClear;
     r.autoClear = false;
 
@@ -249,6 +357,10 @@ export class FilmPipeline {
     u.uBloom.value = this.glow.length ? k.bloom : 0;
     u.uGrade.value.set(k.saturation, k.contrast, k.warmth, k.vignette);
     u.uGrain.value = k.grain;
+    u.uLo.value.fromArray(k.shadows ?? LO); u.uHi.value.fromArray(k.highlights ?? HI); u.uFade.value = k.fade ?? 0;
+    const sh = this.glow.length ? k.shafts : undefined;
+    u.uShaft.value.set(sh?.x ?? 0, sh?.y ?? 0, sh?.k ?? 0, cam.aspect);
+    if (sh) u.uShaftC.value.fromArray(sh.c);
     u.uPaint.value = k.paint ? 1 : k.curve === 'soft' ? -1 : 0;
     // (a still, calm picture can do without the lens error at its edges: two reads of a big image less)
     u.uLens.value = k.curve === 'soft' && this.speed < 0.02 ? 0 : 1;
@@ -280,12 +392,50 @@ export class FilmPipeline {
     r.autoClear = auto;
   }
 
+  /**
+   * The scene through an open lens. The solid things first; from their picture and
+   * depth a small, soft copy of the background; and that is laid behind the subject
+   * in the very same image, before sparks and light are drawn over it.
+   */
+  private focused(r: THREE.WebGLRenderer, scene: THREE.Scene, cam: THREE.PerspectiveCamera, lens: DepthOfField) {
+    const t = this.target, [a, b] = this.soft, { apart, disc } = this.kit, p = cam.projectionMatrix.elements, always = t.resolveDepthBuffer, auto = r.autoClear, back = scene.background;
+    const z = Z.set(p[10], p[14], lens.focus), h = lens.k * REACH;
+    try {
+      lens.part('set');
+      t.resolveDepthBuffer = true;
+      r.render(scene, cam);
+      t.resolveDepthBuffer = always;
+      r.autoClear = false;
+      apart.uniforms.tSrc.value = t.texture; apart.uniforms.tDepth.value = t.depthTexture; apart.uniforms.uTexel.value.set(1 / t.width, 1 / t.height); apart.uniforms.uLensZ.value.copy(z);
+      this.pass(r, apart, a);
+      disc.uniforms.tSrc.value = a.texture; disc.uniforms.uTaps.value = 18; disc.uniforms.uReach.value.set(h * t.height / t.width, h);
+      this.pass(r, disc, b);
+      disc.uniforms.tSrc.value = b.texture; disc.uniforms.uTaps.value = 6; disc.uniforms.uReach.value.multiplyScalar(0.36);
+      this.pass(r, disc, a);
+      const u = lens.sheet.material.uniforms;
+      u.tSoft.value = a.texture; u.tDepth.value = t.depthTexture; u.uTexel.value.set(1 / t.width, 1 / t.height); u.uLensZ.value.copy(z); u.uK.value = lens.k;
+      u.uAt.value = -p[10] + p[14] / lens.focus;
+      lens.part('front');
+      lens.sheet.visible = true;
+      scene.background = null; // (a colour behind the scene would wipe the image)
+      r.setRenderTarget(t);
+      r.render(scene, cam);
+    } finally {
+      t.resolveDepthBuffer = always; r.autoClear = auto; scene.background = back; lens.sheet.visible = false;
+      lens.part('all');
+    }
+  }
+
   dispose() {
+    for (const g of this.soft) g.dispose();
     this.target.depthTexture?.dispose();
     this.target.dispose();
     for (const g of this.glow) g.dispose();
     this.screen.dispose();
   }
 }
+/** The grade of a look that names none: lights a little warm, darks a little cool. */
+const LO = [-0.006, 0, 0.012], HI = [0.010, 0.002, -0.010];
 const VP = new THREE.Matrix4();
 const P = new THREE.Vector3();
+const Z = new THREE.Vector3();

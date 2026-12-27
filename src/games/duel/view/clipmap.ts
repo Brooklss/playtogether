@@ -16,6 +16,7 @@
 import type { FighterId } from '../config/fighters';
 import type { AnimId, MoveSlot } from '../sim/types';
 import { add as mixAdd, flip, mix, sample, type ClipSet } from './clips';
+import type { FinaleKey } from './finaleplan';
 import type { AnimInfo } from './poses';
 import { P, POSE_N, Part, legFK, legReach, type Dims, type Pose } from './rig';
 import * as THREE from 'three';
@@ -86,6 +87,7 @@ const BODY: Record<FighterId, Partial<Record<MoveSlot, Body>>> = {
     light: { lo: CLEAVE, d: 0.35 }, light2: { lo: RISING, d: 0.55 }, light3: { lo: RETURN, d: 0.6 }, heavy: { lo: RISING, d: 0.8 }, heavy2: { lo: RISING, d: 0.9 },
     forwardLight: { lo: CLEAVE, d: 0.6 }, dashAttack: { lo: BARGE, d: 0.9 }, special1: { lo: HAUL, d: 0.7 },
   },
+  highwire: {}, // all of hers are techniques (katakicks.ts, katawire.ts)
 };
 
 export const bodyOf = (id: FighterId, slot: MoveSlot | null, _anim: AnimId): Body | undefined => (slot ? BODY[id][slot] : undefined);
@@ -270,14 +272,6 @@ export function risen(out: Pose, set: ClipSet, t: number, len: number, d: Dims, 
   upper(out, U, w, arms); lower(out, U, w, d, info);
 }
 
-/** Beaten on the feet: the head goes, the knees go, and he sits down backwards and is out. */
-export function dropped(out: Pose, set: ClipSet, t: number, d: Dims, info: AnimInfo, arms: number) {
-  at(set, 'Death01', Math.min(72, 2.5 + t * 0.92));
-  const w = ease(t / 5);
-  upper(out, U, w, arms); lower(out, U, w, d, info);
-  info.planted = t < 24;
-}
-
 /** Reeling: what the clip of a broken guard does to the trunk, hips and arms (leaning far back, arms thrown), turned towards `side`. */
 export function rockedBack(out: Pose, set: ClipSet, f: number, w: number, side: number, arms: number) {
   at(set, 'Idle_Shield_Break', f); at(set, 'Idle_Shield_Break', 0, V);
@@ -301,8 +295,24 @@ export function crouched(out: Pose, set: ClipSet, time: number, w: number, d: Di
 export function setGuard(out: Pose, set: ClipSet, t: number, w: number, d: Dims, info: AnimInfo) { at(set, 'Sword_Block', Math.min(12, 1 + t * 0.9)); lower(out, U, w, d, info); }
 
 /** Breath and small sway of somebody standing: what the clip adds to its own first frame. */
-export function breathing(out: Pose, set: ClipSet, time: number, w: number) {
-  at(set, 'Idle_Loop', time * 30); at(set, 'Idle_Loop', 0, V);
+const REST: Partial<Record<FinaleKey, [string, number]>> = {
+  strait: ['Idle_Loop', 0.7],
+  quip: ['Idle_Loop', 1.6],
+  raze: ['Crouch_Idle_Loop', 1.7],
+  kiln: ['Idle_FoldArms_Loop', 0.55],
+  foldwalker: ['Idle_Loop', 0.5],
+  ironroot: ['Idle_FoldArms_Loop', 0.82],
+  ramjack: ['Idle_Shield_Loop', 0.78],
+  helia: ['Spell_Simple_Idle_Loop', 0.9],
+  highwire: ['Crouch_Idle_Loop', 1.28],
+  zephyra: ['Idle_Loop', 1.25],
+};
+
+export function breathing(out: Pose, set: ClipSet, time: number, w: number, id: FinaleKey) {
+  // Only the motion relative to frame zero is added. Keep the fighter's guard and foot placement.
+  const rest = REST[id];
+  const name = rest && set.has(rest[0]) ? rest[0] : 'Idle_Loop';
+  at(set, name, time * 30 * (rest?.[1] ?? 1)); at(set, name, 0, V);
   for (let i = 0; i < POSE_N; i++) V[i] = U[i] - V[i];
   mixAdd(out, V, w, Part.Trunk | Part.Arms);
 }

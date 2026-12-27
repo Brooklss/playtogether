@@ -7,6 +7,7 @@
 import type { FighterId } from '../config/fighters';
 import type { MoveSlot } from '../sim/types';
 import { Hand } from './hands';
+import { WIRE_AIR } from './katawire';
 import { mirrored, type Arm, type Free, type Step, type Technique } from './kata';
 
 const HandR = 2, HandL = 1, FootL = 3, FootR = 4;
@@ -104,6 +105,7 @@ export const AIR: Record<FighterId, Moves> = {
   tessel: { airLight: { steps: mirrored(roundFly({ high: -0.25, a: WIDE, b: SWEPT })), limb: FootL }, airHeavy: { steps: wheelFly, limb: FootR } },
   foldwalker: { airLight: shaftKick(poleUp, poleOut, -0.35), airHeavy: { steps: plumb, limb: HandR } },
   thunderhead: { airLight: shaftKick(poleUp, poleOut, -0.45), airHeavy: { steps: hail, limb: HandR } },
+  highwire: WIRE_AIR,
 };
 
 /** The second light of an air string, from the other side. */
@@ -114,4 +116,5 @@ export const AIR_AGAIN: Record<FighterId, Technique> = {
   tessel: { steps: sideFly({ down: -0.3, lean: 0.7, a: WIDE, b: WIDE }), limb: FootL },
   foldwalker: { steps: roundFly({ high: -0.25 }).map((q) => ({ ...q, armL: undefined, armR: undefined, ...(q.at === 1 ? poleOut : poleUp) })), limb: FootR },
   thunderhead: { steps: roundFly({ high: -0.35 }).map((q) => ({ ...q, armL: undefined, armR: undefined, ...(q.at === 1 ? poleOut : poleUp) })), limb: FootR },
+  highwire: { steps: roundFly({ high: 0.0, a: WIDE, b: HIGH }), limb: FootR },
 };

@@ -6,6 +6,7 @@
  */
 import type { FighterId } from '../config/fighters';
 import { GRAB } from '../sim/props';
+import type { FinaleKey } from './finaleplan';
 import { Hand, chance } from './hands';
 import type { AnimInfo } from './poses';
 import { P, POSE_N, legIK, lerpPose, makePose, type Dims, type Pose, type PoseSpec } from './rig';
@@ -71,6 +72,8 @@ function locked(id: FighterId, mk: Mk, py: number): Acts['clash'] {
       case 'tessel': return { py: py - 0.22, aLx: 1.35, aLz: 0.35, aLy: -0.5, eL: 1.45, aRx: 1.35, aRz: 0.35, aRy: -0.5, eR: 1.4 };
       // both palms against the rival's, elbows driven by the pistons
       case 'ramjack': return { chY: 0, aLx: 1.35, aLz: 0.4, eL: 0.95, aLb: 1.0, aLt: 0.7, aRx: 1.35, aRz: 0.4, eR: 0.95, aRb: 1.0, aRt: 0.7 };
+      // a length of cable pulled taut between both fists, and the rival's weight in the middle of it
+      case 'highwire': return { py: py - 0.18, chY: 0, aLx: 1.5, aLz: 0.62, aLy: 0.1, eL: 0.7, aRx: 1.35, aRz: 0.62, aRy: 0.1, eR: 0.85 };
       default: return { chY: 0.05, aRx: 1.05, aRz: 0.4, eR: 0.85, spP: 1.15, spW: 0.65, slide: -0.12, grL: 1, grD: 0.46 };
     }
   })();
@@ -138,17 +141,6 @@ export function dazed(out: Pose, a: Acts, id: FighterId, stance: Pose, t: number
   if (shaft) { info.plantW = ease((t - 6) / 10); info.plantZ = 0.36; }
 }
 
-/** A blow lands on somebody who is already beaten. `q` = ticks since, `n` = which one, `big` = 0…1. */
-export function rocked(out: Pose, q: number, n: number, big: number, info: AnimInfo) {
-  if (q < 0 || q > 26) return;
-  const k = (q < 3 ? q / 3 : Math.exp(-(q - 3) * 0.13)) * (0.8 + 0.5 * big), s = n % 2 ? 1 : -1;
-  if (n % 3 === 1) { out[P.spX] += 0.42 * k; out[P.pelX] += 0.18 * k; out[P.px] -= 0.16 * k; out[P.py] -= 0.07 * k; out[P.aLx] += 0.7 * k; out[P.aRx] += 0.6 * k; } else {
-    out[P.spX] -= 0.55 * k; out[P.chX] -= 0.2 * k; out[P.px] -= 0.12 * k; out[P.chY] += s * 0.55 * k; out[P.spZ] += s * 0.16 * k; out[P.hdX] -= 0.6 * k; out[P.hdY] += s * 0.6 * k;
-    out[P.aLz] += 0.55 * k; out[P.aRz] += 0.5 * k; out[P.eL] += 0.2 * k;
-  }
-  info.rate = q < 4 ? 60 : 20; if (q < 14) info.handL = info.handR = Hand.Spread;
-}
-
 // ------------------------------------------------------------------ taunts
 
 /** About fifty ticks each, in and out of the stance. */
@@ -197,6 +189,13 @@ function taunts(id: FighterId, mk: Mk, stance: Pose, py: number): Key[] {
       const lean: PoseSpec = { ...up, py: -0.05, spX: -0.04, aRx: 1.2, aRz: 0.42, eR: 0.6, spP: 1.52, spW: 0, slide: 0, grL: 0 };
       return [{ t: 0, p: stance }, { t: 13, p: mk({ ...lean, hdX: -0.35, hdZ: 0.1, aLx: 2.1, aLz: 0.35, eL: 0.95 }), l: Hand.Point, look: 0.1 }, { t: 25, p: mk({ ...lean, hdX: -0.4, hdZ: -0.12, spZ: 0.05, aLx: 2.2, aLz: 0.4, eL: 0.8 }), l: Hand.Point, look: 0.1 },
         { t: 32, p: mk({ ...lean, px: 0.06, spX: 0.14, hdX: 0.2, aLx: 0.95, aLz: 0.12, aLy: 0.35, eL: 0.12, aLt: 0.9 }), l: Hand.Point, rate: 40 }, { t: 40, p: mk({ ...lean, px: 0.06, spX: 0.14, hdX: 0.15, aLx: 0.9, aLz: 0.12, aLy: 0.35, eL: 0.16, aLt: 0.9 }), l: Hand.Point }, { t: 50, p: stance, l: Hand.Grip }];
+    }
+    // Spins the hook on a yard of cable beside her, snatches it out of the air, and crooks a finger: come on up.
+    case 'highwire': {
+      const spin: PoseSpec = { ...up, py: -0.03, pelY: -0.5, spX: -0.04, spZ: -0.08, roll: 0.03, aLx: -0.2, aLz: 0.7, aLy: -0.4, eL: 1.5, aRx: 0.5, aRz: 1.05, aRy: 0.1, eR: 0.7 };
+      const beck: PoseSpec = { ...up, py: -0.04, px: 0.04, pelY: -0.55, spX: 0.08, hdZ: 0.16, aRx: -0.1, aRz: 0.55, eR: 1.5, aLx: 1.35, aLz: 0.16, eL: 0.35, aLt: -1.2 };
+      return [{ t: 0, p: stance }, { t: 9, p: mk(spin), l: Hand.Ready, r: Hand.Fist, look: 0.8 }, { t: 26, p: mk({ ...spin, spZ: -0.02, aRx: 0.6, eR: 0.6 }), l: Hand.Ready, r: Hand.Fist, look: 0.9 }, { t: 30, p: mk({ ...spin, py: -0.06, aRx: 1.0, aRz: 0.45, eR: 1.6 }), hit: true, l: Hand.Ready, r: Hand.Fist, look: 0.9 },
+        { t: 36, p: mk(beck), l: Hand.Guard, r: Hand.Ready, look: 1 }, { t: 39, p: mk({ ...beck, eL: 0.8 }), l: Hand.Claw, look: 1 }, { t: 42, p: mk(beck), l: Hand.Guard, look: 1 }, { t: 45, p: mk({ ...beck, eL: 0.85 }), l: Hand.Claw, look: 1 }, { t: 50, p: stance, l: Hand.Spread, r: Hand.Ready }];
     }
   }
 }
@@ -247,18 +246,18 @@ export function laden(out: Pose, a: Acts, w: number, walk: number, moving: numbe
 // ------------------------------------------------------------------ standing ready
 
 /** Seconds between two chances for a small gesture; how long one lasts. */
-const EVERY: Record<FighterId, number> = { ironroot: 4.3, zephyra: 2.9, helia: 3.7, foldwalker: 4.1, tessel: 3.1, ramjack: 3.9, thunderhead: 4.6 };
+const EVERY: Record<FighterId, number> = { ironroot: 4.3, zephyra: 2.9, helia: 3.7, foldwalker: 4.1, tessel: 3.1, ramjack: 3.9, thunderhead: 4.6, highwire: 3.3 };
 
 /**
  * Now and then: shaking out a hand, tugging at a cuff, rolling the neck,
  * working the fingers, taking a new hold on the weapon. When, and which, comes
  * from the clock, so no two heroes do it together. `on` fades it in.
  */
-export function restless(out: Pose, id: FighterId, time: number, on: number, info: AnimInfo) {
-  const L = EVERY[id], n = Math.floor(time / L), start = chance(n + L) * 0.45 * L, len = 1.05 + 0.45 * chance(n * 3 + 1), u = (time - n * L - start) / len;
+export function restless(out: Pose, id: FighterId, time: number, on: number, info: AnimInfo, who: FinaleKey = id) {
+  const L = EVERY[id] + (who === id ? 0 : 0.7), n = Math.floor(time / L), start = chance(n + L) * 0.45 * L, len = 1.05 + 0.45 * chance(n * 3 + 1), u = (time - n * L - start) / len;
   info.life = 1;
   if (u <= 0 || u >= 1 || on <= 0) return;
-  const k = on * pulse(u, 0, 0.28, 0.72, 1), wave = u * len * 6.283, pick = chance(n * 5 + 2 + L);
+  const k = on * pulse(u, 0, 0.28, 0.72, 1), wave = u * len * 6.283, roll = chance(n * 5 + 2 + L), pick = who === 'raze' || who === 'kiln' ? 0.52 + 0.48 * roll : roll; // (those two have no gloves to see to, and one has blades along his arms)
   const shaft = id === 'foldwalker' || id === 'thunderhead', knives = id === 'zephyra';
   if (shaft) {
     if (pick < 0.45) {
@@ -283,7 +282,7 @@ export function restless(out: Pose, id: FighterId, time: number, on: number, inf
     out[P.aRx] -= 0.45 * k; out[P.eR] -= 0.55 * k; out[P.aRz] += 0.12 * k; out[P.wR] += 0.5 * k * Math.sin(wave * 3.4); out[P.aRb] += 0.3 * k * Math.cos(wave * 3.4);
     if (k > 0.25) info.handR = Hand.Relaxed; info.handRate = 14;
   } else if (pick < 0.52 && id !== 'ironroot') {
-    // tugs the cuff of the lead glove straight
+    // tugs the cuff of the lead glove (or the wrap round that wrist) straight
     out[P.aLx] += (1.0 - out[P.aLx]) * k; out[P.aLy] += (-0.45 - out[P.aLy]) * k; out[P.eL] += (1.45 - out[P.eL]) * k; out[P.aLz] += (0.25 - out[P.aLz]) * k;
     out[P.aRx] += (0.78 + 0.07 * Math.sin(wave * 1.5) - out[P.aRx]) * k; out[P.aRy] += (-0.72 - out[P.aRy]) * k; out[P.eR] += (1.45 - out[P.eR]) * k; out[P.aRz] += (0.28 - out[P.aRz]) * k; out[P.aRt] += 0.7 * k;
     if (k > 0.3) { info.handL = Hand.Relaxed; info.handR = Hand.Claw; info.handRate = 16; }

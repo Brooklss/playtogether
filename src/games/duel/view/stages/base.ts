@@ -7,6 +7,7 @@ import type { Arena, ArenaFrame, ArenaLook, Cast, Cue } from '../arena';
 import { Bin } from '../bin';
 import { Beams, beacons, type Beacon, type Beacons } from '../scenery';
 import { envLod, placeLight, surfaceArrays, type PlaceLight } from '../realkit';
+import { scatter } from '../scatter';
 import { CELL, type Style } from '../sprites';
 import { SetKit, drift, floor, stageUniforms, type Bake, type Drift, type DriftLook, type FloorLook, type Kind, type Paint, type StageUniforms } from '../stagekit';
 
@@ -38,7 +39,7 @@ export const SIDES = [-1, 1] as const;
 export const times = (rate: number, dt: number) => { const v = rate * dt, n = Math.floor(v); return n + (Math.random() < v - n ? 1 : 0); };
 export const between = (a: number, b: number) => a + Math.random() * (b - a);
 export const step01 = (a: number, b: number, v: number) => { const k = Math.max(0, Math.min(1, (v - a) / (b - a))); return k * k * (3 - 2 * k); };
-export const finish = (o: Partial<FinishLook> = {}): FinishLook => ({ saturation: 1.12, contrast: 1.32, warmth: 0, vignette: 0.62, grain: 0.035, motionBlur: 0, bloom: 0.16, steady: true, curve: 'soft', smallGlow: true, ...o });
+export const finish = (o: Partial<FinishLook> = {}): FinishLook => ({ saturation: 1.3, contrast: 1.38, warmth: 0, vignette: 0.5, grain: 0.03, motionBlur: 0, bloom: 0.2, steady: true, curve: 'soft', smallGlow: true, ...o });
 
 /** Matrices of the moving parts of a set, and a cheap way to write them. */
 export class Parts {
@@ -86,7 +87,9 @@ export abstract class Base implements Arena {
   private fogs = [new THREE.Color(), new THREE.Color()];
   /** `hot`: the colour of the haze at the climax. */
   protected fog(c: string, start: number, k: number, hot = c) { this.fogs[0].set(c); this.fogs[1].set(hot); this.u.uFog.value.set(c); this.u.uFogK.value.set(start, k); }
-  protected ground(f: FloorLook, b: Bake) { this.put(floor(this.core, this.bin, this.u, f, b)); }
+  /** The ground, once it is laid: the mirror in it must not show itself. */
+  floor: THREE.Mesh | null = null;
+  protected ground(f: FloorLook, b: Bake) { this.floor = this.put(floor(this.core, this.bin, this.u, f, b)); this.floor.userData.shine = f.wet + f.puddles + (f.metal ?? 0) * 0.5; this.floor.userData.bake = b; this.floor.userData.wet = f.open ? Math.min(1, f.wet + f.puddles * 0.6) : 0; /* (for the light on the heroes) */ if (f.litter) this.put(scatter(this.core, this.bin, this.u, this.floor, f.litter)); }
   protected drift(o: DriftLook) { const d = drift(this.bin, this.u, { ...o, n: Math.round(o.n * (this.low ? 0.35 : this.rich ? 1.4 : 1)) }); this.bits.push(d); return this.put(d); }
   protected lights(list: Beacon[]) { this.lamps = this.put(beacons(this.bin, this.u, list)); return this.lamps; }
   /** Both ends: `make` builds the left barrier around x = 0; the right one is its mirror image. */

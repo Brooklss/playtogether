@@ -28,7 +28,7 @@ export class Reactor extends Base {
     rimDir: new THREE.Vector3(-0.8, -0.35, 0.75), rimColor: '#7cc0ff', rimIntensity: 10,
     edge: '#cfe4f0', edgeStrength: 0.05, background: '#050607',
     place: 'autoshop_01', grade: { turn: 0.1, sat: 0.8, sky: '#f4f8ff', ground: '#24262a', contrast: 1.5, max: 30 }, envK: 0.13,
-    finish: finish({ warmth: -0.01 }), exposure: 1.15, pool: 0.75, dust: '#74787a', spark: '#ffe0b0', hot: { rim: '#ff5a40', edge: '#ff9a80' },
+    finish: finish({ warmth: -0.01, bloom: 0.2, shadows: [-0.012, 0.012, 0.012], highlights: [0.014, 0.008, -0.012] }), shaft: { p: [0, 6.3, -3.6], c: '#fff0d8', k: 0.7 }, exposure: 1.3, pool: 0.75, dust: '#74787a', spark: '#ffe0b0', hot: { rim: '#ff5a40', edge: '#ff9a80' },
     intro: { from: [8, 8.5, 6], at: [-3, 3, -14] },
   };
   private parts = new Parts(PARTS);
@@ -47,16 +47,20 @@ export class Reactor extends Base {
   constructor(core: RenderCore, cast: Cast) {
     super(core, cast);
     const { bin, u, low } = this, place = this.daylight();
-    this.fog('#0a0e13', 7, 0.05, '#180a08'); u.uHot.value.set('#ffe0d8');
+    this.fog('#131a22', 7, 0.05, '#180a08'); u.uHot.value.set('#ffe0d8');
     this.shed = { y: 5.6, z: -3.2, sparks: 10, dust: C('#63686a'), spark: C('#ffd890') };
     const pend = (x: number, y: number, z: number, k: number, c = '#fff0d8'): Lamp => ({ p: [x, y, z], to: [x, 0, z + 0.6], cone: 36, c, r: 5, k: k * 1.25, size: 0.35, haze: 0.8 });
     const lamps: Lamp[] = [
       pend(-6.2, 6.3, -3.6, 1.5), pend(0, 6.3, -3.6, 1.6), pend(6.2, 6.3, -3.6, 1.5), pend(-2, 7.4, 2.4, 0.8),
       { p: [0, 3.2, -8.4], c: '#5ab0ff', r: 3.4, k: 1.0, size: 1.2 }, { p: [0, 7.5, -8.4], c: '#5ab0ff', r: 3.6, k: 0.8, size: 1.2 },
       { p: [-12, 5.6, -11.5], c: '#dcecff', r: 3, k: 0.45 }, { p: [12, 6.8, -11.5], c: '#dcecff', r: 3, k: 0.4 }, { p: [DOOR_X, 4.4, -22], c: '#d8c8a0', r: 4, k: 1.2 }, { p: [DOOR_X, 4, -34], c: '#8fc0ff', r: 6, k: 1.4 },
+      // floodlights on the ground at the foot of the cradle, and wall lights over the machines behind
+      ...FLOODS.map(([x, z]): Lamp => ({ p: [x, 0.62, z - 0.25], c: '#ffdcb0', r: 1.9, k: 0.85, size: 0.2, haze: 0 })), { p: [-10.5, 3.4, -13.4], c: '#cfe0f4', r: 4.2, k: 0.8, haze: 0 }, { p: [14.5, 3.6, -13.6], c: '#cfe0f4', r: 4, k: 0.8, haze: 0 }, { p: [3.6, 8.6, -14.4], c: '#cfe0f4', r: 3.6, k: 0.5, haze: 0 }, { p: [-9.6, 1.6, -5.2], c: '#ffdcb0', r: 1.5, k: 0.6, haze: 0 }, { p: [9.9, 1.6, -5.2], c: '#ffdcb0', r: 1.5, k: 0.6, haze: 0 },
+      // the strip lights between the ribs, on the wall round them
+      ...[-4, -3, -2, 1, 5].map((i): Lamp => ({ p: [i * 3.6 + 1.8, 4.5 + (i & 1) * 0.6, WALL_Z + 1.1], c: '#dcebff', r: 1.7, k: 0.9, size: 0.6, haze: 0 })),
       { p: [-10.75, 4.7, -4.2], c: '#fff', r: 4.4, k: 1.2, b: true }, { p: [10.75, 4.7, -4.2], c: '#fff', r: 4.4, k: 1.2, b: true }, { p: [DOOR_X, 6.6, -15.6], c: '#fff', r: 3.6, k: 0.9, b: true }, { p: [-3.5, 6.4, -13], c: '#fff', r: 3.6, k: 0.7, b: true },
     ];
-    const bake: Bake = { place, amb: 0.014, dir: this.look.keyDir, key: '#fff2de', keyK: 0.0, lamps, haze: 0.1 };
+    const bake: Bake = { place, amb: 0.022, dir: this.look.keyDir, key: '#fff2de', keyK: 0.0, lamps, haze: 0.1 };
     const k = new SetKit(bin, u, this.low), conc = P('#4a4845', 'concrete'), steel = P('#5f6669', 'steel'), dark = P('#2a2e31', 'steel'), warn = { ...P('#b88a24', 'steel'), rough: 0.55 }, galv = { ...P('#8a9094', 'metal'), rough: 0.45 }, black = P('#151617', 'rubber'), q = rng(14);
 
     // ---- the shell: a wall of ribs and machines, with a doorway on the right
@@ -114,6 +118,7 @@ export class Reactor extends Base {
     for (const [x, z, t] of [[-2.9, -6.45, 0.25], [2.9, -6.65, -0.25]] as const) k.at(x, 0, z, 0, t, 0, () => { k.box(dark, 0, 1.62, -0.05, 1.05, 0.68, 0.08); k.bar(galv, [0, 0, -0.08], [0, 1.7, -0.08], 0.03, 8); k.box(dark, 0, 0, -0.08, 0.5, 0.04, 0.4); });
     for (const s of [-1, 1]) k.box(dark, s * 13.6, 1.44, -6.4, 1.6, 0.95, 0.08);
     k.box(dark, -6.2, 4.62, -13.48, 2.7, 0.58, 0.1);
+    for (const [x, z] of FLOODS) k.at(x, 0, z, -0.45, 0, 0, () => { k.box(dark, 0, 0.36, 0, 0.42, 0.28, 0.12); k.box(P('#ffe6c4', 'plain', 3), 0, 0.39, -0.066, 0.36, 0.22, 0.01); for (const e of [-0.24, 0.24]) k.bar(galv, [e, 0.0, 0.2], [e, 0.52, 0], 0.014, 5); k.cable(black, [0, 0.4, 0.07], [Math.sign(x) * 1.4, 0.02, 0.5], 0.1, 0.012); });
     this.put(k.build(bake));
 
     // ---- everything that moves
@@ -199,7 +204,7 @@ export class Reactor extends Base {
       g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(0,0,0,${r() * 0.7})`; g.fillRect(r() * W, r() * H, 1 + r() * 16, 1 + r() * 4); } g.globalCompositeOperation = 'source-over';
       for (let i = 0; i < 18; i++) { const x = r() * W, y = r() * H, R = 14 + r() * 60, gr = g.createRadialGradient(x, y, 0, x, y, R); gr.addColorStop(0, 'rgba(6,6,7,.7)'); gr.addColorStop(1, 'rgba(6,6,7,0)'); g.fillStyle = gr; g.fillRect(x - R, y - R, 2 * R, 2 * R); }
     }, false);
-    this.ground({ surf: 'metal_plate', size: 1.4, tint: '#5c5f61', rough: 0.72, sheen: 0.6, wet: 0.2, puddles: 0.45, metal: 0.75, joints: [2.4, 1.6, 0.008, 0.75], print: { map: marks, w: 19, d: 9, x: 0, z: -1.2, rough: 1 }, zFar: WALL_Z, mirrors: [
+    this.ground({ litter: { seed: 53, n: 520, clump: 0.3, edges: 0.2, area: [-12, 12, -5.6, 3.0], rows: [2.4, 1.6], bits: [{ surf: 'metal_plate', tint: '#8d9193', size: [0.014, 0.019], flat: 0.55, share: 1 }] }, surf: 'metal_plate', size: 1.4, tint: '#5c5f61', rough: 0.72, sheen: 0.6, wet: 0.2, puddles: 0.45, metal: 0.75, joints: [2.4, 1.6, 0.008, 0.75], print: { map: marks, w: 19, d: 9, x: 0, z: -1.2, rough: 1 }, zFar: WALL_Z, mirrors: [
       { p: [0, 3.6, -9], c: '#5ab0ff', r: 1.5, k: 1.1 }, { p: [0, 6.3, -3.6], c: '#fff0d8', r: 0.14, k: 160 }, { p: [-6.2, 6.3, -3.6], c: '#fff0d8', r: 0.14, k: 160 }, { p: [6.2, 6.3, -3.6], c: '#fff0d8', r: 0.14, k: 160 }, { p: [-10.7, 4.7, -4.4], c: '#ffffff', r: 0.3, k: 5, b: 1 },
     ] }, bake);
     this.drift({ n: 70, c: '#dfe8f0', k: 0.4, box: [-9, 0, -6, 9, 6, 2.5], v: [0.08, 0.12, 0], swirl: 0.2, size: 0.016 });
@@ -281,6 +286,7 @@ export class Reactor extends Base {
   bump(side: number, y: number, f: ArenaFrame) { super.bump(side, y, f); this.arcs[side < 0 ? 0 : 1].t = 0.5; f.glow.emit(GLASS, side * (WALL - 0.1), Math.max(1, y), -0.5, this.low ? 6 : 16, this.arc, side < 0 ? 0.6 : 2.5); }
   play(i: number) { if (i === 0) { this.door.to = 1; this.door.t = 8; } else if (i === 1) this.roof.t = 0; else if (i === 2) { this.crane.x = -6; this.crane.to = 6; } else if (i === 3) for (const h of this.hands) { h.weld = 1; h.t = 2; } }
 }
+const FLOODS: [number, number][] = [[-1.9, -6.0], [1.7, -6.1]];
 const LAMPS = [-6.2, 0, 6.2], V = new THREE.Vector3(), HAZE = C('#dce6f0');
 
 /** Monitors: a trace, a dial, a row of bars. They turn amber, then to a red warning. */

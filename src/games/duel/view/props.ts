@@ -152,9 +152,61 @@ const SKINS: Record<PropSkin, { mid: number; build: (k: Kit) => void }> = {
     // and a row of small lamps along it
     for (let i = 0; i < 9; i++) k.cyl(hot, -0.88 + i * 0.22, 0.045, 0.335, 0.022, 0.022, 0.02, 8, UP);
   } },
+  // ---- the Night Line
+  strapbox: { mid: 0.38, build: (k) => {
+    // A small crate of ply on two runners, steel corners, two ratchet straps round it.
+    const ply: Paint = { c: '#8a6d48', shine: 0.2 }, batten: Paint = { c: '#6d5437', shine: 0.15 }, steel: Paint = { c: '#6c7277', shine: 0.88 }, strap: Paint = { c: '#b4641a', shine: 0.3 }, ink: Paint = { c: '#231d17', shine: 0.1 };
+    k.box(ply, 0, 0.4, 0, 0.78, 0.6, 0.56); for (const x of [-0.27, 0.27]) k.box(batten, x, 0.05, 0, 0.12, 0.1, 0.56);
+    for (const y of [0.13, 0.67]) for (const z of [-0.29, 0.29]) k.box(batten, 0, y, z, 0.8, 0.07, 0.025);
+    for (const x of [-0.378, 0.378]) for (const z of [-0.268, 0.268]) for (const y of [0.135, 0.668]) k.box(steel, x, y, z, 0.036, 0.075, 0.036);
+    for (const x of [-0.17, 0.17]) { k.box(strap, x, 0.708, 0, 0.055, 0.008, 0.62); for (const z of [-0.306, 0.306]) k.box(strap, x, 0.4, z, 0.055, 0.62, 0.006); k.box(steel, x, 0.5, 0.32, 0.075, 0.12, 0.03); k.box(steel, x, 0.55, 0.345, 0.05, 0.05, 0.02); }
+    for (const x of [-0.045, 0.045]) { k.box(ink, x, 0.37, 0.282, 0.014, 0.13, 0.004); k.box(ink, x - 0.018, 0.425, 0.282, 0.014, 0.05, 0.004, 0, 0, -0.7); k.box(ink, x + 0.018, 0.425, 0.282, 0.014, 0.05, 0.004, 0, 0, 0.7); } k.box(ink, 0, 0.28, 0.282, 0.16, 0.014, 0.004);
+  } },
+  fuelcan: { mid: 0.48, build: (k) => {
+    // A pressure bottle for the train's heaters, in a cage with skids: it slides.
+    const green: Paint = { c: '#3f5a48', shine: 0.6 }, white: Paint = { c: '#b9b6aa', shine: 0.4 }, red: Paint = { c: '#8e2a1c', shine: 0.5 }, steel: Paint = { c: '#6c7277', shine: 0.88 }, dark: Paint = { c: '#1d1f21', shine: 0.4 };
+    k.cyl(green, 0, 0.44, 0, 0.25, 0.25, 0.6, 26); k.add(new THREE.SphereGeometry(0.25, 24, 8, 0, 6.2832, 0, Math.PI / 2).scale(1, 0.5, 1), green, 0, 0.74, 0); k.cyl(dark, 0, 0.11, 0, 0.2, 0.25, 0.08, 24);
+    k.cyl(white, 0, 0.5, 0, 0.2535, 0.2535, 0.15, 26); k.cyl(red, 0, 0.4, 0, 0.2535, 0.2535, 0.035, 26); k.cyl(red, 0, 0.6, 0, 0.2535, 0.2535, 0.035, 26);
+    for (const a of [0.78, 2.36, 3.93, 5.5]) k.bar(steel, [Math.sin(a) * 0.32, 0.06, Math.cos(a) * 0.32], [Math.sin(a) * 0.32, 0.9, Math.cos(a) * 0.32], 0.016);
+    for (const y of [0.2, 0.9]) k.ring(steel, 0, y, 0, 0.32, 0.016, UP, 28); for (const x of [-0.23, 0.23]) k.box(steel, x, 0.03, 0, 0.07, 0.05, 0.72);
+    k.cyl(steel, 0, 0.9, 0, 0.045, 0.035, 0.1, 10); k.ring(red, 0, 0.96, 0, 0.065, 0.012, UP, 14); k.cyl({ c: '#ff8a20', glow: 0.8, heat: 1 }, 0.09, 0.89, 0.03, 0.02, 0.02, 0.04, 8);
+  } },
+  livewire: { mid: 0.1, build: (k) => {
+    // An earthed plate let into the roof, right under the wire; striped ends, copper rails that glow when it strikes.
+    const plate: Paint = { c: '#43484b', shine: 0.88 }, copper: Paint = { c: '#a8643a', shine: 0.95 }, brown: Paint = { c: '#5c3426', shine: 0.8 }, live: Paint = { c: '#9fdcff', glow: 0.2, heat: 1 };
+    k.box(plate, 0, 0.015, 0, 2, 0.03, 0.9); for (let i = 0; i < 6; i++) for (const s of [-1, 1]) k.box({ c: i % 2 ? '#c79a2c' : '#17171a', shine: 0.3 }, s * 0.95, 0.034, -0.375 + i * 0.15, 0.09, 0.012, 0.15);
+    for (const z of [-0.26, 0, 0.26]) k.box(z ? copper : live, 0, 0.042, z, 1.7, 0.024, 0.05); for (const x of [-0.7, 0, 0.7]) k.box(copper, x, 0.036, 0, 0.05, 0.02, 0.6);
+    for (const s of [-1, 1]) { for (let i = 0; i < 3; i++) k.cyl(brown, s * 0.84, 0.08 + i * 0.09, -0.58, 0.1, 0.06, 0.06, 14); k.cyl(plate, s * 0.84, 0.2, -0.58, 0.035, 0.035, 0.4, 8); k.cyl(live, s * 0.84, 0.42, -0.58, 0.05, 0.05, 0.05, 12); }
+    k.bar(copper, [-0.84, 0.4, -0.58], [0.84, 0.4, -0.58], 0.014);
+  } },
+  // ---- Greywater Docks
+  lifering: { mid: 0.41, build: (k) => { // off its post, leaning on a coil of its own line
+    const red: Paint = { c: '#b8431f', shine: 0.35 }, white: Paint = { c: '#c4c0b2', shine: 0.35 }, rope: Paint = { c: '#8d8468', shine: 0.1 }, t = -0.2;
+    k.add(new THREE.TorusGeometry(0.3, 0.1, 12, 36), red, 0, 0.41, 0, t);
+    for (let i = 0; i < 4; i++) { const g = new THREE.TorusGeometry(0.3, 0.104, 12, 8, 0.42); g.rotateZ(i * UP + 0.785 - 0.21); k.add(g, white, 0, 0.41, 0, t); }
+    for (let i = 0; i < 4; i++) { const g = new THREE.TorusGeometry(0.29, 0.011, 5, 10, 1.1); g.rotateZ(i * UP - 0.55); g.scale(1.42, 1.42, 1); k.add(g, rope, 0, 0.41, 0.01, t); }
+    for (let i = 0; i < 5; i++) k.ring(rope, 0.02 * (i % 2), 0.02 + i * 0.03, -0.16, 0.2 - (i % 2) * 0.03, 0.017, UP, 20, 5);
+  } },
+  gasbottle: { mid: 0.56, build: (k) => { // a tall steel bottle with a collar round the valve, on a sledge
+    const paint: Paint = { c: '#8e3a22', shine: 0.6 }, grey: Paint = { c: '#6b7074', shine: 0.88 }, dark: Paint = { c: '#222426', shine: 0.4 }, brass: Paint = { c: '#a98842', shine: 0.92 };
+    const p: THREE.Vector2[] = [[0.0, 0.05], [0.19, 0.05], [0.225, 0.1], [0.225, 0.78], [0.205, 0.87], [0.14, 0.94], [0.07, 0.97], [0.0, 0.97]].map(([x, y]) => new THREE.Vector2(x, y));
+    k.add(new THREE.LatheGeometry(p, 26), paint); k.cyl({ c: '#b9b6aa', shine: 0.4 }, 0, 0.52, 0, 0.228, 0.228, 0.2, 26);
+    for (const y of [0.24, 0.72]) k.ring(dark, 0, y, 0, 0.228, 0.014, UP, 26);
+    const s = new THREE.Shape(); s.moveTo(0, 0.085); s.lineTo(0.085, 0); s.lineTo(0, -0.085); s.lineTo(-0.085, 0); s.lineTo(0, 0.085); for (const a of [0, 2.1, 4.2]) { const g = new THREE.ShapeGeometry(s); g.translate(0, 0.52, 0.231); g.rotateY(a); k.add(g, { c: '#a8201a', shine: 0.3 }); }
+    k.cyl(brass, 0, 1.02, 0, 0.04, 0.035, 0.1, 10); k.cyl(brass, 0.06, 1.02, 0, 0.022, 0.022, 0.08, 8, 0, 0, UP); k.cyl({ c: '#ff8a20', glow: 0.7, heat: 1 }, 0, 1.085, 0, 0.055, 0.055, 0.025, 12);
+    k.ring(grey, 0, 1.13, 0, 0.13, 0.014, UP, 20); for (let i = 0; i < 3; i++) { const a = i * 2.094 + 0.5; k.bar(grey, [Math.cos(a) * 0.13, 0.93, Math.sin(a) * 0.13], [Math.cos(a) * 0.13, 1.13, Math.sin(a) * 0.13], 0.012); }
+    for (const z of [-0.15, 0.15]) k.box(grey, 0, 0.025, z, 0.62, 0.035, 0.05); for (const x of [-0.24, 0.24]) k.box(grey, x, 0.05, 0, 0.04, 0.03, 0.34);
+  } },
+  breaker: { mid: 0.08, build: (k) => { // a scupper across the quay: a drain with a grating, a worn kerb and a warning lamp behind it
+    const iron: Paint = { c: '#54595b', shine: 0.88 }, dark: Paint = { c: '#141617', shine: 0.5 }, yellow: Paint = { c: '#b08a2a', shine: 0.3 }, live: Paint = { c: '#ff9a38', glow: 0.25, heat: 1 };
+    k.box(dark, 0, 0.012, 0.05, 1.96, 0.012, 0.62); for (const z of [-0.29, 0.39]) k.box(iron, 0, 0.022, z, 2, 0.044, 0.06); for (const x of [-0.98, 0.98]) k.box(iron, x, 0.022, 0.05, 0.05, 0.044, 0.7);
+    for (let i = 0; i < 22; i++) k.box(iron, -0.9 + i * 0.0857, 0.03, 0.05, 0.022, 0.026, 0.62); for (const z of [-0.05, 0.16]) k.box(iron, 0, 0.03, z, 1.94, 0.02, 0.02);
+    for (let i = 0; i < 10; i++) k.box(i % 2 ? yellow : dark, -0.9 + i * 0.2, 0.024, 0.45, 0.2, 0.048, 0.05);
+    for (const s of [-1, 1]) { k.cyl(yellow, s * 0.86, 0.36, -0.62, 0.05, 0.05, 0.72, 10); k.cyl(dark, s * 0.86, 0.74, -0.62, 0.065, 0.065, 0.05, 12); k.cyl(live, s * 0.86, 0.81, -0.62, 0.052, 0.045, 0.1, 12); }
+  } },
 };
 
-const BY_STAGE: PropSkin[][] = [['dish', 'steamvent'], ['barrel', 'cardoor'], ['canister', 'coil'], ['speaker', 'sparkjet']];
+const BY_STAGE: PropSkin[][] = [['dish', 'steamvent'], ['barrel', 'cardoor'], ['canister', 'coil'], ['speaker', 'sparkjet'], ['fuelcan', 'strapbox', 'livewire'], ['gasbottle', 'lifering', 'breaker']];
 
 /** All objects of one skin: the bodies, and the outline round those within reach. */
 class Body {
@@ -229,7 +281,7 @@ class Body {
 // ---------------------------------------------------------------- signs
 
 /** What a sign shows. Flat ones lie on the floor. */
-export const SIGN = { zone: 0, curtain: 1, steam: 2, sparks: 3, field: 4, ring: 5, alert: 6 } as const;
+export const SIGN = { zone: 0, curtain: 1, steam: 2, sparks: 3, field: 4, ring: 5, alert: 6, wave: 7 } as const;
 const N = 12;
 
 /** Danger zones, countdowns and the columns that rise from hazards: quads painted by one shader, one draw call. */
@@ -284,6 +336,11 @@ export class Signs {
           } else if (mode < 5.5) { // how far a blast will reach
             float r = length(vQ), an = atan(vQ.y, vQ.x) / 6.2832, rim = smoothstep(0.06, 0.02, abs(r - 0.94)) * step(0.35, fract(an * 14.0 + uTime * 0.6)), shut = smoothstep(0.035, 0.01, abs(r - (1.0 - u) * 0.94));
             c = warn * beat; a = rim * 1.2 + shut + step(r, 0.94) * (0.1 + 0.2 * step(1.0 - u, r)); cover = 0.45;
+          } else if (mode > 6.5) { // a sea that has come over the wall: rises fast, curls, falls to pieces, u = how far it has got
+            float up = smoothstep(0.0, 0.22, u) * (1.0 - 0.75 * smoothstep(0.45, 1.0, u)), t = uTime, n = texture2D(uNoise, vec2(m.x * 0.16 + 0.2, y * vS.y * 0.09 - t * 0.35 * (1.0 - u)), 3.0).r, n2 = texture2D(uNoise, vec2(m.x * 0.42 + n * 0.12, y * vS.y * 0.2 + t * 0.7 * (u - 0.35)), 2.5).r, n3 = texture2D(uNoise, vec2(m.x * 1.1, y * vS.y * 0.6 + t * 1.3 * (u - 0.35)), 1.5).r;
+            float side = 1.0 - pow(abs(vQ.x), 3.0), top = up * (0.62 + 0.38 * side) + (n - 0.5) * 0.7 * up + (n2 - 0.5) * 0.3 * up, e = (top - y) / max(0.05, up), body = smoothstep(0.0, 0.14, e) * smoothstep(1.0, 0.72, abs(vQ.x) + (n2 - 0.5) * 0.55 + 0.12 * y);
+            float froth = clamp(smoothstep(0.42, 0.62, n2 * 0.6 + n3 * 0.4 + 0.22 * smoothstep(0.5, 0.0, e) + 0.12 * u), 0.0, 1.0), thin = 1.0 - smoothstep(0.55, 1.0, u);
+            c = mix(vec3(0.028, 0.045, 0.047), vec3(0.36, 0.40, 0.41), froth) * (0.55 + 0.75 * n3) * (0.7 + 0.5 * y / max(0.2, up)); a = body * (0.5 + 0.5 * froth) * (0.25 + 0.75 * thin) * mix(1.0, smoothstep(0.35, 0.6, n3), 0.35 + 0.5 * u); cover = 0.95;
           } else { // a warning triangle
             vec2 p = vec2(vQ.x, vQ.y * 1.0 + 0.12); float d = tri(p, 1.25) - 0.06, ink = min(box(p - vec2(0.0, 0.17), vec2(0.075, 0.24)), length(p - vec2(0.0, -0.28)) - 0.1);
             float in1 = smoothstep(0.02, -0.02, d); c = mix(warn * 1.25, vec3(0.05, 0.02, 0.02), max(smoothstep(0.02, -0.02, ink), smoothstep(-0.13, -0.09, d) * smoothstep(-0.04, -0.08, d))); a = in1; cover = 1.0; c *= 0.8 + 0.4 * beat;
@@ -328,7 +385,7 @@ export class PropsView {
   constructor(private bin: Bin, private u: StageUniforms, private look: ArenaLook, private fx: Fx, private carry: CarryFn, stage: number) {
     this.signs = new Signs(bin, u); this.group.add(this.signs.mesh);
     this.steam = new THREE.Color(look.sky).lerp(new THREE.Color('#ffffff'), 0.72);
-    for (const s of BY_STAGE[((stage % 4) + 4) % 4]) this.body(s);
+    for (const s of BY_STAGE[((stage % BY_STAGE.length) + BY_STAGE.length) % BY_STAGE.length]) this.body(s);
     for (let i = 0; i < 10; i++) this.slots.push({ id: -1, seen: false, skin: 'dish', state: 'broken', x: 0, y: 0, z: 0, rot: 0, turn: 0, near: 0, pop: 0, since: 0, vx: 0 });
   }
 
@@ -424,7 +481,8 @@ export class PropsView {
       this.fx.hazardWarn(p.skin, x, R, u, dt);
     } else if (on) {
       const up = Math.min(1, (p.ticks + 1) / 7);
-      if (p.skin === 'steamvent') { g.put(SIGN.steam, x, 0.05, -0.3, R * 1.18, 4.4, up, 0.95, this.steam); g.put(SIGN.steam, x + 0.1, 0.05, 0.4, R * 0.95, 3.5, up, 0.42, this.steam); }
+      if (p.skin === 'breaker') { const w = Math.min(1, p.ticks / PROP_TIMES.active); g.put(SIGN.wave, x, 0, -0.75, R * 1.55, 3.9, Math.max(0.02, w * 1.05), 1, this.steam); g.put(SIGN.wave, x + 0.15, 0, 0.45, R * 1.3, 2.3, Math.max(0, w * 1.15 - 0.15), 0.8, this.steam); }
+      else if (p.skin === 'steamvent') { g.put(SIGN.steam, x, 0.05, -0.3, R * 1.18, 4.4, up, 0.95, this.steam); g.put(SIGN.steam, x + 0.1, 0.05, 0.4, R * 0.95, 3.5, up, 0.42, this.steam); }
       else if (p.skin === 'sparkjet') { g.put(SIGN.sparks, x, 0.08, 0.1, R * 1.25, 4.2, up, 1, this.sparks); }
       else g.put(SIGN.field, x, 0.02, 0.15, R * 1.1, 2.4, up, 1, this.live);
       this.fx.hazardOn(p.skin, x, R, dt);

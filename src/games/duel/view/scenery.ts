@@ -9,6 +9,8 @@
 import * as THREE from 'three';
 import type { RenderCore } from '../../../platform/render/renderCore';
 import type { Bin } from './bin';
+import { FRONT } from './paintings';
+import { frontPixels } from './realkit';
 import { rng } from './sprites';
 import { CROWN, TAIL, nearFirst, tex, type StageUniforms } from './stagekit';
 
@@ -24,83 +26,13 @@ const CELLS = 8;
 
 /** Painted once per stage, however many cities it has. */
 const painted = new WeakMap<Bin, THREE.DataArrayTexture>();
-let fronts: Uint8Array<ArrayBuffer> | null = null;
-const FRONT = 512;
-/** The fronts of all buildings. Painted once and kept, like `paintSurface`. */
-export function paintFronts() { return (fronts ??= frontPictures()); }
 function facades(bin: Bin): THREE.DataArrayTexture {
   const had = painted.get(bin); if (had) return had;
-  const t = bin.add(new THREE.DataArrayTexture(paintFronts(), FRONT, FRONT, 6));
+  const t = bin.add(new THREE.DataArrayTexture(frontPixels(), FRONT, FRONT, 6));
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
   painted.set(bin, t);
   return t;
 }
-/** One layer per facing, 8 × 8 windows each. Red = the wall's shade, green = what a lit window shows, blue = glass. */
-function frontPictures(): Uint8Array<ArrayBuffer> {
-  const S = FRONT, q = S / CELLS, data = new Uint8Array(S * S * 4 * 6), r = rng(91);
-  const c = document.createElement('canvas'); c.width = c.height = S;
-  const g = c.getContext('2d', { willReadFrequently: true })!;
-  const rgb = (a: number, b: number, d: number) => `rgb(${a | 0},${b | 0},${d | 0})`;
-  /** A window: dark glass, and in green what is seen when the light is on. */
-  const pane = (x: number, y: number, w: number, h: number, cols: number, rows: number) => {
-    const gr = g.createLinearGradient(0, y, 0, y + h); gr.addColorStop(0, rgb(26, 255, 255)); gr.addColorStop(1, rgb(20, 150, 170)); g.fillStyle = gr; g.fillRect(x, y, w, h);
-    const k = r();
-    if (k < 0.28) { g.fillStyle = rgb(60, 70, 60); g.fillRect(x, y, w, h * (0.25 + r() * 0.5)); } // blind
-    else if (k < 0.55) { g.fillStyle = rgb(80, 105, 40); g.fillRect(x, y, w * (0.16 + r() * 0.14), h); g.fillRect(x + w * (0.72 + r() * 0.1), y, w * 0.3, h); } // curtains
-    else if (k < 0.66) { g.fillStyle = rgb(20, 40, 120); const px = x + w * (0.3 + r() * 0.4); g.beginPath(); g.arc(px, y + h * 0.5, w * 0.1, 0, 7); g.fill(); g.fillRect(px - w * 0.15, y + h * 0.6, w * 0.3, h * 0.4); } // somebody
-    else if (k < 0.8) { g.fillStyle = rgb(30, 60, 120); g.fillRect(x + w * 0.1, y + h * 0.7, w * 0.5, h * 0.3); }
-    g.fillStyle = rgb(70, 0, 0);
-    for (let i = 1; i < cols; i++) g.fillRect(x + (i / cols) * w - 1, y, 2, h);
-    for (let i = 1; i < rows; i++) g.fillRect(x, y + (i / rows) * h - 1, w, 2);
-  };
-  const grime = (n: number, a: number) => { for (let i = 0; i < n; i++) { const x = r() * S, y = r() * S, h = 20 + r() * 90; const gr = g.createLinearGradient(0, y, 0, y + h); gr.addColorStop(0, `rgba(20,0,0,${a})`); gr.addColorStop(1, 'rgba(20,0,0,0)'); g.fillStyle = gr; g.fillRect(x, y, 3 + r() * 14, h); } };
-  const grid = (fn: (x: number, y: number, i: number, j: number) => void) => { for (let j = 0; j < CELLS; j++) for (let i = 0; i < CELLS; i++) fn(i * q, j * q, i, j); };
-  const layers: (() => void)[] = [
-    () => { // brick: courses, sash windows with a lintel and a sill, a few air conditioners
-      g.fillStyle = rgb(120, 0, 0); g.fillRect(0, 0, S, S);
-      for (let y = 0; y < 64; y++) for (let x = -1; x < 32; x++) { g.fillStyle = rgb(88 + r() * 70, 0, 0); g.fillRect(x * 16 + (y % 2) * 8 + 1, y * 8 + 1, 14, 6); }
-      grime(40, 0.35);
-      grid((x, y) => { g.fillStyle = rgb(170, 0, 0); g.fillRect(x + 13, y + 8, 38, 6); g.fillStyle = rgb(190, 0, 0); g.fillRect(x + 11, y + 52, 42, 5); g.fillStyle = rgb(60, 0, 0); g.fillRect(x + 11, y + 57, 42, 3); g.fillStyle = rgb(150, 0, 0); g.fillRect(x + 14, y + 14, 36, 38); pane(x + 17, y + 16, 30, 35, 2, 2); if (r() < 0.14) { g.fillStyle = rgb(150, 0, 0); g.fillRect(x + 22, y + 40, 20, 13); g.fillStyle = rgb(50, 0, 0); for (let k = 0; k < 4; k++) g.fillRect(x + 24, y + 42 + k * 3, 16, 1); } });
-    },
-    () => { // glass wall: thin frames, dark bands between floors
-      g.fillStyle = rgb(50, 0, 40); g.fillRect(0, 0, S, S);
-      grid((x, y) => { pane(x + 2, y + 3, q - 4, q - 17, 2, 1); g.fillStyle = rgb(62, 0, 150); g.fillRect(x + 2, y + q - 13, q - 4, 11); g.fillStyle = rgb(130, 0, 0); g.fillRect(x, y, 2, q); g.fillStyle = rgb(110, 0, 0); g.fillRect(x, y + q - 14, q, 2); });
-    },
-    () => { // concrete: long window bands, panel joints, water stains
-      g.fillStyle = rgb(130, 0, 0); g.fillRect(0, 0, S, S);
-      for (let i = 0; i < 6000; i++) { g.fillStyle = rgb(100 + r() * 60, 0, 0); g.fillRect(r() * S, r() * S, 2, 2); }
-      grid((x, y, i) => { pane(x + (i % 4 ? 0 : 9), y + 14, q - (i % 4 ? 0 : 9), 27, 1, 1); g.fillStyle = rgb(80, 0, 0); g.fillRect(x, y + 41, q, 3); g.fillStyle = rgb(160, 0, 0); g.fillRect(x, y + 11, q, 3); g.fillStyle = rgb(75, 0, 0); g.fillRect(x, y + 60, q, 2); if (!(i % 4)) g.fillRect(x, y, 2, q); });
-      grime(60, 0.45);
-    },
-    () => { // tall pilasters, narrow windows in pairs, an ornament now and then
-      g.fillStyle = rgb(105, 0, 0); g.fillRect(0, 0, S, S);
-      grid((x, y, _i, j) => { pane(x + 14, y + 6, 15, 44, 1, 3); pane(x + 35, y + 6, 15, 44, 1, 3); g.fillStyle = rgb(70, 0, 0); g.fillRect(x + 12, y + 50, 40, 12); g.fillStyle = rgb(150, 0, 0); g.beginPath(); g.moveTo(x + 18, y + 60); g.lineTo(x + 32, y + 52); g.lineTo(x + 46, y + 60); g.fill(); if (j === 7) { g.fillStyle = rgb(180, 0, 0); g.fillRect(x, y + 52, q, 5); } const gr = g.createLinearGradient(x - 9, 0, x + 9, 0); gr.addColorStop(0, rgb(70, 0, 0)); gr.addColorStop(0.35, rgb(205, 0, 0)); gr.addColorStop(1, rgb(95, 0, 0)); g.fillStyle = gr; g.fillRect(x, y, 9, q); g.fillStyle = rgb(120, 0, 0); g.fillRect(x + q - 5, y, 5, q); });
-      grime(24, 0.3);
-    },
-    () => { // plain metal and roofing
-      g.fillStyle = rgb(128, 0, 0); g.fillRect(0, 0, S, S);
-      for (let i = 0; i < 16; i++) { g.fillStyle = rgb(95 + r() * 50, 0, 0); g.fillRect(i * 32, 0, 30, S); g.fillStyle = rgb(170, 0, 0); g.fillRect(i * 32, 0, 2, S); }
-      grime(60, 0.4);
-    },
-    () => { // signs: made-up signs of no alphabet, one per cell
-      g.fillStyle = '#000'; g.fillRect(0, 0, S, S); g.lineCap = 'round'; g.lineJoin = 'round';
-      grid((x, y) => {
-        g.save(); g.translate(x + q / 2, y + q / 2); g.strokeStyle = rgb(0, 255, 0); g.fillStyle = rgb(0, 255, 0); g.lineWidth = 6;
-        const k = Math.floor(r() * 6), n = 3 + Math.floor(r() * 3);
-        if (k === 0) { g.beginPath(); for (let i = 0; i <= n; i++) g.lineTo(Math.cos((i / n) * 6.283 - 1.57) * 20, Math.sin((i / n) * 6.283 - 1.57) * 20); g.stroke(); g.beginPath(); g.arc(0, 0, 6, 0, 7); g.fill(); }
-        else if (k === 1) for (let i = 0; i < 3; i++) { g.beginPath(); g.moveTo(-20, -16 + i * 14); g.lineTo(-4, -8 + i * 14); g.lineTo(20, -16 + i * 14); g.stroke(); }
-        else if (k === 2) { g.beginPath(); g.arc(0, 0, 19, 0.6, 5.2); g.stroke(); g.beginPath(); g.moveTo(-4, 0); g.lineTo(22, 0); g.stroke(); }
-        else if (k === 3) for (let i = 0; i < 4; i++) g.fillRect(-20 + i * 11, 20 - (10 + r() * 28), 7, 30);
-        else if (k === 4) { g.beginPath(); g.moveTo(0, -22); g.quadraticCurveTo(26, 0, 0, 22); g.quadraticCurveTo(-26, 0, 0, -22); g.stroke(); g.beginPath(); g.moveTo(0, -10); g.lineTo(0, 10); g.stroke(); }
-        else { g.strokeRect(-18, -18, 36, 36); g.beginPath(); g.moveTo(-18, 18); g.lineTo(18, -18); g.stroke(); }
-        g.restore();
-      });
-    },
-  ];
-  layers.forEach((draw, l) => { g.globalAlpha = 1; draw(); const d = g.getImageData(0, 0, S, S).data; for (let y = 0; y < S; y++) data.set(d.subarray((S - 1 - y) * S * 4, (S - y) * S * 4), (l * S + y) * S * 4); });
-  return data;
-}
-
 export interface CityLook {
   /** Colours of lit windows. */
   windows: [string, string, string];
@@ -174,7 +106,10 @@ export class City {
     this.ruin = 0;
     const top = o.ruin ? 'none' : o.top ?? (['flat', 'spire', 'tank', 'mast', 'wedge', 'dome', 'flat', 'mast'] as const)[Math.floor(r() * 8)];
     this.colour(c, 1.35);
-    const Q = W * 0.4, zc = Z - D / 2;
+    // (what stands on a roof has a size of its own: on a broad house it must not grow into a tent)
+    const Q = Math.min(W * 0.4, top === 'mast' ? 5 : 2.6), zc = Z - D / 2;
+    // Broad roofs are never bare: a lift house, a few air handlers, a vent or two.
+    if (!o.ruin && W > 6) for (let i = 0; i < 4; i++) { const s = 0.7 + r() * 1.5; this.box(x + (r() - 0.5) * W * 0.8, y, Z - 0.6 - r() * D * 0.4, s * (1 + r()), s * (0.5 + r() * 0.6), s, FACE.plain, 0); }
     if (top === 'spire') { this.cone(x, y, zc, Q, Q * 0.35, Q * 1.4, 4); this.cone(x, y + Q * 1.4, zc, Q * 0.28, 0.02, Q * 3.2, 4); this.tips.push([x, y + Q * 4.6, zc]); }
     else if (top === 'tank') { const R = Math.min(W * 0.2, 2.2), X = x + W * 0.2; for (const s of [-1, 1]) this.box(X + s * R * 0.75, y, zc + R, R * 0.14, R, R * 0.14, FACE.plain, 0); this.cone(X, y + R, zc, R, R, R * 1.5, 9); this.cone(X, y + R * 2.5, zc, R * 1.1, 0.02, R * 0.7, 9); this.box(x - W * 0.2, y, zc + 1, W * 0.3, R, D * 0.3, FACE.plain, 0); }
     else if (top === 'mast') { const H = Q * (1.6 + r() * 1.6); this.box(x, y, zc + 0.5, W * 0.4, this.cell, D * 0.4, FACE.plain, 0); this.box(x, y, zc, W * 0.035, H, W * 0.035, FACE.plain, 0); for (let i = 1; i < 4; i++) this.box(x, y + H * (0.4 + i * 0.15), zc, W * (0.3 - i * 0.06), W * 0.02, 0.1, FACE.plain, 0); this.tips.push([x, y + H, zc]); }
@@ -217,7 +152,7 @@ export class City {
         varying vec2 vUv; varying vec3 vT, vR; varying vec4 vPar; varying float vF, vW;
         void main() {
           vUv = uv; vPar = par;
-          vec3 l = vec3(0.55) + uKeyC * max(0.0, normal.x * uKeyX + normal.z * 0.12 + normal.y * 0.3) + uStreet * exp(-max(0.0, position.y) / uStreetH) + uFlash * (3.0 + 5.0 * abs(normal.x));
+          vec3 l = vec3(0.85) + uKeyC * max(0.0, normal.x * uKeyX + normal.z * 0.12 + normal.y * 0.3) + uStreet * exp(-max(0.0, position.y) / uStreetH) + uFlash * (3.0 + 5.0 * abs(normal.x));
           vT = par.x > 4.5 ? tint : tint * l;
           vR = reflect(normalize(position - cameraPosition), normal);
           vF = 1.0 - exp(-max(0.0, -position.z - uFogK.x) * uFogK.y); vF *= 0.72 + 0.28 * exp(-max(0.0, position.y) * 0.05);
@@ -225,19 +160,23 @@ export class City {
           gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
         }`,
       fragmentShader: `precision highp sampler2DArray;
-        uniform sampler2DArray map; uniform vec3 uFog, uFlash, uW0, uW1, uW2, uM0, uM1; uniform vec4 uCrown; uniform float uTime, uDim, uLit, uHeat; ${ruins ? 'uniform sampler2D uNoise;' : ''}
+        uniform sampler2DArray map; uniform vec3 uFog, uFlash, uW0, uW1, uW2, uM0, uM1; uniform vec4 uCrown; uniform float uTime, uDim, uLit, uHeat; uniform sampler2D uNoise;
         varying vec2 vUv; varying vec3 vT, vR; varying vec4 vPar; varying float vF, vW;
         void main() {
           ${ruins ? 'float cut = 9.0; if (vPar.w < 3.0) { cut = vPar.w - texture2D(uNoise, vec2(vUv.x * 0.9 + vPar.y, vUv.y * 0.12)).b * 1.3 - 0.35 * step(0.5, fract(vUv.x * 4.0 + vPar.y)); if (cut < 0.0) discard; }' : ''}
           vec3 t = texture(map, vec3(vUv, floor(vPar.x + 0.5)), 1.1).rgb, c;
+          // Soot and rain have run down every front.
+          float run = smoothstep(0.34, 0.66, texture2D(uNoise, vec2(vUv.x * 1.3 + vPar.y * 0.37, vUv.y * 0.12 + vPar.y)).r);
           if (vPar.x > 4.5) { float s = step(0.12, fract(sin(floor(uTime * 9.0) + vPar.y) * 43.7) + 0.6 * step(0.0, sin(uTime * 0.7 + vPar.y))); c = vT * t.g * (0.25 + 0.75 * s) + vT * 0.03; }
           else {
             vec2 id = floor(vUv * 8.0); float h = fract(sin(dot(id + floor(vPar.y), vec2(12.9898, 78.233))) * 43758.5453), k = fract(h * 17.31);
             float on = step(h, uLit * vPar.z); on *= 1.0 - step(0.965, k) * step(0.0, sin(uTime * (3.0 + k * 40.0)) * sin(uTime * 1.7 + h * 90.0));
             on = max(on, step(k, vW * 0.6) * step(0.01, uCrown.r + uCrown.g + uCrown.b));
-            vec3 w = k < 0.5 ? uW0 : k < 0.8 ? uW1 : uW2; w *= 0.45 + 1.1 * fract(h * 7.7);
+            vec3 w = k < 0.5 ? uW0 : k < 0.8 ? uW1 : uW2; float dimmer = fract(h * 7.7); w *= 0.3 + 1.5 * dimmer * dimmer;
             vec3 sky = mix(uM0, uM1, clamp(vR.y * 2.2 + 0.25, 0.0, 1.0)) + uFlash;
-            c = vT * t.r * 2.0 + mix(sky * t.b * (0.35 + 0.65 * k), w * t.g * 1.25, on * step(0.02, t.g));
+            vec2 cq = fract(vUv * 8.0) - 0.5; // light from a window falls on the wall round it
+            vec2 lq = (cq - vec2((k - 0.5) * 0.5, 0.2)) * vec2(1.0, 1.3); w *= 0.4 + 1.0 * exp(-dot(lq, lq) * 9.0); // a lamp somewhere in the room, not a sheet of light
+            c = vT * t.r * (1.0 + 1.5 * run) + vT * w * on * exp(-dot(cq, cq) * 7.0) * 2.6 + mix(sky * t.b * (0.35 + 0.65 * k), w * t.g * 1.25, on * step(0.02, t.g));
           }
           ${ruins ? 'float em = smoothstep(0.55, 0.0, cut); c = mix(c, vec3(0.02, 0.012, 0.012), em * 0.8) + vec3(1.0, 0.3, 0.06) * smoothstep(0.22, 0.02, cut) * (0.04 + 0.3 * uHeat) * (0.6 + 0.4 * sin(uTime * 7.0 + vUv.x * 30.0));' : ''}
           c = mix(c, uFog + uFlash * 0.5, vF);
@@ -277,7 +216,7 @@ export function beacons(bin: Bin, u: StageUniforms, list: Beacon[]): Beacons {
         vC = col * k * mix(0.25, 1.0, uDim) + uCrown.rgb * crownWave(position) * 0.4;
       }`,
     fragmentShader: `varying vec3 vC;
-      void main() { vec2 q = gl_PointCoord - 0.5; float d = length(q) * 2.0; float a = max(0.0, 1.0 - d); a = a * a * a + 0.6 * smoothstep(0.16, 0.05, d); gl_FragColor = vec4(vC * a, 1.0);${TAIL}}`,
+      void main() { vec2 q = gl_PointCoord - 0.5; float d = length(q) * 2.0; float a = max(0.0, 1.0 - d); a = a * a * a * (0.35 + 0.65 * a * a) + 0.6 * smoothstep(0.16, 0.05, d); gl_FragColor = vec4(vC * a, 1.0);${TAIL}}`,
   })));
   m.frustumCulled = false; m.renderOrder = 4.5;
   return Object.assign(m, { flash, px }) as Beacons;
@@ -433,12 +372,19 @@ function people(bin: Bin): THREE.Texture {
         // Body.
         g.fillStyle = cloth; g.beginPath(); g.moveTo(-sh * 0.9, 2); g.lineTo(-sh, y + 26); g.quadraticCurveTo(-sh, y + 14, -9, y + 11); g.lineTo(9, y + 11); g.quadraticCurveTo(sh, y + 14, sh, y + 26); g.lineTo(sh * 0.9, 2); g.fill();
         g.fillStyle = 'rgba(0,0,0,.45)'; if (i % 4 === 1) { g.fillRect(-2, y + 14, 4, 80); g.beginPath(); g.moveTo(-9, y + 11); g.lineTo(0, y + 32); g.lineTo(9, y + 11); g.fill(); } if (i % 4 === 2) for (let k = 0; k < 4; k++) g.fillRect(-sh, y + 28 + k * 13, sh * 2, 5);
+        // What they wear: an open jacket over a shirt, a pale print, sleeves that stand off the body, hands in the lap.
+        if (i % 4 === 0) { g.fillStyle = 'rgba(0,0,0,.6)'; g.beginPath(); g.moveTo(-8, y + 11); g.lineTo(-3, 0); g.lineTo(5, 0); g.lineTo(8, y + 11); g.fill(); }
+        if (i % 4 === 3) { g.fillStyle = 'rgba(0,255,0,.55)'; g.fillRect(-sh * 0.45, y + 30, sh * 0.9, 11); g.fillRect(-sh * 0.3, y + 45, sh * 0.6, 5); }
+        g.strokeStyle = 'rgba(0,0,0,.5)'; g.lineWidth = 2.5; for (const s of [-1, 1]) { g.beginPath(); g.moveTo(s * (sh - 7), y + 26); g.lineTo(s * (sh - 9), y + 60); g.stroke(); }
+        if (p === 0) { g.fillStyle = skin; g.beginPath(); g.ellipse(-5, -8, 6, 4, 0.4, 0, 7); g.ellipse(6, -7, 6, 4, -0.4, 0, 7); g.fill(); }
         // Neck, head, hair.
-        const hy = y - 3, hx = (i % 3 - 1) * 2;
+        const hy = y - 3, hx = (i % 3 - 1) * 3;
         if (hair === 0 || hair === 5) { g.fillStyle = dark; g.beginPath(); g.ellipse(hx, hy + 6, 16, 22, 0, 0, 7); g.fill(); }
         g.fillStyle = '#0000a0'; g.fillRect(hx - 5, hy + 6, 10, 12);
         g.fillStyle = skin; g.beginPath(); g.ellipse(hx, hy, 11.5, 14, 0, 0, 7); g.fill();
-        g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(hx, hy + (p ? 6 : 5), 4, p ? 4 : 1.2, 0, 0, 7); g.fill(); g.fillRect(hx - 6, hy - 2, 4, 2); g.fillRect(hx + 2, hy - 2, 4, 2);
+        // a face, as far as one can tell from the ring: sockets under a brow, the shade of a nose, a mouth, shadow under the chin; some have beards or glasses
+        g.fillStyle = 'rgba(0,0,0,.62)'; g.beginPath(); g.ellipse(hx, hy + (p ? 7 : 6.5), 4.5, p ? 4 : 1.5, 0, 0, 7); g.fill(); g.fillRect(hx - 8, hy - 3, 6, 3.4); g.fillRect(hx + 2, hy - 3, 6, 3.4); g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(hx, hy - 1, 3, 5); g.beginPath(); g.ellipse(hx, hy + 14, 8, 4, 0, 0, 7); g.fill(); g.fillRect(hx + (i % 2 ? 5 : -12), hy - 8, 7, 20);
+        if (i === 1 || i === 5) { g.fillStyle = dark; g.beginPath(); g.arc(hx, hy + 5, 10, 0.1, Math.PI - 0.1); g.fill(); } if (i === 4) { g.fillStyle = 'rgba(0,0,0,.85)'; g.fillRect(hx - 9, hy - 4, 18, 5); }
         g.fillStyle = dark; g.beginPath(); if (hair !== 4) { g.arc(hx, hy - 3, 13, Math.PI * (hair % 2 ? 1.02 : 0.95), Math.PI * (hair % 2 ? 1.98 : 2.1)); g.fill(); } if (hair === 7) { g.beginPath(); g.arc(hx, hy - 19, 7, 0, 7); g.fill(); } if (hair === 1) for (let k = -2; k < 3; k++) { g.beginPath(); g.arc(hx + k * 5, hy - 13, 6, 0, 7); g.fill(); }
         if (hat) { g.fillStyle = '#00d000'; g.beginPath(); g.arc(hx, hy - 5, 13, Math.PI, 0); g.fill(); g.fillRect(hx - (i === 3 ? 20 : 13), hy - 7, i === 3 ? 30 : 26, 4); }
         if (scarf) { g.strokeStyle = '#00ff00'; g.lineWidth = 7; g.beginPath(); g.moveTo(-10, y + 14); g.quadraticCurveTo(0, y + 22, 10, y + 14); g.stroke(); if (p === 2) { g.lineWidth = 9; g.beginPath(); g.moveTo(-sh - 4, y - 30); g.quadraticCurveTo(0, y - 18, sh + 2, y - 30); g.stroke(); } }
@@ -457,7 +403,7 @@ export function crowd(core: RenderCore, bin: Bin, u: StageUniforms, stands: Stan
   const skins = ['#5a3420', '#8a5a3c', '#c08a62', '#e0b08c', '#6e4630', '#a87048'], cloths = ['#7a2430', '#28407a', '#c8a050', '#d8d0c8', '#2c2c38', '#3a6a5c', '#6a4a86', '#a85a2c', '#40404c', '#8a8a96'];
   for (const s of stands) for (let j = s.rows - 1; j >= 0; j--) for (let x = s.x0 + (j % 2) * s.step * 0.5; x < s.x1; x += s.step * (low ? 1.35 : 1)) {
     if (q() < 0.05) continue; // an empty seat
-    const X = x + (q() - 0.5) * s.step * 0.4, y = s.y + j * s.dy + (q() - 0.5) * 0.06, z = s.z - j * s.dz, S = s.size * (0.92 + q() * 0.2), b = pos.length / 3, v = Math.floor(q() * PEOPLE), flip = q() < 0.5, id = q(), lum = s.lum * (0.65 + q() * 0.7);
+    const X = x + (q() - 0.5) * s.step * 0.7, y = s.y + j * s.dy + (q() - 0.5) * 0.12, z = s.z - j * s.dz + (q() - 0.5) * 0.3, S = s.size * (0.84 + q() * 0.3), b = pos.length / 3, v = Math.floor(q() * PEOPLE), flip = q() < 0.5, id = q(), lum = s.lum * (0.65 + q() * 0.7);
     for (const [a, e] of [[0, 0], [1, 0], [1, 1], [0, 1]]) { pos.push(X + (a - 0.5) * S * 0.75, y + e * S, z); uv.push((v + ((a > 0) !== flip ? 0.985 : 0.015)) / PEOPLE, e); par.push(id, lum); }
     // Two of three wear a colour of their own; the others the colours of a side.
     const side = q() < 0.3 ? (X < 0 ? 1 : 2) : 0;
@@ -472,8 +418,8 @@ export function crowd(core: RenderCore, bin: Bin, u: StageUniforms, stands: Stan
     uniforms: { ...u, map: { value: people(bin) }, uMood: mood, uSide: colours },
     vertexShader: `${CROWN}
       attribute vec2 par; attribute vec4 cloth; attribute vec3 skin; uniform vec4 uMood; uniform vec3 uSide[2], uFlash; uniform float uTime, uHeat; uniform vec4 uFxPos[3]; uniform vec3 uFxCol[3], uLampB; uniform float uMain; uniform vec2 uFogK;
-      varying vec2 vUv; varying vec3 vCl, vSk, vL, vX, vB; varying float vF, vE;
-      void main() {
+      varying vec2 vUv; varying vec3 vCl, vSk, vL, vX, vB; varying float vF, vE, vX0;
+      void main() { vX0 = position.x + 0.01;
         float id = par.x, t = uTime * (2.6 + uMood.x * 3.0) + id * 40.0, d = (abs(position.x - uMood.z) + max(0.0, -position.z - 7.0) - uMood.w) / 2.5, wave = exp(-d * d);
         float act = uMood.x * 0.75 + 0.35 * step(0.55, sin(uTime * 0.23 + id * 31.0)) * uHeat * 0.6 + wave, up = max(uMood.y, wave * 0.7);
         float pose = act > 0.55 + id * 0.7 || up > 0.35 + id * 0.4 ? 2.0 : act > id * 0.9 + 0.08 ? 1.0 : 0.0;
@@ -483,29 +429,32 @@ export function crowd(core: RenderCore, bin: Bin, u: StageUniforms, stands: Stan
         vec3 l = vec3(0.0); for (int i = 0; i < 3; i++) { vec3 e = uFxPos[i].xyz - p; float r = uFxPos[i].w; l += uFxCol[i] * r * r / (dot(e, e) + r * r * 0.35); }
         // Spill from the ring on the first rows, the show's colour on all of them, darkness behind.
         float front = exp(-max(0.0, -position.z - 7.5) * 0.34);
-        vL = par.y * (vec3(0.13, 0.125, 0.12) * front * uMain + vec3(0.012, 0.014, 0.019) + uLampB * 0.16) + l * 0.35 + uFlash * 0.5;
-        vB = (vec3(0.20, 0.21, 0.24) * uMain + uLampB * 0.5 + uFlash * 0.6) * par.y;
+        vL = par.y * (vec3(0.62, 0.58, 0.52) * front * uMain + vec3(0.075, 0.085, 0.11) + uLampB * 0.25) + l * 0.35 + uFlash * 0.5;
+        vB = (vec3(0.42, 0.45, 0.54) * uMain + uLampB * 0.5 + uFlash * 0.6) * par.y;
         vX = uCrown.rgb * crownWave(position) * 0.55;
         vF = 1.0 - exp(-max(0.0, -p.z - uFogK.x) * uFogK.y);
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
       }`,
-    fragmentShader: `uniform sampler2D map; uniform vec3 uFog; uniform float uDim; varying vec2 vUv; varying vec3 vCl, vSk, vL, vX, vB; varying float vF, vE;
-      void main() { vec4 t = texture2D(map, vUv, 2.4); if (t.a < 0.5) discard;
-        // Seen against the lamps behind them: dark shapes with a line of light along the top.
-        float edge = 1.0 - texture2D(map, vUv + vec2(0.0035, 0.011), 1.8).a;
-        vec3 a = vCl * t.g + vSk * t.b + vec3(0.05, 0.035, 0.03) * t.r + 0.004; a = mix(vec3(dot(a, vec3(0.3, 0.5, 0.2))), a, 0.55); float top = 0.2 + 0.95 * smoothstep(0.2, 0.9, vE);
-        vec3 c = mix(a * vL * top + vB * edge * (0.25 + a) * smoothstep(0.35, 0.8, vE), uFog, vF); gl_FragColor = vec4(c * uDim + a * vX * top, 1.0);${TAIL}}`,
+    fragmentShader: `uniform sampler2D map; uniform vec3 uFog; uniform float uDim; varying vec2 vUv; varying vec3 vCl, vSk, vL, vX, vB; varying float vF, vE, vX0;
+      void main() { vec4 t = texture2D(map, vUv, 0.2); if (t.a < 0.5) discard;
+        // Round, not cut out: the blurred outline tells which way each part of them faces. Lit from the ring below and in front, with a line of light from the lamps behind along heads and shoulders.
+        float edge = 1.0 - texture2D(map, vUv + vec2(0.0022, 0.007), 1.0).a, side = texture2D(map, vUv + vec2(0.011, 0.0), 4.0).a - texture2D(map, vUv - vec2(0.011, 0.0), 4.0).a, over = 1.0 - texture2D(map, vUv + vec2(0.0, 0.02), 4.0).a;
+        float body = clamp(0.68 + side * 0.9 * sign(vX0) + 0.45 * over, 0.12, 1.4); // (more than that on top and every head looks bald)
+        vec3 a = vCl * t.g * 1.9 + vSk * t.b * 0.62 + vec3(0.05, 0.035, 0.03) * t.r + 0.004; a = mix(vec3(dot(a, vec3(0.3, 0.5, 0.2))), a, 0.72); float top = 0.2 + 0.95 * smoothstep(0.2, 0.9, vE);
+        vec3 c = mix(a * vL * top * body + vB * edge * (0.14 + a) * smoothstep(0.35, 0.8, vE), uFog, vF); gl_FragColor = vec4(c * uDim + a * vX * top, 1.0);${TAIL}}`,
   })));
   m.frustumCulled = false;
   return Object.assign(m, { mood, colours }) as Crowd;
 }
 
-/** The seven heroes' marks and the cracked crown, white on clear, four to a row. Cells: 0 left hero, 1 right hero, 2 crown. */
-export type Mark = 'peaks' | 'gust' | 'sun' | 'fold' | 'hex' | 'piston' | 'squall';
+/** The eight heroes' marks and the cracked crown, white on clear, four to a row. Cells: 0 left hero, 1 right hero, 2 crown. */
+export type Mark = 'peaks' | 'gust' | 'sun' | 'fold' | 'hex' | 'piston' | 'squall' | 'hook';
 export function drawMark(g: G2, m: Mark) {
   g.lineWidth = 0.16; g.lineJoin = 'miter'; g.lineCap = 'butt';
   const poly = (p: number[][], close = true) => { g.beginPath(); for (const [x, y] of p) g.lineTo(x, y); if (close) g.closePath(); };
   switch (m) {
+    // A rigging hook on the end of its line.
+    case 'hook': g.beginPath(); g.moveTo(0.08, -0.95); g.lineTo(0.08, -0.5); g.stroke(); g.beginPath(); g.arc(0.08, -0.36, 0.15, 0, 7); g.stroke(); g.lineWidth = 0.2; g.beginPath(); g.moveTo(0.08, -0.2); g.lineTo(0.08, 0.05); g.arc(-0.05, 0.4, 0.38, -1.2, 2.75); g.stroke(); poly([[-0.62, 0.62], [-0.52, 0.12], [-0.2, 0.42]]); g.fill(); break;
     case 'peaks': poly([[-0.95, 0.6], [-0.35, -0.45], [0, 0.1], [0.35, -0.8], [0.95, 0.6]]); g.fill(); g.globalCompositeOperation = 'destination-out'; poly([[-0.2, 0.6], [0.05, 0.2], [0.16, 0.32], [0.33, -0.1], [0.6, 0.6]]); g.fill(); g.globalCompositeOperation = 'source-over'; break;
     case 'gust': for (const [y, w] of [[-0.45, 0.7], [0, 0.95], [0.45, 0.55]]) { g.beginPath(); g.moveTo(-0.9, y + 0.12); g.quadraticCurveTo(w * 0.2, y + 0.16, w * 0.7, y - 0.05); g.arc(w * 0.7, y - 0.22, 0.17, 1.57, -2.4, true); g.stroke(); } break;
     case 'sun': g.beginPath(); g.arc(0, 0.25, 0.42, Math.PI, 0); g.fill(); for (let i = 0; i < 7; i++) { const a = Math.PI + (i / 6) * Math.PI; poly([[Math.cos(a - 0.09) * 0.54, 0.25 + Math.sin(a - 0.09) * 0.54], [Math.cos(a) * 0.98, 0.25 + Math.sin(a) * 0.98], [Math.cos(a + 0.09) * 0.54, 0.25 + Math.sin(a + 0.09) * 0.54]]); g.fill(); } g.fillRect(-0.95, 0.38, 1.9, 0.12); break;

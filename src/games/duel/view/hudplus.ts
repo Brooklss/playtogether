@@ -1,6 +1,6 @@
 /**
  * The second half of the Crownbreakers HUD: the two powers and their recharge,
- * the style tag, the tug-of-war of a clash, the "Finish it" prompt, and the
+ * the style tag, the tug-of-war of a clash, the final strike prompt, and the
  * small labels over stage objects. Like hud.ts it only touches the page when a
  * value changes.
  */
@@ -17,7 +17,7 @@ export { key, type Labels, type SideKeys } from './hudkeys';
 export const RANKS: { name: string; at: number; c: string }[] = [
   { name: 'Plain', at: 0, c: '#aeb8c6' }, { name: 'Sharp', at: 20, c: '#dfe6ee' }, { name: 'Flashy', at: 42, c: '#9fd8ff' }, { name: 'Dazzling', at: 64, c: '#ffd58a' }, { name: 'Crownworthy', at: 85, c: '#ffb62e' },
 ];
-export const PROP_NAME: Record<PropSkin, string> = { dish: 'Satellite dish', cardoor: 'Car door', speaker: 'Speaker', barrel: 'Fuel barrel', canister: 'Coolant canister', steamvent: 'Steam vent', coil: 'Floor coil', sparkjet: 'Spark jet' };
+export const PROP_NAME: Record<PropSkin, string> = { dish: 'Satellite dish', cardoor: 'Car door', speaker: 'Speaker', barrel: 'Fuel barrel', canister: 'Coolant canister', steamvent: 'Steam vent', coil: 'Floor coil', sparkjet: 'Spark jet', strapbox: 'Cargo box', fuelcan: 'Fuel canister', livewire: 'Live wire', lifering: 'Life ring', gasbottle: 'Gas bottle', breaker: 'Breaking wave' };
 
 export const PLUS_CSS = `
 .dl-pows { display:flex; gap:4px; flex:none; } .p2 .dl-pows { flex-direction:row-reverse; }
@@ -51,6 +51,23 @@ export const PLUS_CSS = `
 .dl-clash.is-up .dl-key { animation:dlpress .2s ease-in-out infinite alternate; } .dl-clash.is-up .dl-key + .dl-key { animation-delay:-.2s; } @keyframes dlpress { to { transform:translateY(3px); } }
 .dl-finish { position:absolute; left:50%; bottom:max(58px, 9%); transform:translateX(-50%); visibility:hidden; text-align:center; }
 .dl-finish.is-up { visibility:visible; }
+.dl-finish.dl-tray {
+  border-radius:0; background:linear-gradient(90deg, transparent, #100610f5 14% 86%, transparent);
+  box-shadow:none; min-width:min(86vw,460px); color:#fff3e6;
+}
+.dl-finish.dl-tray .in { overflow:visible; }
+.dl-finish.dl-tray b {
+  background:linear-gradient(178deg,#fff7ca 18%,#ffbf68 45%,#ff5531 68%,#cc122a);
+  background-clip:text; color:transparent; box-shadow:none;
+  filter:drop-shadow(0 3px #560518) drop-shadow(0 0 14px #d31928aa);
+  font-size:min(9.4vw,10vh,96px); font-weight:900; letter-spacing:-.025em;
+  padding:4px 14px 8px; font-style:italic;
+}
+.dl-finish.dl-tray .dl-left { height:5px; margin:10px 12%; background:#371222; }
+.dl-finish.dl-tray .dl-left i { background:linear-gradient(90deg,#9d0f21,#ff4335 76%,#ffe07d); }
+.dl-finish.dl-tray .how { font-size:clamp(14px,2.7vh,24px); }
+.dl-finish.dl-tray.watch .how { display:none; }
+
 .dl-finish .in { overflow:hidden; } .dl-finish b { display:block; padding:3px 30px 6px; font-weight:700; font-size:min(46px, 10vw); line-height:1; letter-spacing:.02em; white-space:nowrap; color:#1c1000; background:var(--lit); box-shadow:inset 0 1px 0 rgba(255,255,255,.8); border-radius:3px 3px 0 0; }
 .dl-finish .how { display:flex; align-items:center; justify-content:center; gap:9px; padding:7px 16px 0; font-size:20px; font-weight:600; letter-spacing:.04em; }
 .dl-finish .dl-left { margin:8px 14px 10px; }
@@ -118,7 +135,7 @@ export class HudPlus {
   /** Which keys to show for each side; called again when the player picks up another device. */
   setKeys(keys: [SideKeys | null, SideKeys | null]) {
     this.keys = keys; this.shown.prop0 = this.shown.prop1 = this.shown.fin = '';
-    const one = (k: SideKeys) => h('div', { class: 'dl-mash' }, h('em', {}, 'Press fast'), key('light', k.keys.light), key('heavy', k.keys.heavy)), list = keys.filter((k): k is SideKeys => !!k);
+    const one = (k: SideKeys) => h('div', { class: 'dl-mash' }, h('em', {}, k.hold ? 'Hold' : 'Press fast'), key('light', k.keys.light), key('heavy', k.keys.heavy)), list = keys.filter((k): k is SideKeys => !!k);
     this.mash.className = `row${list.length > 1 ? ' two' : ''}`; this.mash.replaceChildren(...list.map(one));
   }
 
@@ -141,12 +158,16 @@ export class HudPlus {
     if (show) {
       const mine = this.keys[win], near = Math.abs(state.fighters[0].x - state.fighters[1].x) <= (this.moves[win]?.finisher?.reach ?? 2);
       this.put('fin', `${win}${mine ? 1 : 0}${near ? 1 : 0}`, () => {
-        this.finish.classList.toggle('watch', !mine); this.finText.textContent = mine ? 'Finish it' : 'One blow left';
-        this.finHow.replaceChildren(...(!mine ? [] : near ? [h('span', {}, mine.touch ? 'Tap' : 'Press'), key('light', mine.keys.light), h('span', {}, 'or'), key('heavy', mine.keys.heavy)] : [h('span', {}, 'Walk up to them')]));
+        this.finish.classList.toggle('watch', !mine); this.finText.textContent = mine ? 'Break the Crown' : 'Final Strike';
+        this.finHow.replaceChildren(...(!mine ? [] : near ? [h('span', {}, mine.touch ? 'Tap' : 'Press'), key('light', mine.keys.light), h('span', {}, 'or'), key('heavy', mine.keys.heavy)] : [h('span', {}, 'Move closer to finish')]));
       });
       this.put('finT', Math.round(Math.max(0, 1 - state.phaseTicks / PROP_TIMES.finale) * 100) / 100, (v) => (this.finLeft.style.transform = `scaleX(${v})`));
     }
-    this.put('finOn', show, (v) => { this.finish.classList.toggle('is-up', v); if (v) play(this.finText, [{ transform: 'translateX(-102%)' }, { transform: 'none' }], 300); });
+    this.put('finOn', show, (v) => { this.finish.classList.toggle('is-up', v); if (v) play(this.finText, [
+      { transform: 'scale(1.32)', opacity: 0 },
+      { transform: 'scale(0.96)', opacity: 1, offset: 0.45 },
+      { transform: 'scale(1)' },
+    ], 360); });
   }
 
   private side(i: number, state: DuelState, f: FighterState, project: Project) {

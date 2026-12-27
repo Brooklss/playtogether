@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import type { Bin } from './bin';
+import { LOOKS, type PowerKey } from './powers';
 import type { StageUniforms } from './stagekit';
 
 /** Seconds a dome lasts, and how far it grows (metres): the reach of a burst in the simulation. */
@@ -16,18 +17,21 @@ export class Forces {
   private wall: THREE.Mesh; private wu: Record<string, THREE.IUniform>;
   private pulse = 0; private k = 0; private shift = 0;
 
-  constructor(bin: Bin, u: StageUniforms, colours: [THREE.Color, THREE.Color]) {
+  constructor(bin: Bin, u: StageUniforms, colours: [THREE.Color, THREE.Color], keys: readonly [PowerKey, PowerKey] = ['helia', 'helia']) {
     const ball = bin.add(new THREE.SphereGeometry(1, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2));
     for (let i = 0; i < 2; i++) {
-      const uu = { uNoise: u.uNoise, uTime: u.uTime, uC: { value: colours[i].clone() }, uA: { value: 0 } };
+      const uu = { uNoise: u.uNoise, uTime: u.uTime, uC: { value: colours[i].clone() }, uC2: { value: new THREE.Color(LOOKS[keys[i]].second) }, uH: { value: new THREE.Vector4(...LOOKS[keys[i]].haze) }, uA: { value: 0 } };
       const mesh = new THREE.Mesh(ball, bin.add(new THREE.ShaderMaterial({
         uniforms: uu, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
         vertexShader: 'varying vec3 vN, vW, vP; void main() { vP = position; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normalize(position); gl_Position = projectionMatrix * viewMatrix * w; }',
-        fragmentShader: `uniform sampler2D uNoise; uniform vec3 uC; uniform float uA, uTime; varying vec3 vN, vW, vP;
+        fragmentShader: `uniform sampler2D uNoise; uniform vec3 uC, uC2; uniform vec4 uH; uniform float uA, uTime; varying vec3 vN, vW, vP;
           void main() {
             float fr = pow(1.0 - abs(dot(normalize(vN), normalize(cameraPosition - vW))), 2.2), a = atan(vP.z, vP.x) / 6.2832;
             float n = texture2D(uNoise, vec2(a * 4.0, vP.y * 0.9 - uTime * 1.3)).r, ribs = smoothstep(0.5, 0.66, n), foot = smoothstep(0.22, 0.0, vP.y);
             vec3 c = mix(uC, vec3(0.8), 0.45) * (fr * 0.5 + ribs * fr * 0.8 + foot * (0.4 + ribs) * 0.9 + 0.01);
+            // cut by the same rays and rings as the haze behind this hero's Crown Art
+            float w = smoothstep(-0.3, 0.7, cos(atan(vP.z, vP.x) * uH.x * 2.0 + vP.y * uH.y * 4.0 - uTime * uH.z * 3.0));
+            c = mix(c, c * w * 1.7 + uC2 * (1.0 - w) * fr * 0.35, uH.w);
             gl_FragColor = vec4(c * uA, 1.0);
             #include <tonemapping_fragment>
             #include <colorspace_fragment>

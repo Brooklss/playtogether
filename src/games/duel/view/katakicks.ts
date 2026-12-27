@@ -14,6 +14,7 @@ import { MOVES } from '../sim/moves';
 import type { MoveSlot } from '../sim/types';
 import { Hand } from './hands';
 import { AIR, AIR_AGAIN } from './katair';
+import { WIRE } from './katawire';
 import { buildKata, mirrored, type Arm, type Kata, type Step, type Technique } from './kata';
 import type { Dims, Pose } from './rig';
 
@@ -195,12 +196,14 @@ const overKick: Step[] = [
 
 /** Launcher: sat right down over the rear leg, then floor, knees, hips and shoulder one after another behind a fist that ends over the head, the hero up on their toes under it. */
 const risingFist = (o: { deep: number; both?: boolean; knee?: number; set?: Step['set'] }): Step[] => {
-  const top: Arm = [[0.1, 0.66, 0.7], [-0.06, 1, 0.12]], end: Arm = [[0.12, 0.97, 0.2], [-0.02, 1, 0.0]], low: Arm = [[0.38, -0.82, -0.35], [0.0, -0.45, 0.9]], mid: Arm = [[0.25, -0.75, 0.45], [-0.1, 0.35, 0.95]];
+  const chin: Arm = [[0.14, -0.12, 1], [-0.06, 0.92, 0.46]], end: Arm = [[0.12, 0.97, 0.2], [-0.02, 1, 0.0]], low: Arm = [[0.38, -0.82, -0.35], [0.0, -0.45, 0.9]], mid: Arm = [[0.25, -0.75, 0.45], [-0.1, 0.35, 0.95]];
   const off: Arm = [[0.5, -0.7, -0.5], [0.0, 0.25, 1]], k = o.knee ?? 0, fist = o.both ? {} : { r: Hand.Fist };
   return [
     { at: 0.5, near: 5, hips: [-0.95, 0.22, 0.1], go: [0.0, -0.3 - o.deep], chest: [-1.4, 0.42, 0.1], L: [0.12, 0.32, -0.1, 0], R: [-0.14, -0.3, -1.1, 0.25], armL: o.both ? low : GUARD, armR: low, set: o.set, look: 1, stop: true, ...fist },
     { at: 0.8, near: 2, hips: [-0.35, 0.12, 0], go: [0.14, -0.22 - o.deep * 0.6], chest: [-0.35, 0.22, 0], L: [0.12, 0.34, 0.1, 0], R: [-0.13, -0.24, -0.6, 0.7], armL: o.both ? mid : GUARD, armR: mid, set: o.set, ...fist },
-    { at: 1, hips: [0.5, -0.12, 0], go: [0.24, 0.02], chest: [o.both ? 0.35 : 0.9, -0.22, -0.05], L: [0.11, 0.3, 0.45, 0.45], R: [-0.11, -0.1, 0, 0.95], armL: o.both ? top : off, armR: top, set: o.set, look: 0.9, lookX: -0.3, stop: true, ...fist },
+    { at: 1, hips: [0.5, -0.12, 0], go: [0.24, 0.02], chest: [o.both ? 0.35 : 0.9, -0.22, -0.05], L: [0.11, 0.3, 0.45, 0.45], R: [-0.11, -0.1, 0, 0.95], armL: o.both ? chin : off, armR: chin, set: o.set, look: 0.9, lookX: -0.3, stop: true, ...fist },
+    // (it meets the chin on the first tick it can land on, and goes on up through the others)
+    { at: 1.1, near: 2.5, hips: [0.55, -0.14, 0], go: [0.24, 0.04], chest: [o.both ? 0.4 : 0.95, -0.26, -0.05], L: [0.11, 0.3, 0.45, 0.5], R: [-0.11, -0.1, 0, 0.95], armL: o.both ? chin : off, armR: chin, set: o.set, look: 0.9, lookX: -0.3, ...fist },
     { at: 1.2, near: 6, hips: [0.7, -0.2, 0], go: [0.24, 0.1], chest: [o.both ? 0.5 : 1.15, -0.36, -0.06], L: [0.11, 0.3, 0.55, 0.75], R: k > 0 ? { t: [-0.08, k - 0.5, 0.9], s: [0, -0.9, -0.5], toe: 0.8 } : [-0.1, -0.04, 0.2, 1.05], armL: o.both ? end : off, armR: end, set: o.set, look: 0.9, lookX: -0.4, ...fist },
     { at: 1.6, near: 20, hips: [0.05, 0.08, 0], go: [0.12, -0.14], chest: [0.05, 0.12, 0], L: [0.11, 0.3, 0.2, 0], R: [-0.13, -0.2, -0.5, 0.3], armL: LOOSE, armR: [[0.4, -0.1, 0.9], [-0.1, 0.85, 0.5]], set: o.set },
   ];
@@ -240,6 +243,17 @@ const KICKS: Partial<Record<FighterId, Moves>> = {
     forwardLight: { steps: mirrored(pushKick({ high: 0.12, lean: 0.3, a: LOOSE, b: WIDE })), limb: FootL },
     forwardHeavy: { steps: leapKnee({ up: 0.24, take: false, crouch: 0.34 }), limb: FootR },
     crouchLight: { steps: lowKick({ deep: 1.25, a: LOOSE, b: SWEPT, palm: true }), limb: FootL },
+  },
+  // long legs, upright, arms wide as on a beam; the blows off the cable are in katawire.ts
+  highwire: {
+    ...WIRE,
+    light: { steps: mirrored(pushKick({ high: 0.02, lean: 0.24, a: LOOSE, b: WIDE })), limb: FootL },
+    light2: { steps: turningKick({ high: 0.3, lean: 0.55, a: WIDE, b: LOOSE }), limb: FootR },
+    light3: { steps: heelMill({ high: 0.66, lean: 0.95, a: WIDE, b: WIDE }), limb: FootR, whole: -1 },
+    forwardLight: { steps: pushKick({ high: 0.34, lean: 0.75, a: WIDE, b: LOOSE }), limb: FootR },
+    forwardHeavy: { steps: axeKick({ a: WIDE, b: WIDE, arc: 0.15 }), limb: FootR },
+    crouchLight: { steps: lowKick({ deep: 1.15, a: WIDE, b: WIDE }), limb: FootL },
+    crouchHeavy: { steps: lowWheel({ high: -0.84 }), limb: FootR, whole: -1 },
   },
 };
 

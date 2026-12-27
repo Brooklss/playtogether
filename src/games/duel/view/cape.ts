@@ -33,9 +33,14 @@ export interface CapeBody {
 const _v = new THREE.Vector3();
 const _c = new THREE.Vector3();
 const _n = new THREE.Vector3();
+const _a = new THREE.Vector3();
 const _h = new THREE.Vector3();
 const _hn = new THREE.Vector3();
 const _m3 = new THREE.Matrix3();
+const _m4 = new THREE.Matrix4();
+
+/** Wind that blows across the stage (m/s², along x); the Night Line sets it, everywhere else it is still. */
+export const wind = { x: 0 };
 
 export class Cape {
   readonly mesh: THREE.Mesh;
@@ -50,6 +55,7 @@ export class Cape {
   private flip: { value: number };
   private pinW = new Float32Array(0);
   /** Where the middle pin was last frame. */
+  private readonly was = new THREE.Matrix4(); private mirror = false; private held = false;
   private lx = 0; private ly = 0; private lz = 0;
 
   constructor(bin: Bin, private spec: CapeSpec, private body: CapeBody, material: (flip: { value: number }) => THREE.Material) {
@@ -111,10 +117,24 @@ export class Cape {
         p[o + 1] = q[o + 1] = pw[c * 3 + 1] - r * seg * down;
         p[o + 2] = q[o + 2] = pw[c * 3 + 2] + (bz / bl) * r * seg * back;
       }
-      for (let c = 0; c < cols - 1; c++) this.rest[c] = Math.hypot(pw[(c + 1) * 3] - pw[c * 3], pw[(c + 1) * 3 + 1] - pw[c * 3 + 1], pw[(c + 1) * 3 + 2] - pw[c * 3 + 2]);
+      this.rest.fill(0); this.held = false;
       this.fresh = false;
       this.lx = pw[mid]; this.ly = pw[mid + 1]; this.lz = pw[mid + 2];
     }
+    // The pins' own spacing (for a figure of size 1). It only ever grows: a hero who has just blinked in is still squeezed thin, and the cape must not be cut to that.
+    if (sc > 0.3) for (let c = 0; c < cols - 1; c++) this.rest[c] = Math.max(this.rest[c], Math.hypot(pw[(c + 1) * 3] - pw[c * 3], pw[(c + 1) * 3 + 1] - pw[c * 3 + 1], pw[(c + 1) * 3 + 2] - pw[c * 3 + 2]) / sc);
+    // The hero has turned round, which mirrors the figure: the cape goes over with it, or its left edge would be pinned to the right shoulder.
+    const mirror = body.chest.matrixWorld.determinant() < 0;
+    // (The same when they are suddenly somewhere else: it must not be dragged across the stage.)
+    if (mirror !== this.mirror || Math.abs(pw[mid] - this.lx) + Math.abs(pw[mid + 1] - this.ly) > 0.9 * sc) {
+      if (this.held) {
+        _m4.copy(this.was).invert().premultiply(body.chest.matrixWorld);
+        for (const a of [p, q]) for (let o = 0; o < a.length; o += 3) { _v.fromArray(a, o).applyMatrix4(_m4).toArray(a, o); }
+        this.lx = pw[mid]; this.ly = pw[mid + 1]; this.lz = pw[mid + 2];
+      }
+      this.mirror = mirror;
+    }
+    this.was.copy(body.chest.matrixWorld); this.held = sc > 0.3;
     // The cloth rides along with most of the body's own motion and only feels the
     // rest as wind, so a dash fills the cape instead of pulling it out like a board.
     const ride = spec.kind === 'scarf' ? 0.55 : 0.72;
@@ -142,6 +162,7 @@ export class Cape {
             const w = 0.8 + 0.6 * Math.sin(time * 1.3 + r * 0.3);
             ax = -_hn.x * w; az = -_hn.z * w + Math.sin(time * 1.9 + r * 0.6 + c) * 0.4;
           }
+          if (wind.x) ax += wind.x * (0.35 + 0.9 * (r / rows)) * (1 + 0.3 * Math.sin(time * 5.1 + r * 0.7));
           // Air drag: cloth cannot be thrown about faster than it can catch the air.
           const sp = Math.sqrt(vx * vx + vy * vy + vz * vz), lim = 7.5 * h * sc, kk = sp > lim ? (lim + (sp - lim) * 0.25) / sp : 1;
           // Fast cloth ripples: waves run down it, stronger towards the hem.
@@ -159,7 +180,7 @@ export class Cape {
               const b = (r * cols + c) * 3, a = b - cols * 3;
               this.link(a, b, seg, r === 1 ? 0 : 0.5);
               if (c > 0) {
-                const wd = this.rest[c - 1] * wk;
+                const wd = this.rest[c - 1] * wk * sc;
                 this.link(b - 3, b, wd, 0.5);
                 // Shear and bend stiffness: the cloth folds in broad sweeps instead of crumpling.
                 if (it === 0) this.keep(a - 3, b, Math.sqrt(seg * seg + wd * wd) * 0.86, r === 1 ? 0 : 0.5);
@@ -172,7 +193,8 @@ export class Cape {
       }
     }
     this.flip.value = facing;
-    this.write();
+    this.write(time, sc);
+    if (sc < 0.3) this.fresh = true;
   }
 
   /** Keep a and b `len` apart; `wa` is how much of the fix a takes. */
@@ -195,21 +217,28 @@ export class Cape {
   private collide(sc: number) {
     const { p, cols, rows, body } = this;
     const cb = body.chestBack * sc, hb = body.hipsBack * sc;
+    _a.copy(_c).sub(_h).normalize(); // up the back, however they lie
     for (let r = 1; r < rows; r++) for (let c = 0; c < cols; c++) {
       const o = (r * cols + c) * 3;
-      // Above the hips the chest plane holds it, below them the hip plane.
-      const above = (p[o] - _h.x) * 0 + (p[o + 1] - _h.y) * 1 > 0.1 * sc;
-      const cx = above ? _c : _h, n = above ? _n : _hn, m = above ? cb : hb;
-      const d = (p[o] - cx.x) * n.x + (p[o + 1] - cx.y) * n.y + (p[o + 2] - cx.z) * n.z;
-      if (d > -m) { const k = d + m; p[o] -= n.x * k; p[o + 1] -= n.y * k; p[o + 2] -= n.z * k; }
+      // Above the hips the chest plane holds it, below them the hip plane; between the two they share it, so that it bends there and does not break.
+      const t = Math.min(1, Math.max(0, ((p[o] - _h.x) * _a.x + (p[o + 1] - _h.y) * _a.y + (p[o + 2] - _h.z) * _a.z + 0.04 * sc) / (0.26 * sc))), w = t * t * (3 - 2 * t);
+      const dc = Math.max(0, (p[o] - _c.x) * _n.x + (p[o + 1] - _c.y) * _n.y + (p[o + 2] - _c.z) * _n.z + cb) * w;
+      const dh = Math.max(0, (p[o] - _h.x) * _hn.x + (p[o + 1] - _h.y) * _hn.y + (p[o + 2] - _h.z) * _hn.z + hb) * (1 - w);
+      p[o] -= _n.x * dc + _hn.x * dh; p[o + 1] -= _n.y * dc + _hn.y * dh; p[o + 2] -= _n.z * dc + _hn.z * dh;
       if (p[o + 1] < 0.03) p[o + 1] = 0.03;
     }
   }
 
-  private write() {
-    const { p, cols, rows } = this;
+  private write(time: number, sc: number) {
+    const { cols, rows } = this;
     const pa = this.pos.array as Float32Array, na = this.nor.array as Float32Array;
-    pa.set(p);
+    pa.set(this.p);
+    // A wide cape gathers into folds that deepen towards the hem and drift a little: every other column stands out, away from the body.
+    if (this.spec.kind !== 'scarf') for (let r = 2; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const o = (r * cols + c) * 3, k = r / (rows - 1), a = 0.025 * sc * k * (0.5 - 0.5 * Math.cos(c * Math.PI + 0.7 * Math.sin(time * 0.9 + c * 1.7 + k * 2)));
+      pa[o] -= _hn.x * a; pa[o + 1] -= _hn.y * a; pa[o + 2] -= _hn.z * a;
+    }
+    const p = pa;
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
       const o = (r * cols + c) * 3;
       const r0 = Math.max(0, r - 1), r1 = Math.min(rows - 1, r + 1), c0 = Math.max(0, c - 1), c1 = Math.min(cols - 1, c + 1);

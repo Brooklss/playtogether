@@ -43,6 +43,8 @@ export interface MoveData {
   /** Ticks both fighters freeze on contact, and on the last hit if it should be longer. */
   stop: number;
   lastStop?: number;
+  /** Finishers: the freeze of each blow, one by one. */
+  stops?: number[];
   heavy: boolean;
   /** Fraction of the damage that still goes through a block. */
   chip: number;
@@ -75,7 +77,14 @@ export interface MoveData {
   /** Ends in a hover with at least this many ticks of it. */
   endHover?: number;
   /** At tick `at`, sets off so as to come down `gap` metres short of where the rival is now, `air` ticks later, at no more than `max` m/s. */
-  leap?: { at: number; air: number; gap: number; max: number };
+  leap?: { at: number; air: number; gap: number; max: number; /** Comes down this far beyond the rival instead, if the stage goes on that far, turning to face them as they pass below. */ over?: number };
+  /** Once the hook has caught a rival, its owner is reeled in to them and strikes on arrival: speed, and the kick. */
+  zip?: { speed: number; dmg: number; hitstun: number; push: number; stop: number; recovery: number };
+  /**
+   * Swings to and fro through a rival held by the move's own hook: `count` passes of `every` ticks from tick `from`, each
+   * from `half` metres on one side to as far on the other and `high` metres up at the ends; `lead` ticks to get to the first. One hit per pass.
+   */
+  passes?: { from: number; every: number; count: number; half: number; high: number; lead: number };
   /** Ticks [from, to) in which shots along the stage pass beneath the fighter. What falls from the sky still hits. */
   clears?: [number, number];
   /** Can be used in the air (once per jump, like an air attack). */
@@ -90,6 +99,8 @@ export interface MoveData {
   follow?: boolean;
   /** Projectiles made. */
   proj?: Volley[];
+  /** Throws the weapon itself out along `castAt` and gets it back: what it does to a rival in its way (once). */
+  cast?: Cast;
   /** Leaves a standing rival folding up on the spot for this many ticks (once per combo; after that it floors them). */
   crumple?: number;
   /** Drives the rival into the floor so that they bounce up, standing or not (once per combo). */
@@ -106,6 +117,27 @@ export interface MoveData {
   /** Crown Arts ignore the juggle limit. */
   noJuggleLimit?: boolean;
 }
+
+/** The storm hammer of Call Down in flight. */
+export interface Cast { dmg: number; hitstun: number; blockstun: number; push: number; stop: number; chip: number }
+/** Ticks the flight takes there and back, how far it goes at most and at least (m), and the half width of the hammer's head. */
+export const CAST = { ticks: 21, most: 5, least: 1.5, past: 0.3, half: 0.24, low: 1.05, arc: 0.22 };
+/**
+ * Where the hammer is `age` ticks after it left the hand: metres ahead of the thrower and above his feet. `far` is where
+ * it turns round. The simulation strikes with it there and the view draws it there. Only sums and products, so every machine agrees.
+ */
+export function castAt(age: number, far: number): { x: number; y: number } {
+  const u = Math.max(0, Math.min(1, age / CAST.ticks)), out = 4 * u * (1 - u), v = u < 0.5 ? 2 * u : 2 * u - 1;
+  return { x: 0.5 + (far - 0.5) * out, y: CAST.low + CAST.arc * 4 * v * (1 - v) };
+}
+/** Is this fighter's thrown weapon out of the hand? (A hit it lands now is the weapon's, not the lightning's.) */
+export const flung = (id: FighterId, f: { state: string; move: MoveSlot | null; stateTicks: number }): boolean => {
+  if (f.state !== 'attack' || !f.move) return false;
+  const m = MOVE_DATA[id][f.move], t = f.stateTicks - m.def.startup;
+  return !!m.cast && t >= 0 && t <= CAST.ticks;
+};
+/** Where the hammer turns round, for a mark `d` metres ahead. */
+export const castFar = (d: number) => Math.max(CAST.least, Math.min(CAST.most, d + CAST.past));
 
 export interface ProjDef {
   /** Spawn offset (forward, up) from the owner's feet, and starting speed (vx forward). */
@@ -167,6 +199,8 @@ export const PROJ: Record<ProjectileKind, ProjDef> = {
   // A mark on the floor, then lightning: it reaches from the sky to the ground, so jumping does not help.
   bolt: { ...shot, dx: 0, y: 0, vx: 0, w: 0.55, h: 9, delay: 40, life: 50, dmg: 78, hitstun: 26, blockstun: 17, push: 2.5, launch: 9.5, reel: 'lift', power: 0, heavy: true, stop: 13 },
   // Only a clock: see STORM. `power` 0 and no hits of its own.
+  // Steel, not light: a little slower out than the tether, and it does not reach as far.
+  hook: { ...shot, dx: 0.6, y: 1.2, vx: 24, w: 0.2, h: 0.2, life: 13, dmg: 20, hitstun: 30, blockstun: 12, push: 3, power: 1, stop: 6 },
   storm: { ...shot, dx: 0, y: 6, vx: 0, w: 0, h: 0, life: 254, hits: 0, dmg: 0, hitstun: 0, blockstun: 0, push: 0, power: 0, stop: 0 },
 };
 /** The storm of The Herd Arrives: ticks to its first mark, ticks between marks, how many bolts. Each mark follows the rival until `lock` ticks before it is struck. */
@@ -177,6 +211,7 @@ export const CROWN_PROJ: Partial<Record<ProjectileKind, ProjDef>> = {
   boulder: { ...PROJ.boulder, w: 0.9, h: 0.75, dmg: 140, stop: 28 },
   beam: { ...PROJ.beam, h: 0.5, drop: 0.5, life: 110, hits: 5, every: 6, dmg: 47, hitstun: 24, push: 1.5, float: 3.5, knockdown: true, power: 5, heavy: true, stop: 9, lastStop: 26 },
   tether: { ...PROJ.tether, life: 22, dmg: 20, stop: 12 },
+  hook: { ...PROJ.hook, vx: 30, life: 22, dmg: 20, stop: 10 },
   // One of the herd: they are felt one at a time, and only the last throws the rival (see `projHit`).
   bolt: { ...PROJ.bolt, w: 0.62, delay: 28, life: 38, dmg: 37, hitstun: 20, blockstun: 14, push: 0.8, launch: 12, reel: 'body', stop: 8, lastStop: 26 },
 };
@@ -211,7 +246,7 @@ interface Spec extends Partial<Omit<MoveData, 'def' | 'box' | 'hits'>> {
 }
 
 /** Strikes that land on the head; the rest fold the body (low ones take the legs). */
-const HEAD: AnimId[] = ['jab', 'cross', 'hook', 'backfist', 'elbow', 'strike', 'leap', 'overhead', 'arc', 'arcback', 'polevault', 'headbutt', 'roundhouse', 'spinkick', 'axekick', 'flyknee', 'airkick', 'uppercut', 'dive'];
+const HEAD: AnimId[] = ['overswing', 'jab', 'cross', 'hook', 'backfist', 'elbow', 'strike', 'leap', 'overhead', 'arc', 'arcback', 'polevault', 'headbutt', 'roundhouse', 'spinkick', 'axekick', 'flyknee', 'airkick', 'uppercut', 'dive'];
 /** Strikes that turn the rival round when they land heavily. */
 const SPINS: AnimId[] = ['hook', 'backfist', 'roundhouse', 'spinkick', 'arcback'];
 
@@ -236,37 +271,37 @@ const BIG = C_STRING | C_SPECIAL | C_CROWN;
 
 // Shared shapes, tuned per fighter below. Lights barely freeze, so strings flow; heavies and enders keep their weight.
 const jab = (name: string, anim: AnimId, s: number, dmg: number, reach: number, o: Partial<Spec> = {}) =>
-  M({ name, anim, s, a: 2, r: 8, hits: [dmg], reach, lo: 0.8, hi: 1.6, hitstun: 17, blockstun: 10, push: 2.6, stop: 4, cancel: NORMAL, ...o });
+  M({ name, anim, s, a: 2, r: 8, hits: [dmg], reach, lo: 0.8, hi: 1.5, hitstun: 17, blockstun: 10, push: 2.6, stop: 4, cancel: NORMAL, ...o });
 const big = (name: string, anim: AnimId, s: number, dmg: number, reach: number, o: Partial<Spec> = {}) =>
-  M({ name, anim, s, a: 3, r: 17, hits: [dmg], reach, back: 0.2, lo: 0.7, hi: 1.75, hitstun: 22, blockstun: 15, push: 6.5, stop: 12, heavy: true, cancel: BIG, ...o });
+  M({ name, anim, s, a: 3, r: 17, hits: [dmg], reach, back: 0.2, lo: 0.7, hi: 1.5, hitstun: 22, blockstun: 15, push: 6.5, stop: 12, heavy: true, cancel: BIG, ...o });
 const poke = (name: string, anim: AnimId, s: number, dmg: number, reach: number, o: Partial<Spec> = {}) =>
-  M({ name, anim, s, a: 2, r: 9, hits: [dmg], level: 'low', reach, lo: 0, hi: 0.6, hitstun: 16, blockstun: 9, push: 2.6, stop: 4, cancel: NORMAL, ...o });
+  M({ name, anim, s, a: 2, r: 9, hits: [dmg], level: 'low', reach, lo: 0, hi: 0.45, hitstun: 16, blockstun: 9, push: 2.6, stop: 4, cancel: NORMAL, ...o });
 const sweep = (name: string, s: number, dmg: number, reach: number, o: Partial<Spec> = {}) =>
-  M({ name, anim: 'sweep', s, a: 3, r: 23, hits: [dmg], level: 'low', reach, lo: 0, hi: 0.5, hitstun: 20, blockstun: 14, push: 2, stop: 11, heavy: true, knockdown: true, cancel: BIG, ...o });
+  M({ name, anim: 'sweep', s, a: 3, r: 23, hits: [dmg], level: 'low', reach, lo: 0, hi: 0.4, hitstun: 20, blockstun: 14, push: 2, stop: 11, heavy: true, knockdown: true, cancel: BIG, ...o });
 const uppercut = (name: string, s: number, dmg: number, reach: number, o: Partial<Spec> = {}) =>
-  M({ name, anim: 'uppercut', s, a: 4, r: 24, hits: [dmg], reach, back: 0.3, lo: 0.4, hi: 2.9, hitstun: 20, blockstun: 14, push: 1.5, stop: 12, heavy: true, launch: 12, cancel: BIG, ...o });
+  M({ name, anim: 'uppercut', s, a: 4, r: 24, hits: [dmg], reach, back: 0.3, lo: 0.4, hi: 2.2, hitstun: 20, blockstun: 14, push: 1.5, stop: 12, heavy: true, launch: 12, cancel: BIG, ...o });
 const airL = (name: string, anim: AnimId, dmg: number, reach: number, o: Partial<Spec> = {}) =>
-  M({ name, anim, s: 4, a: 6, r: 6, hits: [dmg], level: 'high', reach, lo: -0.4, hi: 1.1, hitstun: 15, blockstun: 10, push: 2.5, stop: 4, cancel: C_AIRLIGHT | C_AIRHEAVY | C_SPECIAL, ...o });
+  M({ name, anim, s: 4, a: 6, r: 6, hits: [dmg], level: 'high', reach, lo: 0.05, hi: 1.1, hitstun: 15, blockstun: 10, push: 2.5, stop: 4, cancel: C_AIRLIGHT | C_AIRHEAVY | C_SPECIAL, ...o });
 const airH = (name: string, anim: AnimId, dmg: number, reach: number, o: Partial<Spec> = {}) =>
-  M({ name, anim, s: 6, a: 6, r: 10, hits: [dmg], level: 'high', reach, lo: -0.6, hi: 1.1, hitstun: 20, blockstun: 13, push: 4, stop: 11, heavy: true, slam: true, ...o });
+  M({ name, anim, s: 6, a: 6, r: 10, hits: [dmg], level: 'high', reach, lo: 0.15, hi: 1.1, hitstun: 20, blockstun: 13, push: 4, stop: 11, heavy: true, slam: true, ...o });
 /** Second light of a string: steps in after the rival. */
 const second = (name: string, anim: AnimId, s: number, dmg: number, reach: number, o: Partial<Spec> = {}) =>
-  M({ name, anim, s, a: 2, r: 11, hits: [dmg], reach, back: 0.2, lo: 0.8, hi: 1.7, hitstun: 19, blockstun: 11, push: 2.6, stop: 5, cancel: NORMAL, impulses: [{ at: 1, vx: 5 }], ...o });
+  M({ name, anim, s, a: 2, r: 11, hits: [dmg], reach, back: 0.2, lo: 0.8, hi: 1.5, hitstun: 19, blockstun: 11, push: 2.6, stop: 5, cancel: NORMAL, impulses: [{ at: 1, vx: 5 }], ...o });
 /** Third light: ends the string with a consequence; a special or a Crown Art can follow a clean hit. */
 const third = (name: string, anim: AnimId, s: number, dmg: number, reach: number, o: Partial<Spec> = {}) =>
-  M({ name, anim, s, a: 3, r: 18, hits: [dmg], reach, back: 0.2, lo: 0.4, hi: 1.8, hitstun: 22, blockstun: 14, push: 3, stop: 11, heavy: true, cancel: C_SPECIAL | C_CROWN, impulses: [{ at: 1, vx: 6 }], ...o });
+  M({ name, anim, s, a: 3, r: 18, hits: [dmg], reach, back: 0.2, lo: 0.4, hi: 1.5, hitstun: 22, blockstun: 14, push: 3, stop: 11, heavy: true, cancel: C_SPECIAL | C_CROWN, impulses: [{ at: 1, vx: 6 }], ...o });
 /** Second heavy: drives in after the first. */
 const follow = (name: string, anim: AnimId, s: number, dmg: number, reach: number, o: Partial<Spec> = {}) =>
-  M({ name, anim, s, a: 4, r: 22, hits: [dmg], reach, back: 0.3, lo: 0.2, hi: 2.1, hitstun: 22, blockstun: 16, push: 5, stop: 14, heavy: true, cancel: BIG, drive: { from: 1, to: s, vx: 9 }, ...o });
+  M({ name, anim, s, a: 4, r: 22, hits: [dmg], reach, back: 0.3, lo: 0.2, hi: 1.3, hitstun: 22, blockstun: 16, push: 5, stop: 14, heavy: true, cancel: BIG, drive: { from: 1, to: s, vx: 9 }, ...o });
 /** Toward + Light: steps in. */
 const step = (name: string, anim: AnimId, s: number, dmg: number, reach: number, o: Partial<Spec> = {}) =>
-  M({ name, anim, s, a: 3, r: 13, hits: [dmg], reach, back: 0.2, lo: 0.6, hi: 1.7, hitstun: 18, blockstun: 11, push: 3, stop: 5, cancel: NORMAL, drive: { from: 2, to: s, vx: 7 }, ...o });
+  M({ name, anim, s, a: 3, r: 13, hits: [dmg], reach, back: 0.2, lo: 0.6, hi: 1.5, hitstun: 18, blockstun: 11, push: 3, stop: 5, cancel: NORMAL, drive: { from: 2, to: s, vx: 7 }, ...o });
 /** Toward + Heavy: slow, and it breaks a guard. An ordinary hit if the rival is not guarding. */
 const breaker = (name: string, anim: AnimId, s: number, dmg: number, reach: number, o: Partial<Spec> = {}) =>
-  M({ name, anim, s, a: 4, r: 15, hits: [dmg], reach, back: 0.2, lo: 0.4, hi: 2, hitstun: 20, blockstun: 16, push: 6, stop: 14, heavy: true, guardBreak: true, cancel: C_CROWN, drive: { from: 8, to: s, vx: 4.5 }, ...o });
+  M({ name, anim, s, a: 4, r: 15, hits: [dmg], reach, back: 0.2, lo: 0.4, hi: 1.45, hitstun: 20, blockstun: 16, push: 6, stop: 14, heavy: true, guardBreak: true, cancel: C_CROWN, drive: { from: 8, to: s, vx: 4.5 }, ...o });
 /** Light or Heavy out of a dash. */
 const rush = (name: string, anim: AnimId, s: number, dmg: number, reach: number, o: Partial<Spec> = {}) =>
-  M({ name, anim, s, a: 7, r: 17, hits: [dmg], reach, back: 0.2, lo: 0.3, hi: 1.8, hitstun: 20, blockstun: 13, push: 5, stop: 10, heavy: true, cancel: C_CROWN, drive: { from: 0, to: s + 5, vx: 9 }, ...o });
+  M({ name, anim, s, a: 7, r: 17, hits: [dmg], reach, back: 0.2, lo: 0.3, hi: 1.4, hitstun: 20, blockstun: 13, push: 5, stop: 10, heavy: true, cancel: C_CROWN, drive: { from: 0, to: s + 5, vx: 9 }, ...o });
 const slide = (name: string, s: number, dmg: number, reach: number, o: Partial<Spec> = {}) =>
   rush(name, 'slide', s, dmg, reach, { level: 'low', lo: 0, hi: 0.5, push: 2, knockdown: true, ...o });
 
@@ -294,80 +329,97 @@ const grab = (name: string, style: ThrowStyle, dmg: number, reach: number, swap 
 /** A move that only makes projectiles. */
 const fire = (name: string, anim: AnimId, s: number, a: number, r: number, projectile: ProjectileKind, extra: number, o: Partial<Spec> = {}) =>
   M({ name, anim, s, a, r, hits: [], reach: 1, lo: 0.5, hi: 1.6, projectile, extra, level: PROJ[projectile].level, proj: [{ kind: projectile, at: s, count: 1, every: 0 }], ...o });
-/** The match-ending blow: `at` are the ticks its hits land on, the last of them being the knockout. It does no damage; the fight is already won. */
-const finale = (name: string, anim: AnimId, at: number[], after: number) => {
+/**
+ * The match-ending sequence: `at` are the ticks its blows land on, the last of them being the knockout. It does no damage; the fight is already won.
+ * `stops`: ticks the match freezes on each; `blow`: how the last one sends the loser off. What it looks like is the view's (finaleplan.ts).
+ */
+const finale = (name: string, anim: AnimId, at: number[], after: number, stops: number[], blow: { vx: number; vy: number }) => {
   const last = at[at.length - 1];
   const m = M({ name, anim, s: at[0], a: last - at[0] + 4, r: after, hits: [], reach: 2.2, lo: 0, hi: 2, stop: 7, lastStop: 34, heavy: true });
   m.def.hitTicks = at;
+  m.stops = stops;
+  m.blow = blow;
   return m;
 };
+
+/** Cat's Cradle: the hook, and if it holds the rival, three swings through them; if not, only the hook. */
+function cradle(): MoveData {
+  const P = { from: 52, every: 23, count: 3, half: 2.3, high: 1.7, lead: 10 };
+  const m = M({
+    name: "Cat's Cradle", anim: 'cradle', s: 20, a: P.from + P.every * P.count - 20, r: 30, hits: [54, 54, 92], reach: 0.55, back: 0.45, lo: -0.2, hi: 1.7, projectile: 'hook', extra: CROWN_PROJ.hook!.dmg,
+    proj: [{ kind: 'hook', at: 20, count: 1, every: 0 }], hitstun: 44, blockstun: 12, push: 0, stop: 10, lastStop: 28, heavy: true, chip: 0.1, blow: { vx: 11, vy: 7 }, invuln: [0, 18], noJuggleLimit: true, passes: P,
+  });
+  m.def.reach = 10;
+  m.def.hitTicks = m.hits.map((_, k) => P.from + P.every * k + 9);
+  return m;
+}
 
 export const MOVE_DATA: Record<FighterId, Record<MoveSlot, MoveData>> = {
   // Stone fists: slow, long and heavy.
   ironroot: {
     light: jab('Knuckle Stone', 'jab', 5, 30, 1.15, { r: 10 }),
     light2: second('Chisel Cross', 'cross', 6, 30, 1.3),
-    light3: third('Rib Quarry', 'hook', 8, 42, 1.3, { crumple: 40, push: 1, stop: 14 }),
-    heavy: big('Overhang', 'leap', 12, 68, 1.65, { r: 21, push: 8, stop: 14 }),
-    heavy2: follow('Keystone Drop', 'slam', 13, 59, 1.5, { r: 26, floorBounce: true, armor: 1, stop: 17 }),
-    forwardLight: step('Boulder Shoulder', 'shoulder', 10, 35, 1.1, { push: 4, r: 15 }),
-    forwardHeavy: breaker('Bedrock Brow', 'headbutt', 24, 70, 1.15),
-    dashAttack: rush('Rolling Stone', 'shoulder', 8, 46, 1.1, { blow: { vx: 9, vy: 5 } }),
+    light3: third('Rib Quarry', 'hook', 8, 42, 1.3, { crumple: 40, push: 1, stop: 14, hi: 1.35 }),
+    heavy: big('Overhang', 'leap', 12, 68, 1.65, { r: 21, push: 8, stop: 14, hi: 1.5 }),
+    heavy2: follow('Keystone Drop', 'slam', 13, 59, 1.5, { r: 26, floorBounce: true, armor: 1, stop: 17, hi: 0.9 }),
+    forwardLight: step('Boulder Shoulder', 'shoulder', 10, 35, 1.1, { push: 4, r: 15, hi: 1.15 }),
+    forwardHeavy: breaker('Bedrock Brow', 'headbutt', 24, 70, 1.15, { hi: 1.5 }),
+    dashAttack: rush('Rolling Stone', 'shoulder', 8, 46, 1.1, { blow: { vx: 9, vy: 5 }, hi: 1.1 }),
     crouchLight: poke('Gravel Kick', 'kick', 5, 28, 1.1),
-    crouchHeavy: uppercut('Bedrock Rise', 9, 60, 1.25, { r: 26, launch: 12.5 }),
+    crouchHeavy: uppercut('Bedrock Rise', 9, 60, 1.25, { r: 26, launch: 12.5, hi: 2.3 }),
     airLight: airL('Falling Knee', 'flyknee', 32, 0.95),
     airHeavy: airH('Hammerfall', 'overhead', 64, 1.3, { s: 8, stop: 14 }),
     throw: grab('Uprooted', 'slam', 111, 1.15),
     backThrow: grab('Backfill', 'suplex', 111, 1.15, true),
     special1: fire('Rockfall', 'summon', 14, 4, 18, 'boulder', PROJ.boulder.dmg, { recharge: 170 }),
     special2: M({
-      name: 'Landslide', anim: 'lunge', s: 12, a: 14, r: 22, hits: [76], reach: 1.2, back: 0.2, lo: 0.3, hi: 1.9, recharge: 120,
+      name: 'Landslide', anim: 'lunge', s: 12, a: 14, r: 22, hits: [76], reach: 1.2, back: 0.2, lo: 0.3, hi: 1.45, recharge: 120,
       hitstun: 22, blockstun: 16, push: 7, stop: 15, heavy: true, chip: 0.12, armor: 1, drive: { from: 6, to: 26, vx: 9.5 }, blow: { vx: 14, vy: 6 },
     }),
     crownArt: fire('Aftershock', 'slam', 14, 44, 26, 'spike', PROJ.spike.dmg + CROWN_PROJ.boulder!.dmg, {
       reach: 9.5, proj: [{ kind: 'spike', at: 14, count: 8, every: 5 }, { kind: 'boulder', at: 56, count: 1, every: 0 }], invuln: [0, 16],
     }),
-    finisher: finale('The Quarry Closes', 'slam', [34, 58, 92], 40),
+    finisher: finale('The Quarry Closes', 'slam', [28, 50, 72, 96, 146], 46, [8, 9, 10, 12, 34], { vx: 6, vy: 6 }),
   },
   // Twin daggers: fast, short, light, and everything cancels.
   zephyra: {
-    light: jab('Quick Cut', 'slash', 3, 30, 1.2, { r: 7, stop: 3 }),
-    light2: second('Backdraft Cut', 'slash', 4, 28, 1.3, { r: 10, stop: 4 }),
-    light3: third('Crosswind Heel', 'roundhouse', 7, 39, 1.35, { r: 13, launch: 12, push: 0.5 }),
-    heavy: big('Pinwheel Heel', 'spinkick', 9, 62, 1.35, { r: 15, push: 6, stop: 10 }),
-    heavy2: follow('Twin Shear', 'slash', 8, 0, 1.45, { hits: [28, 35], a: 8, r: 19, stop: 6, lastStop: 13, push: 2, blow: { vx: 8, vy: 5.5 }, drive: { from: 1, to: 13, vx: 9 } }),
-    forwardLight: step('Lunging Cut', 'slash', 7, 33, 1.4, { r: 11, drive: { from: 1, to: 7, vx: 10 } }),
-    forwardHeavy: breaker('Falling Leaf', 'axekick', 22, 54, 1.25, { r: 14, level: 'high' }),
+    light: jab('Quick Cut', 'slash', 3, 30, 1.2, { r: 7, stop: 3, hi: 1.5 }),
+    light2: second('Backdraft Cut', 'slash', 4, 28, 1.3, { r: 10, stop: 4, hi: 0.95 }),
+    light3: third('Crosswind Heel', 'roundhouse', 7, 39, 1.35, { r: 13, launch: 12, push: 0.5, hi: 1.9 }),
+    heavy: big('Pinwheel Heel', 'spinkick', 9, 62, 1.35, { r: 15, push: 6, stop: 10, hi: 1.7 }),
+    heavy2: follow('Twin Shear', 'slash', 8, 0, 1.45, { hits: [28, 35], a: 8, r: 19, stop: 6, lastStop: 13, push: 2, blow: { vx: 8, vy: 5.5 }, drive: { from: 1, to: 13, vx: 9 }, hi: 1.05 }),
+    forwardLight: step('Lunging Cut', 'slash', 7, 33, 1.4, { r: 11, drive: { from: 1, to: 7, vx: 10 }, hi: 1.2 }),
+    forwardHeavy: breaker('Falling Leaf', 'axekick', 22, 54, 1.25, { r: 14, level: 'high', hi: 1.5 }),
     dashAttack: slide('Low Draft', 6, 48, 1.25, { r: 14 }),
     crouchLight: poke('Heel Nick', 'slash', 4, 24, 1.1, { r: 8, stop: 3 }),
-    crouchHeavy: uppercut('Updraft Blades', 7, 54, 1.0, { r: 21 }),
-    airLight: airL('Swallow Cut', 'slash', 26, 1.0, { s: 3 }),
+    crouchHeavy: uppercut('Updraft Blades', 7, 54, 1.0, { r: 21, hi: 1.9 }),
+    airLight: airL('Swallow Cut', 'slash', 26, 1.0, { s: 3, lo: 0.5, hi: 1.7 }),
     airHeavy: airH('Falling Talons', 'slash', 50, 1.15, { s: 6 }),
     throw: grab('Whirl Away', 'spin', 100, 1.1),
     backThrow: grab('Change of Wind', 'toss', 100, 1.1, true),
     special1: fire('Knife Throw', 'toss', 9, 3, 15, 'knife', PROJ.knife.dmg, { air: true, hang: { from: 0, to: 12 }, recharge: 100 }),
     special2: M({
-      name: 'Gale Dive', anim: 'dive', s: 12, a: 30, r: 14, hits: [68], level: 'high', reach: 0.95, back: 0.3, lo: -0.4, hi: 0.9, recharge: 110,
+      name: 'Gale Dive', anim: 'dive', s: 12, a: 30, r: 14, hits: [68], level: 'high', reach: 0.95, back: 0.3, lo: 0.6, hi: 1.4, recharge: 110,
       hitstun: 20, blockstun: 14, push: 5, stop: 12, heavy: true, chip: 0.12, endOnLand: true, slam: true,
       impulses: [{ at: 0, vx: 5, vy: 12.5 }, { at: 12, vx: 13, vy: -5 }],
     }),
     crownArt: M({
-      name: 'Hundred Cuts', anim: 'flurry', s: 20, a: 45, r: 26, hits: [16, 16, 16, 16, 16, 16, 16, 16, 92], reach: 1.6, back: 0.6, lo: -0.3, hi: 2.4,
+      name: 'Hundred Cuts', anim: 'flurry', s: 20, a: 45, r: 26, hits: [16, 16, 16, 16, 16, 16, 16, 16, 92], reach: 1.6, back: 0.6, lo: -0.3, hi: 1.7,
       hitstun: 24, blockstun: 10, push: 4, stop: 5, lastStop: 28, heavy: true, chip: 0.1, blow: { vx: 10, vy: 6 }, float: 5.5, invuln: [0, 18], noJuggleLimit: true,
       follow: true, drive: { from: 6, to: 24, vx: 15 },
     }),
-    finisher: finale('Every Leaf at Once', 'flurry', [20, 28, 36, 44, 52, 60, 96], 36),
+    finisher: finale('Every Leaf at Once', 'flurry', [18, 30, 42, 58, 74, 120], 44, [5, 5, 8, 8, 10, 34], { vx: 1.2, vy: 3.5 }),
   },
   // Solar brawler who would rather be in the air.
   helia: {
     light: jab('Glint Jab', 'jab', 4, 30, 1.05),
-    light2: second('Bright Elbow', 'elbow', 5, 30, 1.15),
-    light3: third('Dayrise Knee', 'knee', 7, 45, 1.2, { r: 14, launch: 12, push: 0.5 }),
-    heavy: big('Corona Kick', 'roundhouse', 11, 64, 1.4, { r: 21 }),
-    heavy2: follow('Solar Wheel', 'spinkick', 11, 67, 1.5, { blow: { vx: 14, vy: 5.5 } }),
+    light2: second('Bright Elbow', 'elbow', 5, 30, 1.15, { hi: 1.4 }),
+    light3: third('Dayrise Knee', 'knee', 7, 45, 1.2, { r: 14, launch: 12, push: 0.5, hi: 1.15 }),
+    heavy: big('Corona Kick', 'roundhouse', 11, 64, 1.4, { r: 21, hi: 2 }),
+    heavy2: follow('Solar Wheel', 'spinkick', 11, 67, 1.5, { blow: { vx: 14, vy: 5.5 }, hi: 1.4 }),
     forwardLight: step('Terrace Kick', 'frontkick', 8, 38, 1.45, { push: 5 }),
-    forwardHeavy: breaker('Noonfall Heel', 'axekick', 23, 60, 1.35, { level: 'high' }),
-    dashAttack: rush('Sunrise Knee', 'flyknee', 7, 53, 1.15, { blow: { vx: 5, vy: 7 } }),
+    forwardHeavy: breaker('Noonfall Heel', 'axekick', 23, 60, 1.35, { level: 'high', hi: 1.5 }),
+    dashAttack: rush('Sunrise Knee', 'flyknee', 7, 53, 1.15, { blow: { vx: 5, vy: 7 }, hi: 1.2 }),
     crouchLight: poke('Low Ember', 'kick', 5, 26, 1.05),
     crouchHeavy: sweep('Horizon Sweep', 10, 55, 1.5),
     airLight: airL('Ray Kick', 'airkick', 31, 0.95),
@@ -376,57 +428,57 @@ export const MOVE_DATA: Record<FighterId, Record<MoveSlot, MoveData>> = {
     backThrow: grab('Sundown Toss', 'toss', 108, 1.1, true),
     special1: fire('Sunlance', 'eyebeam', 18, 20, 20, 'beam', PROJ.beam.dmg * PROJ.beam.hits, { reach: 9, air: true, hang: { from: 0, to: 38 }, recharge: 200 }),
     special2: M({
-      name: 'Skyward', anim: 'rise', s: 5, a: 14, r: 12, hits: [70], reach: 1.0, back: 0.4, lo: 0.2, hi: 2.6, recharge: 130,
+      name: 'Skyward', anim: 'rise', s: 5, a: 14, r: 12, hits: [70], reach: 1.0, back: 0.4, lo: 0.2, hi: 2.1, recharge: 130,
       hitstun: 20, blockstun: 16, push: 2, stop: 12, heavy: true, chip: 0.12, launch: 13, invuln: [0, 9], lift: { from: 4, to: 17, vy: 11 }, hang: { from: 17, to: 31 }, endHover: 30,
     }),
     crownArt: fire('High Noon', 'eyebeam', 26, 90, 16, 'beam', CROWN_PROJ.beam!.dmg * CROWN_PROJ.beam!.hits, {
       reach: 10, lift: { from: 4, to: 24, vy: 10.5 }, hang: { from: 24, to: 116 }, invuln: [0, 40],
     }),
-    finisher: finale('The Sun Goes In', 'spinkick', [26, 48, 98], 40),
+    finisher: finale('The Sun Goes In', 'spinkick', [22, 42, 64, 84, 134], 46, [7, 8, 9, 11, 34], { vx: 6, vy: 6 }),
   },
   // The spear: long and slow, weak up close.
   foldwalker: {
-    light: jab('Point Check', 'stab', 5, 30, 1.75, { r: 8 }),
-    light2: second('Haft Rap', 'backfist', 6, 30, 1.6, { r: 11 }),
-    light3: third('Far Point', 'stab', 9, 41, 2.6, { r: 18, back: 0, blow: { vx: 9, vy: 4.5 } }),
+    light: jab('Point Check', 'stab', 5, 30, 1.75, { r: 8, hi: 1.4 }),
+    light2: second('Haft Rap', 'backfist', 6, 30, 1.6, { r: 11, hi: 1.4 }),
+    light3: third('Far Point', 'stab', 9, 41, 2.6, { r: 18, back: 0, blow: { vx: 9, vy: 4.5 }, hi: 1.35 }),
     heavy: big('Crescent Haft', 'strike', 11, 63, 2.5, { r: 13, back: 0 }),
-    heavy2: follow('Plunging Arc', 'overhead', 12, 62, 2.4, { r: 25, floorBounce: true, drive: { from: 1, to: 12, vx: 5 } }),
-    forwardLight: step('Measured Step', 'stab', 9, 32, 1.95, { r: 14 }),
-    forwardHeavy: breaker('Pole Vault', 'leap', 26, 60, 1.7, { r: 17, level: 'high' }),
+    heavy2: follow('Plunging Arc', 'overhead', 12, 62, 2.4, { r: 25, floorBounce: true, drive: { from: 1, to: 12, vx: 5 }, hi: 1.05 }),
+    forwardLight: step('Measured Step', 'stab', 9, 32, 1.95, { r: 14, hi: 1.4 }),
+    forwardHeavy: breaker('Pole Vault', 'leap', 26, 60, 1.7, { r: 17, level: 'high', hi: 1.4 }),
     dashAttack: slide('Under the Guard', 8, 39, 1.4, { r: 18 }),
     crouchLight: poke('Ankle Pin', 'stab', 5, 27, 1.65, { r: 10 }),
     crouchHeavy: sweep('Shaft Sweep', 10, 56, 2.0, { r: 21 }),
     airLight: airL('Skip Kick', 'airkick', 27, 1.1),
-    airHeavy: airH('Plumb Line', 'stab', 54, 1.6, { s: 7 }),
+    airHeavy: airH('Plumb Line', 'stab', 54, 1.6, { s: 7, lo: -0.2 }),
     throw: grab('Fold Over', 'toss', 92, 1.15),
     backThrow: grab('Turnstile', 'spin', 92, 1.15, true),
     special1: M({
-      name: 'Long Thrust', anim: 'stab', s: 15, a: 4, r: 22, hits: [62], reach: 4.8, back: 0, lo: 0.8, hi: 1.6, recharge: 140,
+      name: 'Long Thrust', anim: 'stab', s: 15, a: 4, r: 22, hits: [62], reach: 4.8, back: 0, lo: 0.8, hi: 1.5, recharge: 140,
       hitstun: 22, blockstun: 16, push: 5, stop: 13, heavy: true, chip: 0.08,
     }),
     special2: M({
-      name: 'Shortcut', anim: 'vanish', s: 17, a: 4, r: 21, hits: [52], reach: 1.5, back: 0.2, lo: 0.5, hi: 1.8, recharge: 150,
+      name: 'Shortcut', anim: 'vanish', s: 17, a: 4, r: 21, hits: [52], reach: 1.5, back: 0.2, lo: 0.5, hi: 1.5, recharge: 150,
       hitstun: 20, blockstun: 12, push: 3, stop: 9, heavy: false, chip: 0.12, invuln: [2, 19], teleport: 14,
     }),
     crownArt: M({
-      name: 'Blind Corner', anim: 'stab', s: 10, a: 48, r: 28, hits: [36, 22, 22, 22, 22, 78], reach: 4.8, back: 0.6, lo: 0, hi: 2.2,
+      name: 'Blind Corner', anim: 'stab', s: 10, a: 48, r: 28, hits: [36, 22, 22, 22, 22, 78], reach: 4.8, back: 0.6, lo: 0, hi: 1.65,
       hitstun: 22, blockstun: 14, push: 0.4, stop: 8, lastStop: 28, heavy: true, chip: 0.1, pin: 30, blow: { vx: 11, vy: 7 }, invuln: [0, 16], noJuggleLimit: true,
       blinks: [15, 23, 31, 39, 47],
     }),
-    finisher: finale('No Way Out but Through', 'stab', [24, 42, 60, 100], 38),
+    finisher: finale('No Way Out but Through', 'stab', [22, 42, 62, 84, 132], 44, [7, 8, 8, 10, 34], { vx: 9, vy: 6 }),
   },
   // Ordinary fists; the tether does the work.
   tessel: {
     light: jab('Relay Palm', 'palm', 4, 30, 1.1),
-    light2: second('Return Signal', 'backfist', 5, 30, 1.2),
+    light2: second('Return Signal', 'backfist', 5, 30, 1.2, { hi: 1.4 }),
     light3: third('Spiral Key', 'spinkick', 8, 40, 1.3, { blow: { vx: 8, vy: 5.5 } }),
-    heavy: big('Hex Cartwheel', 'axekick', 12, 61, 1.4, { r: 19 }),
-    heavy2: follow('Flip Side', 'roundhouse', 14, 63, 1.4, { drive: undefined, vault: { from: 2, to: 12, max: 2.4 }, launch: 11.5, push: 1, r: 22 }),
+    heavy: big('Hex Cartwheel', 'axekick', 12, 61, 1.4, { r: 19, hi: 1.45 }),
+    heavy2: follow('Flip Side', 'roundhouse', 14, 63, 1.4, { drive: undefined, vault: { from: 2, to: 12, max: 2.4 }, launch: 11.5, push: 1, r: 22, hi: 1.4 }),
     forwardLight: step('Toe Ping', 'frontkick', 8, 34, 1.4, { push: 4 }),
-    forwardHeavy: breaker('Raised Vertex', 'flyknee', 23, 60, 1.2),
+    forwardHeavy: breaker('Raised Vertex', 'flyknee', 23, 60, 1.2, { hi: 1.15 }),
     dashAttack: slide('Under Grid', 7, 43, 1.25),
     crouchLight: poke('Grid Tap', 'kick', 5, 26, 1.05),
-    crouchHeavy: uppercut('Rising Facet', 9, 53, 1.0),
+    crouchHeavy: uppercut('Rising Facet', 9, 53, 1.0, { hi: 1.95 }),
     airLight: airL('Drift Kick', 'airkick', 29, 0.9),
     airHeavy: airH('Tile Breaker', 'axekick', 53, 1.15),
     throw: grab('Lattice Whirl', 'spin', 98, 1.1),
@@ -436,58 +488,87 @@ export const MOVE_DATA: Record<FighterId, Record<MoveSlot, MoveData>> = {
     crownArt: fire('Full Mosaic', 'tether', 24, 26, 34, 'hive', CROWN_PROJ.tether!.dmg + PROJ.hive.dmg * PROJ.hive.hits, {
       reach: 11, proj: [{ kind: 'tether', at: 24, count: 1, every: 0 }, { kind: 'hive', at: 38, count: 1, every: 0 }], invuln: [0, 18],
     }),
-    finisher: finale('The Last Tile', 'roundhouse', [22, 40, 58, 94], 40),
+    finisher: finale('The Last Tile', 'roundhouse', [22, 42, 64, 86, 136], 44, [6, 8, 9, 10, 34], { vx: 10, vy: 7 }),
   },
   // Pistons and ordnance.
   ramjack: {
     light: jab('Piston Jab', 'jab', 4, 31, 1.15),
     light2: second('Crank Hook', 'hook', 6, 30, 1.25),
-    light3: third('Overpressure', 'uppercut', 8, 40, 1.15, { r: 16, hi: 2.6, launch: 12, push: 0.5 }),
-    heavy: big('Ram Cross', 'cross', 12, 64, 1.55, { r: 17, armor: 1, push: 7.5, stop: 13 }),
-    heavy2: follow('Hull Breach', 'shoulder', 12, 64, 1.3, { r: 24, stop: 16, blow: { vx: 15, vy: 5.5 }, drive: { from: 1, to: 15, vx: 9.5 } }),
-    forwardLight: step('Elbow Joint', 'elbow', 8, 37, 1.25),
-    forwardHeavy: breaker('Drop Forge', 'overhead', 24, 62, 1.35),
-    dashAttack: rush('Shunt', 'shoulder', 8, 49, 1.1, { blow: { vx: 9, vy: 5 } }),
+    light3: third('Overpressure', 'uppercut', 8, 40, 1.15, { r: 16, hi: 2.05, launch: 12, push: 0.5 }),
+    heavy: big('Ram Cross', 'cross', 12, 64, 1.55, { r: 17, armor: 1, push: 7.5, stop: 13, hi: 1.4 }),
+    heavy2: follow('Hull Breach', 'shoulder', 12, 64, 1.3, { r: 24, stop: 16, blow: { vx: 15, vy: 5.5 }, drive: { from: 1, to: 15, vx: 9.5 }, hi: 1.1 }),
+    forwardLight: step('Elbow Joint', 'elbow', 8, 37, 1.25, { hi: 1.4 }),
+    forwardHeavy: breaker('Drop Forge', 'overhead', 24, 62, 1.35, { hi: 0.9 }),
+    dashAttack: rush('Shunt', 'shoulder', 8, 49, 1.1, { blow: { vx: 9, vy: 5 }, hi: 1.1 }),
     crouchLight: poke('Tread Kick', 'kick', 5, 28, 1.05),
-    crouchHeavy: uppercut('Jack Lift', 9, 59, 1.05),
+    crouchHeavy: uppercut('Jack Lift', 9, 59, 1.05, { hi: 2.1 }),
     airLight: airL('Valve Knee', 'flyknee', 32, 0.9),
     airHeavy: airH('Freight Drop', 'overhead', 62, 1.2, { stop: 13 }),
     throw: grab('Clamp and Dump', 'shoulder', 103, 1.2),
     backThrow: grab('Scrap Press', 'slam', 103, 1.2, true),
-    special1: fire('Palm Cannon', 'blast', 12, 3, 17, 'blast', PROJ.blast.dmg, { recharge: 160 }),
+    special1: fire('Palm Cannon', 'blast', 12, 3, 17, 'blast', PROJ.blast.dmg, { air: true, hang: { from: 0, to: 15 }, recharge: 160 }),
     special2: M({
-      name: 'Pile Driver', anim: 'flurry', s: 8, a: 24, r: 18, hits: [19, 19, 19, 32], reach: 1.35, back: 0.2, lo: 0.5, hi: 1.8, recharge: 130,
+      name: 'Pile Driver', anim: 'flurry', s: 8, a: 24, r: 18, hits: [19, 19, 19, 32], reach: 1.35, back: 0.2, lo: 0.5, hi: 1.15, recharge: 130,
       hitstun: 18, blockstun: 12, push: 3.5, stop: 5, lastStop: 15, heavy: false, chip: 0.12, drive: { from: 5, to: 33, vx: 4.5 }, blow: { vx: 13, vy: 6 },
     }),
     crownArt: fire('Rocket Salvo', 'salvo', 14, 30, 24, 'rocket', PROJ.rocket.dmg * 6, {
       reach: 10, proj: [{ kind: 'rocket', at: 14, count: 6, every: 5 }], armor: 99, invuln: [0, 8],
     }),
-    finisher: finale('Full Head of Steam', 'uppercut', [24, 38, 52, 104], 36),
+    finisher: finale('Full Head of Steam', 'cross', [18, 30, 42, 60, 80, 128], 44, [5, 6, 8, 9, 11, 34], { vx: 11, vy: 7 }),
   },
   // The storm vane: broader and heavier than the spear, a little shorter, and slow to bring round again.
   thunderhead: {
-    light: jab("Drover's Nudge", 'butt', 5, 30, 1.45, { r: 10 }),
+    light: jab("Drover's Nudge", 'butt', 5, 30, 1.45, { r: 10, hi: 1.6 }),
     light2: second('Long Pasture', 'arc', 7, 28, 1.75, { r: 13 }),
     // The third swing discharges: the vane's cut, then the shock that jumps from it.
-    light3: third('Static Lash', 'arcback', 9, 0, 1.85, { hits: [33, 16], a: 6, r: 20, stop: 7, lastStop: 12, push: 1.2, blow: { vx: 5.5, vy: 7 } }),
-    heavy: big('Weather Turn', 'strike', 12, 70, 2.1, { r: 19, back: 0, hi: 1.85, stop: 14 }),
+    light3: third('Static Lash', 'arcback', 9, 0, 1.85, { hits: [33, 16], a: 6, r: 20, stop: 7, lastStop: 12, push: 1.2, blow: { vx: 5.5, vy: 7 }, hi: 2.2 }),
+    heavy: big('Weather Turn', 'strike', 12, 70, 2.1, { r: 19, back: 0, hi: 1.5, stop: 14 }),
     heavy2: follow('Ridge Lifter', 'scoop', 12, 65, 1.85, { r: 25, hi: 2.4, launch: 13, push: 1, drive: { from: 1, to: 12, vx: 7 } }),
-    forwardLight: step("Herdsman's Reach", 'arc', 10, 37, 1.7, { r: 15 }),
-    forwardHeavy: breaker('Over the Stile Kick', 'vaultkick', 24, 64, 1.5, { r: 17 }),
+    forwardLight: step("Herdsman's Reach", 'arc', 10, 37, 1.7, { r: 15, hi: 1.4 }),
+    forwardHeavy: breaker('Over the Stile Kick', 'vaultkick', 24, 64, 1.5, { r: 17, hi: 1.5 }),
     dashAttack: rush('Gate Crash', 'crossram', 8, 45, 1.2, { r: 19, blow: { vx: 8, vy: 5 } }),
     crouchLight: poke('Heather Tap', 'butt', 5, 27, 1.4, { r: 10 }),
     crouchHeavy: sweep('Bog Sweep', 11, 59, 1.95, { r: 24 }),
     airLight: airL('Hopping Heel', 'airkick', 29, 1.0),
-    airHeavy: airH('Hailstone', 'overhead', 58, 1.5, { s: 7, stop: 12 }),
+    airHeavy: airH('Hailstone', 'overhead', 58, 1.5, { s: 7, stop: 12, lo: 0 }),
     throw: grab('Stray Lamb', 'shoulder', 110, 1.15),
     backThrow: grab('Out to Pasture', 'toss', 110, 1.15, true),
-    special1: fire('Call Down', 'summon', 15, 4, 18, 'bolt', PROJ.bolt.dmg, { reach: 10, recharge: 180 }),
+    special1: fire('Call Down', 'summon', 15, 4, 18, 'bolt', PROJ.bolt.dmg + 22, {
+      reach: 10, recharge: 200, cast: { dmg: 22, hitstun: 18, blockstun: 14, push: 6.5, stop: 10, chip: 0.06 },
+    }),
     special2: M({
-      name: 'Storm Leap', anim: 'polevault', s: 38, a: 9, r: 14, hits: [75], level: 'high', reach: 1.65, back: 0.3, lo: -0.4, hi: 1.3, recharge: 120,
+      name: 'Storm Leap', anim: 'polevault', s: 38, a: 9, r: 14, hits: [75], level: 'high', reach: 1.65, back: 0.3, lo: 0, hi: 1.3, recharge: 120,
       hitstun: 22, blockstun: 16, push: 4, stop: 14, heavy: true, chip: 0.12, slam: true, endOnLand: true, lift: { from: 8, to: 21, vy: 6.6 }, clears: [11, 34], leap: { at: 8, air: 39, gap: 0.95, max: 8 },
     }),
     crownArt: fire('The Herd Arrives', 'crown', 24, 4, 16, 'storm', CROWN_PROJ.bolt!.dmg * STORM.count, { reach: 10, level: 'mid', invuln: [0, 24] }),
-    finisher: finale('Weather Closes In', 'polevault', [30, 52, 98], 40),
+    finisher: finale('Weather Closes In', 'polevault', [26, 48, 70, 94, 146], 46, [9, 9, 10, 12, 34], { vx: 6, vy: 7 }),
+  },
+  // Legs and cable: quick, long for bare feet, and light. Her strings carry her past the end of a fist; up close she would rather leave.
+  highwire: {
+    light: jab('Toe Clip', 'kick', 4, 30, 1.25, { hi: 1.35 }),
+    light2: second('Crossover', 'roundhouse', 5, 30, 1.35, { hi: 1.7 }),
+    light3: third('Slingshot Heel', 'spinkick', 8, 42, 1.45, { blow: { vx: 9, vy: 5 }, hi: 1.75 }),
+    heavy: big('Bar Swing', 'barswing', 11, 62, 1.8, { r: 17, back: 0, hi: 1.7 }),
+    heavy2: follow('Let Go', 'axekick', 12, 60, 1.4, { r: 24, hi: 2.6, launch: 12, push: 0.8, drive: { from: 1, to: 11, vx: 6 } }),
+    forwardLight: step('Step Off', 'frontkick', 8, 35, 1.6, { hi: 1.65 }),
+    forwardHeavy: breaker('Plumb Bob', 'axekick', 23, 56, 1.35, { level: 'high' }),
+    dashAttack: rush('Zip Kick', 'barswing', 8, 46, 1.4, { blow: { vx: 8, vy: 5 }, hi: 1.5 }),
+    crouchLight: poke('Ankle Hitch', 'kick', 5, 25, 1.15),
+    crouchHeavy: sweep('Trip Wire', 10, 52, 1.6),
+    airLight: airL('Free Swing', 'airkick', 27, 0.95),
+    airHeavy: airH('Dead Weight', 'barswing', 52, 1.1, { reel: 'head', lo: -0.1 }),
+    throw: grab('Over the Side', 'toss', 98, 1.1),
+    backThrow: grab('Counterweight', 'suplex', 98, 1.1, true),
+    special1: fire('Anchor', 'anchor', 14, 12, 28, 'hook', PROJ.hook.dmg + 45, {
+      reach: 5.6, recharge: 200, zip: { speed: 17, dmg: 45, hitstun: 24, push: 2.4, stop: 11, recovery: 13 },
+    }),
+    // The kick lands behind them, on the way down.
+    special2: M({
+      name: 'Swing', anim: 'overswing', s: 36, a: 13, r: 14, hits: [68], level: 'high', reach: 1.15, back: 0.4, lo: 0.55, hi: 1.4, recharge: 130,
+      hitstun: 22, blockstun: 15, push: 3.5, stop: 12, heavy: true, chip: 0.12, slam: true, endOnLand: true, lift: { from: 6, to: 15, vy: 10.3 }, leap: { at: 6, air: 43, gap: 0.8, max: 9, over: 1.1 },
+    }),
+    crownArt: cradle(),
+    finisher: finale('No Net', 'cradle', [20, 38, 58, 80, 132], 46, [6, 8, 9, 6, 34], { vx: 3, vy: 5 }),
   },
 };
 

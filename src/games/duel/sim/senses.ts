@@ -9,7 +9,7 @@
  * ordinary rules (a walk goes on, a jump comes down, a strike runs its course).
  * What the rival has decided since then is not in it.
  */
-import { FIGHTERS, type FighterId } from '../config/fighters';
+import { ROSTER as FIGHTERS, type FighterId } from '../config/fighters';
 import { MOVE_DATA, moveLength } from './moves';
 import { STAGE_HALF, type DuelState, type FighterState, type FighterStateName, type MoveSlot, type ProjectileKind, type StageProp } from './types';
 

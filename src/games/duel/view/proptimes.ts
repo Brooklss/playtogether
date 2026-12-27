@@ -9,6 +9,8 @@ import { BLAST, GRAB, HAZARD } from '../sim/props';
 export const PROP_TIMES = {
   /** Ticks a hazard warns before it fires. */
   warning: HAZARD.warning,
+  /** And how long it goes on. */
+  active: HAZARD.active,
   /** Ticks a struck barrel or canister slides before it blows up by itself. */
   fuse: BLAST.fuse,
   /** Metres its blast reaches. */

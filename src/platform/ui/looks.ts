@@ -14,13 +14,17 @@ function shiftOf(groups: LookGroup[], i: number) {
 /** Which choice of group `i` a look holds (0 when out of range). */
 export function getPart(look: number, groups: LookGroup[], i: number): number {
   if (!(look >= 0)) return 0;
-  const part = (Math.floor(look) >>> shiftOf(groups, i)) & ((1 << groups[i].bits) - 1);
+  const { bits, extensionBit } = groups[i];
+  const low = (Math.floor(look) >>> shiftOf(groups, i)) & ((1 << bits) - 1);
+  const part = extensionBit === undefined ? low : low | (((look >>> extensionBit) & 1) << bits);
   return part < groups[i].choices.length ? part : 0;
 }
 
 export function setPart(look: number, groups: LookGroup[], i: number, part: number): number {
   const s = shiftOf(groups, i), mask = ((1 << groups[i].bits) - 1) << s;
-  return ((look >= 0 ? Math.floor(look) : 0) & ~mask) | ((part << s) & mask);
+  const v = ((look >= 0 ? Math.floor(look) : 0) & ~mask) | ((part << s) & mask);
+  const { bits, extensionBit } = groups[i];
+  return extensionBit === undefined ? v : (v & ~(1 << extensionBit)) | (((part >>> bits) & 1) << extensionBit);
 }
 
 /** How many groups differ from their first ("standard") choice, the first group aside. */

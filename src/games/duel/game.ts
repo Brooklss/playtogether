@@ -6,6 +6,8 @@
  *  - against the computer: one player, the computer plays the other side.
  *  - practice:             one player and a sparring partner that follows a
  *                          script (see view/practice.ts).
+ *  - the Crown Circuit:    one player against everybody in turn (ladder.ts is the
+ *                          run, view/hudladder.ts its cards). Never online.
  *  - two on one keyboard:  both sides are read from this device.
  *  - online:               the host plays side 0 (left), the other player
  *                          side 1. See "Networking" below.
@@ -35,25 +37,33 @@ import type * as THREE from 'three';
 import type { RenderCore } from '../../platform/render/renderCore';
 import type { GameContext, GameInstance, PlayerInfo } from '../../platform/types';
 import { BinReader, BinWriter, toBytes } from '../../platform/net/codec';
-import { FIGHTERS, unpackPick } from './config/fighters';
-import { packInput, unpackInput, type CpuMemory, type DuelEvent, type DuelState, type FighterInput, type PropSkin } from './sim/types';
+import { ROSTER as FIGHTERS, unpackPick } from './config/fighters';
+import { packInput, unpackInput, type CpuMemory, type DuelEvent, type DuelOptions, type DuelState, type DuelViewOptions, type FighterInput, type PropSkin } from './sim/types';
 import { DuelSim } from './sim/duel';
 import { GuestSync, HostSync } from './net/sync';
 import { SNAP_VERSION, readInputs } from './net/protocol';
 import { cpuInput, newCpuMemory } from './sim/ai';
 import { MOVES } from './sim/moves';
 import { STAGE_PROPS } from './sim/props';
-import { DuelView, STAGES, paintAhead } from './view/stage';
-import { cutCostume, preloadHeroes } from './view/heroes';
+import { DuelView, STAGES, loadStage, viewParts, type ViewParts } from './view/stage';
+import { cutCostume, preloadHeroes, preloadLineUp } from './view/heroes';
 import { RUNG, STRUCK } from './view/moments';
 import { DuelHud, type MoveListColumn, type SideInfo } from './view/hud';
 import type { SideKeys } from './view/hudplus';
+import { HudReplay } from './view/hudreplay';
+import { ReplayTape, SlowClock, type ReplayFrame } from './view/replay';
 import { Practice } from './view/practice';
 import { MenuInput, SelectFlow, type CursorMessage, type Pick, type Seat, type SelMessage } from './view/selectflow';
 import { SelectSet, type Spot } from './view/selectset';
 import { DOOR, VersusGraphics, type VersusSide } from './view/versus';
 import { DuelSound } from './sound';
-import { DuelInput, KEY_LABELS, PAD_LABELS, wantsTouch } from './input';
+import { CIRCUIT_ROUNDS, RECORD_KEY, addRun, boutOf, endRun, finishBout, isChampion, newRun, readRecord, retryBout, tally, type CircuitRecord, type CircuitRun } from './ladder';
+import { LadderCards } from './view/hudladder';
+import { loadGameData, saveGameData } from '../../platform/storage';
+import { DuelInput, wantsTouch, type Slot } from './input';
+import { situationOf } from './feel';
+import { InputLog } from './view/inputlog';
+import { padButtonName, padFamily } from '../../platform/input/pads';
 
 // The tool that makes the menus' pictures of heroes and stages: see view/selectpictures.ts.
 if (import.meta.env.DEV && typeof window !== 'undefined') void import('./view/selectpictures');
@@ -85,9 +95,14 @@ type SetupMessage = SelMessage | CursorMessage | { k: 'hi' } | { k: 'rdy'; n: nu
 /** Host → everybody: the next match. `who` = peer id of the guest; anybody else only watches. */
 interface GoMessage { k: 'go'; plan: MatchPlan; kind: ShowKind; who: string }
 
+/** A match's picture: the view, what it gave the renderer, and which match it was built for. */
+interface Ahead { key: string; view: DuelView; picture: { scene: THREE.Scene; camera: THREE.PerspectiveCamera; finish: RenderCore['finish']; exposure: number } | null }
+
 const NO_GUEST = 255;
 /** Bytes of a snapshot before the part of net/protocol.ts: version, plan, and a mark of who the guest is. */
 const SNAP_HEADER = 13;
+/** Where among them the stage is. */
+const STAGE_BYTE = 6;
 /** Seconds the host waits behind the doors for a guest whose computer is slower. */
 const WAIT_FOR_GUEST = 12;
 const SIDE_COLORS = ['#ff2d46', '#4cc4ff'];
@@ -95,10 +110,10 @@ const CPU_COLOR = '#9aa4b5';
 const SKILL: Record<string, number> = { easy: 0.25, normal: 0.6, hard: 1 };
 /** The three things worth knowing first, for the controls hint. */
 const TRICKS: [string, string][] = [['String', 'keep pressing Light, up to three hits'], ['Parry', 'tap Block just before a hit lands'], ['Dodge', 'tap down twice']];
-const TOUCH_LABELS = { move: 'Stick ← →', jump: 'Stick ↑', crouch: 'Stick ↓', light: 'Light', heavy: 'Heavy', special: 'Special', block: 'Block' };
+const TOUCH_LABELS = { move: 'Stick ← →', jump: 'Stick ↑', crouch: 'Stick ↓', light: 'Light', heavy: 'Heavy', special: 'Special', block: 'Block', dash: 'Dash', dodge: 'Dodge' };
 
 /** Each stage has its own score. */
-const STAGE_MUSIC = ['duel-rooftops', 'duel-avenue', 'duel-reactor', 'duel-hall'];
+const STAGE_MUSIC = ['duel-rooftops', 'duel-avenue', 'duel-reactor', 'duel-hall', 'duel-avenue', 'duel-rooftops'];
 const musicFor = (stage: number) => STAGE_MUSIC[stage] ?? 'duel-hall';
 
 export class DuelGame implements GameInstance {
@@ -133,6 +148,19 @@ export class DuelGame implements GameInstance {
   private keysKey = '';
   /** Turns what happens into sound. */
   private sound: DuelSound;
+  /** The knockout replay: records the match, and holds it while it plays (view/replay.ts). Its graphics. */
+  private tape: ReplayTape | null = null;
+  private tapeHud: HudReplay | null = null;
+  /** Slow motion on the biggest moments, when nobody else is in the match; online only the picture lingers. */
+  private slow = new SlowClock();
+  /** A Crown Art was let go in this tick and has not connected yet, by side; an attack button was down last tick. */
+  private crowned = [-999, -999]; private pressed = true;
+
+  // The Crown Circuit: the run that is on, what was saved before it began, and its cards.
+  private circuit: CircuitRun | null = null;
+  private circuitBefore: CircuitRecord = readRecord(null);
+  private circuitsDrawn = 0;
+  private cards!: LadderCards;
 
   // Announcer and panels.
   private announced = new Set<string>();
@@ -183,6 +211,13 @@ export class DuelGame implements GameInstance {
     const { net, loading, options } = this.ctx;
     this.skill = SKILL[String(options.cpuSkill ?? 'normal')] ?? SKILL.normal;
     this.input.enabled = () => this.ctx.input.enabled;
+    this.input.settings = () => this.ctx.settings.fight;
+    this.input.onPad = (what, who, pad) => {
+      const whose = this.input.couch ? `Player ${who + 1}` : '';
+      if (what === 'joined') { if (whose) this.ctx.toast(`Gamepad: ${whose}${this.at === 'select' ? `. ${padButtonName(8, padFamily(pad!.id))} swaps the players` : ''}`); return; }
+      this.ctx.toast(`${whose ? `${whose}'s` : 'The'} gamepad is gone${this.alone ? '' : '. The keyboard works too'}`, 'warn');
+      if (this.alone && this.at === 'fight') this.ctx.input.press('pause');
+    };
     this.hud = new DuelHud(this.ctx.hud, () => this.hud.toggleMoves());
     this.hud.plus.onSound = (name, side, rank) => {
       // Only for whoever plays here: the rival's dials are their business.
@@ -190,12 +225,16 @@ export class DuelGame implements GameInstance {
       if (name === 'ready') this.ctx.audio.sfx('duelReadyTick', 0.5, rank ? 0.84 : 1); else this.ctx.audio.sfx('duelRank', 0.5, 0.8 + rank * 0.1);
     };
 
+    this.tapeHud = new HudReplay(this.hud.root);
     this.hud.root.style.visibility = 'hidden';
     this.vs = new VersusGraphics(this.ctx.hud, () => this.skipShow());
-    this.menu = new MenuInput(this.input.enabled, (who, a) => {
-      if (this.at === 'select') this.flow?.press(who, a);
+    this.cards = new LadderCards(this.ctx.hud, () => this.ctx.audio.sfx('duelReadyTick', 0.55));
+    this.menu = new MenuInput(this.input, (who, a) => {
+      if (this.cards.open) this.cards.press(a);
+      else if (this.at === 'select') this.flow?.press(who, a);
       else if (this.at === 'show' && a === 'ok') this.skipShow();
     });
+    this.menu.choosing = () => this.at === 'select';
     net.on('di', (data: unknown, from: string) => this.onGuestInput(data, from));
     net.on('ds', (data: unknown, from: string) => this.onSetup(data as SetupMessage, from));
 
@@ -206,9 +245,9 @@ export class DuelGame implements GameInstance {
     loading.progress(0.15, 'Calling the fighters');
     // A guest may have walked in on a fight, or on an introduction: ask, and give the host a moment to answer.
     const listen = net.isHost() ? null : this.listen();
-    await preloadHeroes(this.ctx.assets);
+    if (practice) await preloadHeroes(this.ctx.assets, false); else await preloadLineUp(this.ctx.assets, (f) => loading.progress(0.15 + 0.35 * f));
     if (this.disposed) return;
-    if (practice) { await this.startPractice(); if (this.disposed) return; loading.progress(0.9, 'Your sparring partner is ready'); await this.warmStage(); if (!this.disposed) this.begin(); return; }
+    if (practice) { await this.startPractice(); if (this.disposed) return; loading.progress(0.7, 'Your sparring partner is ready'); await this.warmStage(); if (!this.disposed) this.begin(); return; }
     await listen;
     if (this.disposed) return;
 
@@ -217,7 +256,9 @@ export class DuelGame implements GameInstance {
       // The introduction is on already: get the stage ready and join them at the bell.
       this.mode = 'online';
       this.seatMe(early.who, early.plan.guestSide);
-      await nextFrame();
+      loading.progress(0.6, 'They are waiting for you');
+      await this.foresee(early.plan);
+      if (this.disposed) return;
       this.newMatch(early.plan);
       await this.warmStage();
       if (this.disposed) return;
@@ -227,26 +268,26 @@ export class DuelGame implements GameInstance {
     }
     if (!net.isHost() && early instanceof Uint8Array) {
       this.mode = 'online';
-      await nextFrame();
+      loading.progress(0.6, 'The fight is on already');
+      await this.fetchStage(early[STAGE_BYTE]);
+      if (this.disposed) return;
       this.at = 'fight'; this.ready = true;
       this.applyState(early);
       if (this.sim) { this.begin(); return; }
       this.ready = false; this.at = 'show';
     }
-    // Everybody else chooses. One hero per frame: each takes a while the first time (their costume is cut to fit).
+    // Everybody else chooses. One hero at a time, with a breath between them for the loading screen and for messages from the other player.
     this.set = new SelectSet(this.ctx.render);
     this.ctx.render.hold = true;
     try {
       const n = FIGHTERS.length;
       for (let i = 0; i < n; i++) {
-        loading.progress(0.2 + 0.7 * (i / n), `${FIGHTERS[i].name} is on the way`);
-        // (a breath between them, for the loading screen and for messages from the other player)
-        await new Promise((r) => setTimeout(r, 30));
+        loading.progress(0.5 + 0.2 * (i / n), `${FIGHTERS[i].name} is on the way`);
+        await nextFrame();
         if (this.disposed) return;
         this.set.addHero();
       }
-      for (let i = 0; ; i++) { await nextFrame(); if (this.disposed) return; if (paintAhead(i)) break; }
-      loading.progress(0.92, 'Lights up');
+      loading.progress(0.7, 'Lights up');
       this.set.show();
       await nextFrame();
       await this.warmSet();
@@ -260,6 +301,8 @@ export class DuelGame implements GameInstance {
     // Draw it once behind the loading screen, so that its first frame costs nothing.
     this.flow?.draw(0);
     this.ctx.render.render(1 / 60);
+    // While they choose: what every stage is made of.
+    void preloadHeroes(this.ctx.assets);
   }
 
   // ------------------------------------------------------------------ before the fight
@@ -270,7 +313,7 @@ export class DuelGame implements GameInstance {
     return new Promise<void>((done) => {
       let n = 0;
       const ask = () => {
-        if (this.disposed || this.heard || net.isHost() || n++ >= 10) { clearInterval(timer); done(); return; }
+        if (this.disposed || this.heard || net.isHost() || n++ >= 5) { clearInterval(timer); done(); return; }
         net.send('ds', { k: 'hi' }, net.hostId());
       };
       const timer = setInterval(ask, 250);
@@ -284,7 +327,7 @@ export class DuelGame implements GameInstance {
     if (!set) return;
     for (let i = 0; i < FIGHTERS.length; i += 2) { set.point(0, spot(i), true); if (i + 1 < FIGHTERS.length) set.point(1, spot(i + 1), true); }
     set.update(1 / 60);
-    await Promise.race([core.warm(set.scene, set.camera).catch(() => {}), new Promise((r) => setTimeout(r, 15000))]);
+    await this.warming(set, 0.7);
     if (this.disposed) return;
     core.hold = false;
     // With their mirror images in the floor.
@@ -299,7 +342,17 @@ export class DuelGame implements GameInstance {
     const p = this.picture, core = this.ctx.render;
     if (!p) return;
     core.hold = true;
-    try { await Promise.race([core.warm(p.scene, p.camera).catch(() => {}), new Promise((r) => setTimeout(r, 15000))]); } finally { core.hold = false; }
+    try { await (this.warmed?.scene === p.scene ? this.warmed.done : this.warming(p, 0.7)); } finally { core.hold = false; }
+  }
+
+  /** Get the shaders, meshes and pictures of a scene onto the graphics chip. `from`: the loading bar goes on from here, by the shaders that are ready. */
+  private async warming(p: { scene: THREE.Scene; camera: THREE.PerspectiveCamera }, from?: number): Promise<void> {
+    const core = this.ctx.render;
+    const timer = from === undefined ? 0 : setInterval(() => {
+      const all = (core.renderer?.info.programs ?? []) as unknown as { isReady(): boolean }[];
+      if (all.length) this.ctx.loading.progress(from + (0.97 - from) * all.filter((q) => q.isReady()).length / all.length);
+    }, 100);
+    try { await Promise.race([core.warm(p.scene, p.camera).catch(() => {}), new Promise((r) => setTimeout(r, 15000))]); } finally { clearInterval(timer); }
   }
 
   /** The players in this room and how they play. */
@@ -336,10 +389,7 @@ export class DuelGame implements GameInstance {
     this.mode = 'practice'; this.mySide = 0; this.guestId = null;
     const plan = this.makePlan(0, [this.ctx.net.self(), null], 'practice');
     this.ctx.audio.prepareMusic(musicFor(plan.stage)); this.sound.prepare(plan.stage);
-    // The slow parts one by one, so that the loading screen keeps moving.
-    for (let i = 0; ; i++) { await nextFrame(); if (paintAhead(i)) break; }
-    for (const f of plan.fighters) { await nextFrame(); if (FIGHTERS[f]) cutCostume(FIGHTERS[f]); }
-    await nextFrame();
+    await this.foresee(plan);
     if (this.disposed) return;
     this.newMatch(plan);
   }
@@ -349,10 +399,13 @@ export class DuelGame implements GameInstance {
     const { net, options } = this.ctx, host = net.isHost();
     if (!this.plan) this.mySide = host ? 0 : 1;
     this.seatPlayers();
+    const was = this.circuit;
+    this.circuit = null; this.cards.close();
     const other = (1 - this.mySide) as 0 | 1, mode = this.mode;
     const from = this.plan ?? this.makePlan(serial, this.humans(), mode);
+    if (was && !this.plan) { from.fighters[this.mySide] = was.hero; from.outfits[this.mySide] = was.outfit; } // (a run nobody started yet: the cursor stays where it was)
     const seats = [0, 1].map((i): Seat => ({
-      who: i === this.mySide ? 'local' : mode === 'online' ? 'remote' : mode === 'couch' ? 'local2' : mode === 'practice' ? 'none' : 'cpu',
+      who: i === this.mySide ? 'local' : mode === 'online' ? 'remote' : mode === 'couch' ? 'local2' : mode === 'practice' || this.circuitMode ? 'none' : 'cpu',
       fighter: i === other && (mode === 'cpu' || mode === 'practice') ? -1 : from.fighters[i], outfit: from.outfits[i], locked: false,
     })) as [Seat, Seat];
     const opt = Number(options.stage), cpu = Number(options.cpuFighter);
@@ -360,10 +413,10 @@ export class DuelGame implements GameInstance {
     this.flow?.dispose();
     this.menu!.couch = mode === 'couch';
     this.set!.dim = 0;
-    this.flow = new SelectFlow(this.ctx, this.set!, { seats, mine: this.mySide, serial, stage: fixed, cpuFighter: options.cpuFighter !== undefined && options.cpuFighter !== 'random' && Number.isInteger(cpu) ? cpu : -1, guest: () => this.guestId }, wantsTouch(this.ctx.settings.touchControls));
-    this.flow.onStageKnown = (stage) => { this.ctx.audio.prepareMusic(musicFor(stage)); this.sound.prepare(stage); };
+    this.flow = new SelectFlow(this.ctx, this.set!, { seats, mine: this.mySide, serial, stage: fixed, cpuFighter: options.cpuFighter !== undefined && options.cpuFighter !== 'random' && Number.isInteger(cpu) ? cpu : -1, guest: () => this.guestId, names: (who) => this.menu!.names(who), note: this.circuitMode ? 'The Crown Circuit' : '' }, wantsTouch(this.ctx.settings.touchControls));
+    this.flow.onStageKnown = (stage) => { if (this.circuitMode) return; this.ctx.audio.prepareMusic(musicFor(stage)); this.sound.prepare(stage); };
     if (fixed >= 0) this.flow.onStageKnown(fixed);
-    this.flow.onDone = (picks, stage) => this.launch(this.planOf(serial, picks, stage), 'full');
+    this.flow.onDone = (picks, stage) => { if (this.circuitMode) this.startCircuit(serial, picks[this.mySide]); else void this.launch(this.planOf(serial, picks, stage), 'full'); };
     this.at = 'select';
     this.onStage = false;
   }
@@ -412,6 +465,73 @@ export class DuelGame implements GameInstance {
     if (table && this.flow && !this.ctx.net.isHost()) this.takeTable(table);
     await this.wait(0.12);
     if (!gone()) this.vs!.open();
+  }
+
+  // ------------------------------------------------------------------ the Crown Circuit
+
+  /** Playing alone, and the lobby or the home page asked for the Circuit. */
+  private get circuitMode() { return this.mode === 'cpu' && String(this.ctx.options.alone) === 'circuit'; }
+
+  /** The fighter is chosen: draw a run and show the way up. */
+  private startCircuit(serial: number, pick: Pick) {
+    this.run++;
+    this.at = 'show'; this.coming = null;
+    this.flow?.dispose(); this.flow = null;
+    if (this.set) this.set.dim = 1;
+    this.circuitBefore = readRecord(loadGameData('duel', RECORD_KEY));
+    this.circuit = newRun(pick.fighter, pick.outfit, mix(this.ctx.seed, 101 + this.circuitsDrawn++));
+    this.cards.ladder(this.circuit, [{ label: 'Start the run', primary: true, go: () => this.nextBout(serial) }, { label: 'Change fighter', go: () => this.openFlow(serial) }]);
+    this.readAhead(this.circuit, serial);
+    this.sound.cue('swish');
+  }
+
+  /** The bout the run is at, as a match. */
+  private boutPlan(c: CircuitRun, serial: number): MatchPlan {
+    const b = boutOf(c), me = this.mySide, plan = this.makePlan(serial, this.humans(), 'cpu');
+    plan.fighters[me] = c.hero; plan.outfits[me] = c.outfit; plan.fighters[1 - me] = b.rival; plan.outfits[1 - me] = b.outfit;
+    plan.stage = b.stage; plan.roundsToWin = CIRCUIT_ROUNDS;
+    return plan;
+  }
+
+  /** On to the bout the run is at. */
+  private nextBout(serial = (this.plan.serial + 1) & 255) {
+    const c = this.circuit;
+    if (!c || !this.alone) return;
+    const plan = this.boutPlan(c, serial);
+    this.cards.close();
+    this.ctx.audio.sfx('duelReady', 0.7);
+    void this.launch(plan, 'full');
+  }
+
+  /** Get the next bout ready while its card is read (once the card stands still). */
+  private readAhead(c: CircuitRun, serial: number) {
+    setTimeout(() => { if (!this.disposed && this.circuit === c && this.cards.open && c.state === 'on') void this.foresee(this.boutPlan(c, serial)); }, 700);
+  }
+
+  /** A bout of the run is over: count it, save it, and say what comes next. */
+  private boutOver(c: CircuitRun, st: DuelState, winner: 0 | 1) {
+    const me = this.mySide;
+    finishBout(c, winner === me, [st.fighters[me].wins, st.fighters[1 - me].wins]);
+    // The card has the picture to itself.
+    this.hud.hideHint(); this.hud.clearAnnounce(); this.hud.root.style.visibility = 'hidden';
+    this.circuitCard(c);
+  }
+
+  private circuitCard(c: CircuitRun) {
+    const { record, best } = addRun(this.circuitBefore, c), lobby = { label: 'Lobby', go: () => this.ctx.returnToLobby() };
+    saveGameData('duel', RECORD_KEY, record);
+    this.sound.cue('swish');
+    this.readAhead(c, (this.plan.serial + 1) & 255);
+    if (c.state === 'out' || c.state === 'crowned') this.cards.end(c, record, best, [{ label: 'New run', primary: true, go: () => { this.changeFighters(); } }, lobby]);
+    else if (c.state === 'lost') this.cards.ladder(c, [{ label: 'Try again', primary: true, go: () => { if (retryBout(c)) this.nextBout(); } }, { label: 'End the run', go: () => { endRun(c); this.circuitCard(c); } }]);
+    else if (boutOf(c).final) this.cards.ladder(c, [{ label: 'To the final', primary: true, go: () => { this.cards.final(c, [{ label: 'Break the crown', primary: true, go: () => this.nextBout() }]); this.ctx.audio.musicStinger('roundStart'); } }, lobby]);
+    else this.cards.ladder(c, [{ label: 'Next bout', primary: true, go: () => this.nextBout() }, lobby]);
+  }
+
+  /** What the simulation is told of the holder's edge. */
+  private boostOf(plan: MatchPlan): DuelOptions['boost'] {
+    const boost = this.circuit && plan.guestSide === NO_GUEST ? boutOf(this.circuit).boost : null;
+    return boost ? (this.mySide === 0 ? [null, boost] : [boost, null]) : undefined;
   }
 
   /** The run that is on its way back to the line-up. */
@@ -481,7 +601,7 @@ export class DuelGame implements GameInstance {
   /** The way into a match: doors, the stage is built behind them, the introduction, the fight. */
   private async launch(plan: MatchPlan, kind: ShowKind) {
     const run = ++this.run, gone = () => run !== this.run || this.disposed;
-    const { net, audio, render: core } = this.ctx, vs = this.vs!, set = this.set;
+    const { net, audio } = this.ctx, vs = this.vs!, set = this.set;
     if (!net.isHost()) { this.newHost = false; this.mode = 'online'; }
     this.at = 'show'; this.coming = plan; this.comingKind = kind;
     this.skipped = false; this.guestReady = false;
@@ -499,10 +619,10 @@ export class DuelGame implements GameInstance {
     this.hud.root.style.visibility = 'hidden';
     this.flow?.dispose(); this.flow = null;
 
-    let warm: Promise<unknown> = Promise.resolve();
+    if (fresh) { await this.foresee(plan); if (gone()) return; }
     // (the plan may have changed meanwhile: somebody left)
     this.newMatch(this.coming, false);
-    if (fresh && this.picture) warm = Promise.race([core.warm(this.picture.scene, this.picture.camera).catch(() => {}), new Promise((r) => setTimeout(r, 15000))]);
+    const made = this.picture, warm = fresh && made ? (this.warmed?.scene === made.scene ? this.warmed.done : this.warming(made)) : Promise.resolve();
     if (full && set) {
       const colours = this.sideColors(), spotOf = (s: number): Spot => ({ fighter: plan.fighters[s], outfit: plan.outfits[s], colour: colours[s], locked: true, light: colours[s] });
       set.dim = 0;
@@ -510,11 +630,10 @@ export class DuelGame implements GameInstance {
       // Shaders first: while they are being built the graphics chip stutters, so that happens behind the
       // doors, and so do the first drawings of the stage (meshes and pictures go to the chip then).
       if (fresh) {
-        await Promise.race([warm, this.wait(2.5)]);
+        // (a stage whose shaders are not ready would hold the page up: then it is shown after the introduction, not before)
+        const ready = await Promise.race([warm.then(() => true), this.wait(2.5).then(() => false)]);
         if (gone()) return;
-        this.showStage();
-        await this.wait(0.08);
-        if (gone()) return;
+        if (ready) { this.showStage(); await this.wait(0.08); if (gone()) return; }
       }
       if (this.onStage) { set.show(); this.onStage = false; }
       await this.wait(0.1);
@@ -540,7 +659,7 @@ export class DuelGame implements GameInstance {
       vs.names(-1);
       if (!vs.shut) { vs.close('Now fighting at', name, plan.stage); await this.wait(DOOR + 0.06); if (gone()) return; }
       this.showStage();
-    } else if (fresh) { this.showStage(); await warm; if (gone()) return; }
+    } else if (fresh) { await warm; if (gone()) return; this.showStage(); }
     // The first drawings of a new scene are slow: they happen behind the doors.
     if (vs.shut) { await this.wait(0.12); if (gone()) return; }
     if (!net.isHost()) net.send('ds', { k: 'rdy', n: plan.serial }, net.hostId());
@@ -593,7 +712,7 @@ export class DuelGame implements GameInstance {
     const net = this.ctx.net;
     return [0, 1].map((s): VersusSide => {
       const mine = s === this.mySide && !this.watching, rival = this.remote(s, plan), online = plan.guestSide !== NO_GUEST;
-      return { fighter: plan.fighters[s], light: SIDE_COLORS[s], who: this.mode === 'couch' ? `Player ${s + 1}` : mine ? net.self().name || 'You' : online ? rival?.name ?? 'Rival' : plan.practice ? 'Sparring partner' : 'Computer' };
+      return { fighter: plan.fighters[s], light: SIDE_COLORS[s], who: this.mode === 'couch' ? `Player ${s + 1}` : mine ? net.self().name || 'You' : online ? rival?.name ?? 'Rival' : plan.practice ? 'Sparring partner' : this.circuit && boutOf(this.circuit).final ? 'Crownholder' : 'Computer' };
     }) as [VersusSide, VersusSide];
   }
 
@@ -614,6 +733,15 @@ export class DuelGame implements GameInstance {
         const pick = unpackPick(p.look, mix(seed, s + 1) % n);
         fighters[s] = pick.fighter;
         outfits[s] = pick.outfit;
+        if (import.meta.env.DEV && typeof location !== 'undefined' && mode === 'practice' && s === 0) {
+          const search = new URLSearchParams(location.search);
+          const wanted = search.get('fighter')?.toLowerCase();
+          const index = FIGHTERS.findIndex(f => f.name.toLowerCase() === wanted);
+          if (search.get('crownbreakers') === 'practice' && index >= 0) {
+            fighters[s] = index;
+            outfits[s] = 0;
+          }
+        }
       } else free.push(s);
     }
     // The computer's fighter (also player 2's on one keyboard): the option, or random and different.
@@ -652,7 +780,8 @@ export class DuelGame implements GameInstance {
   /** Start a match: fresh simulation, view (rebuilt only if the look changed), HUD. */
   private newMatch(plan: MatchPlan, show = true) {
     this.plan = plan;
-    this.sim = new DuelSim({ fighters: plan.fighters, roundsToWin: plan.roundsToWin, roundSeconds: plan.roundSeconds, seed: (this.ctx.seed + plan.serial * 7919) >>> 0, stage: plan.stage, practice: plan.practice });
+    this.sim = new DuelSim({ fighters: plan.fighters, roundsToWin: plan.roundsToWin, roundSeconds: plan.roundSeconds, seed: (this.ctx.seed + plan.serial * 7919) >>> 0, stage: plan.stage, practice: plan.practice, boost: this.boostOf(plan) });
+    this.tape = new ReplayTape(this.sim.options); this.slow.stop(); this.crowned = [-999, -999];
     this.host = this.ctx.net.isHost() ? new HostSync(this.sim) : null;
     this.guest = this.host ? null : new GuestSync(this.sim, this.watching ? -1 : this.mySide, this.happen);
     this.pendingEvents = [];
@@ -662,19 +791,13 @@ export class DuelGame implements GameInstance {
     this.cpuMem = [newCpuMemory((this.ctx.seed ^ 0x51) + plan.serial), newCpuMemory((this.ctx.seed ^ 0xa3) + plan.serial)];
     this.updateCtrl();
 
-    const colors = this.sideColors();
     const key = this.keyOf(plan);
     if (!this.view || key !== this.viewKey) {
       this.view?.dispose();
-      const core = this.ctx.render, was = { finish: core.finish, exposure: core.renderer.toneMappingExposure };
-      // DuelView hands its scene to the renderer as soon as it is built. During the introduction
-      // something else is on screen: keep what it asks for until `showStage`.
-      let scene: THREE.Scene | null = null, camera: THREE.PerspectiveCamera | null = null;
-      core.setView = (s, c) => { scene = s; camera = c; };
-      try { this.view = new DuelView(core, { fighters: plan.fighters, outfits: plan.outfits, colors, stage: plan.stage, roundsToWin: plan.roundsToWin }); }
-      finally { delete (core as Partial<RenderCore>).setView; }
-      this.picture = scene && camera ? { scene, camera, finish: core.finish, exposure: core.renderer.toneMappingExposure } : null;
-      core.finish = was.finish; core.renderer.toneMappingExposure = was.exposure;
+      const made = this.next?.key === key ? this.next : { key, ...this.buildView(plan) };
+      if (this.next !== made) this.forget();
+      this.next = null;
+      this.view = made.view; this.picture = made.picture;
       this.viewKey = key;
       if (show) this.showStage();
     } else if (show && !this.onStage) this.showStage();
@@ -691,6 +814,80 @@ export class DuelGame implements GameInstance {
     }
     this.refreshSides();
   }
+
+  private lookOf(plan: MatchPlan): DuelViewOptions { return { fighters: plan.fighters, outfits: plan.outfits, colors: this.sideColors(plan), stage: plan.stage, roundsToWin: plan.roundsToWin, blood: this.ctx.options.blood !== 'off' }; }
+  private buildView(plan: MatchPlan, parts?: ViewParts): Omit<Ahead, 'key'> {
+    const core = this.ctx.render, was = { finish: core.finish, exposure: core.renderer.toneMappingExposure };
+    // DuelView hands its scene to the renderer as soon as it is built. While players choose, and during the
+    // introduction, something else is on screen: keep what it asks for until `showStage`.
+    let scene: THREE.Scene | null = null, camera: THREE.PerspectiveCamera | null = null, view: DuelView;
+    core.setView = (s, c) => { scene = s; camera = c; };
+    try { view = new DuelView(core, this.lookOf(plan), parts); }
+    finally { delete (core as Partial<RenderCore>).setView; }
+    const picture = scene && camera ? { scene, camera, finish: core.finish, exposure: core.renderer.toneMappingExposure } : null;
+    core.finish = was.finish; core.renderer.toneMappingExposure = was.exposure;
+    return { view, picture };
+  }
+
+  // ------------------------------------------------------------------ the next stage, ahead of time
+
+  /** What the next match will be seen with, built and warmed up while something else is on screen. */
+  private next: Ahead | null = null;
+  /** The last scene whose shaders were (or are being) made ready before its match. */
+  private warmed: { scene: THREE.Scene; done: Promise<void> } | null = null;
+  private stages = new Map<number, Promise<void>>();
+  private got = new Set<number>();
+  private fetchStage(stage: number): Promise<void> {
+    let p = this.stages.get(stage);
+    if (!p) this.stages.set(stage, (p = loadStage(this.ctx.render, this.ctx.assets, stage).catch((e) => console.warn('[duel] stage', e)).then(() => { this.got.add(stage); })));
+    return p;
+  }
+
+  /** Get everything for this match ready, unless it is already. Its shaders go on being built when this is done (`warmed`). */
+  private foresee(plan: MatchPlan): Promise<void> {
+    const key = this.keyOf(plan);
+    if (this.next?.key === key || (this.view && this.viewKey === key)) return Promise.resolve();
+    if (this.building?.key === key) return this.building.done;
+    const mine = { key, done: Promise.resolve() };
+    this.building = mine;
+    mine.done = this.prepare(plan, key, () => this.disposed || this.building !== mine).finally(() => { if (this.building === mine) this.building = null; });
+    return mine.done;
+  }
+  private building: { key: string; done: Promise<void> } | null = null;
+
+  /** In steps: something else is on screen, and moving. */
+  private async prepare(plan: MatchPlan, key: string, stale: () => boolean): Promise<void> {
+    await this.fetchStage(plan.stage);
+    for (const f of plan.fighters) { if (stale()) return; if (FIGHTERS[f]) cutCostume(FIGHTERS[f]); }
+    await nextFrame();
+    if (stale()) return;
+    this.forget();
+    const parts = await viewParts(this.ctx.render, this.lookOf(plan), stale);
+    if (!parts) return;
+    const made = this.buildView(plan, parts);
+    this.warmed = made.picture ? { scene: made.picture.scene, done: this.warming(made.picture) } : null;
+    this.next = { key, ...made };
+  }
+
+  /** The next match will be another one after all. */
+  private forget() {
+    const old = this.next;
+    this.next = null;
+    if (!old) return;
+    const { view } = old;
+    // (not under the hands of whoever is warming it up)
+    if (this.warmed && this.warmed.scene === old.picture?.scene) { void this.warmed.done.then(() => view.dispose()); this.warmed = null; } else view.dispose();
+  }
+
+  /** While fighters are locked in and a stage is looked at: that is probably where they will fight. */
+  private guess(dt: number) {
+    const f = this.flow, plan = f?.likely && !this.circuitMode ? this.planOf(f.serial, f.likely.picks, f.likely.stage) : null, key = plan ? this.keyOf(plan) : '';
+    if (key !== this.guessed) { this.guessed = key; this.guessT = 0; }
+    if (!plan || this.guessT < 0 || (this.guessT += dt) < 0.4) return;
+    this.guessT = -1;
+    void this.foresee(plan);
+  }
+  private guessed = ''; private guessT = 0;
 
   /** What a view was built for: another match with the same key can use it again. */
   private keyOf(plan: MatchPlan) { return `${plan.fighters}|${plan.outfits}|${plan.stage}|${this.sideColors(plan)}|${plan.roundsToWin}`; }
@@ -737,8 +934,8 @@ export class DuelGame implements GameInstance {
       const first = FIGHTERS[fighter]?.name.split(' ')[0] ?? 'Fighter';
       const p = this.playerOnSide(s);
       if (this.couch) return { fighter, tag: s === 0 ? 'P1' : 'P2', winnerName: s === 0 ? (p?.name || 'Player 1') : 'Player 2' };
-      if (this.ctrl[s] === 'cpu') return { fighter, tag: 'CPU', winnerName: first };
-      if (this.ctrl[s] === 'local') return { fighter, tag: 'You', winnerName: p?.name || first };
+      if (this.ctrl[s] === 'cpu') { const holder = !!this.circuit && boutOf(this.circuit).final; return { fighter, tag: holder ? 'Holder' : 'CPU', winnerName: first, health: this.sim.options.boost?.[s]?.health }; }
+      if (this.ctrl[s] === 'local') return { fighter, tag: 'You', winnerName: p?.name || first, champion: isChampion(readRecord(loadGameData('duel', RECORD_KEY)), fighter) };
       return { fighter, tag: short(p?.name || 'Rival'), winnerName: p?.name || first };
     }) as [SideInfo, SideInfo];
     const table = (s: number) => { const id = FIGHTERS[this.plan.fighters[s]]?.id; return (id && MOVES[id]) || null; };
@@ -746,58 +943,56 @@ export class DuelGame implements GameInstance {
     this.keysKey = '';
     this.refreshKeys();
 
-    const cols: MoveListColumn[] = [];
-    const touch = this.touchOn;
-    for (const s of [0, 1] as const) {
-      const c = this.ctrl[s];
-      if (c !== 'local' && c !== 'local2') continue;
-      const id = FIGHTERS[this.plan.fighters[s]]?.id;
-      const keys = this.couch ? KEY_LABELS[s === 0 ? 'p1' : 'p2'] : touch ? TOUCH_LABELS : KEY_LABELS.solo;
-      cols.push({ fighter: this.plan.fighters[s], heading: this.couch ? `Player ${s + 1}` : 'Your fighter', moves: (id && MOVES[id]) || null, compact: this.couch, keys });
-    }
-    const pad = PAD_LABELS;
-    this.hud.buildMoves(cols, `Gamepad${this.couch ? ' (pad 1 = P1, pad 2 = P2)' : ''}: ${pad.move} · ${pad.jump} jump · ${pad.light} light · ${pad.heavy} heavy · ${pad.special} special · ${pad.block} block`);
+  }
+
+  /** What to call the controls of a side, for what its player holds right now. */
+  private sideKeys(s: number): SideKeys | null {
+    const slot = this.slotOf(s);
+    if (!slot) return null;
+    const hold = this.ctx.settings.fight.holdClash;
+    if (this.input.device[slot] === 'pad') return { keys: this.input.labels(slot, 'pad'), touch: false, pad: true, hold };
+    if (this.touchOn) return { keys: TOUCH_LABELS, touch: true, pad: false, hold };
+    return { keys: this.input.labels(slot), touch: false, pad: false, hold };
   }
 
   /** The buttons to name in prompts, for whoever plays on this device and what they hold right now. */
   private refreshKeys() {
-    const dev = (s: number) => (this.ctrl[s] === 'local' ? this.input.device[this.couch ? 'p1' : 'solo'] : this.ctrl[s] === 'local2' ? this.input.device.p2 : '-');
-    const now = `${dev(0)}|${dev(1)}|${this.touchOn}`;
+    const keys: [SideKeys | null, SideKeys | null] = [this.sideKeys(0), this.sideKeys(1)], now = JSON.stringify(keys);
     if (now === this.keysKey) return;
     this.keysKey = now;
-    const of = (s: number): SideKeys | null => {
-      const c = this.ctrl[s], d = dev(s);
-      if (c !== 'local' && c !== 'local2') return null;
-      if (d === 'pad') return { keys: PAD_LABELS, touch: false };
-      if (this.touchOn) return { keys: TOUCH_LABELS, touch: true };
-      return { keys: KEY_LABELS[c === 'local2' ? 'p2' : this.couch ? 'p1' : 'solo'], touch: false };
-    };
-    const keys: [SideKeys | null, SideKeys | null] = [of(0), of(1)];
     this.hud.plus.setKeys(keys);
     this.practice?.setKeys(keys[this.mySide]);
+    const k = keys[this.mySide];
+    this.hud.movesKey(k?.touch ? '' : (k ? this.input.labels(this.slotOf(this.mySide)!, k.pad ? 'pad' : 'keys').moves : '').split(' / ')[0]);
+    const cols: MoveListColumn[] = [];
+    for (const s of [0, 1] as const) {
+      const mine = keys[s], id = FIGHTERS[this.plan.fighters[s]]?.id;
+      if (mine) cols.push({ fighter: this.plan.fighters[s], heading: this.couch ? `Player ${s + 1}` : 'Your fighter', moves: (id && MOVES[id]) || null, compact: this.couch, keys: mine.keys });
+    }
+    const pad = this.input.labels(this.couch ? 'p1' : 'solo', 'pad'), more = [pad.dash && `${pad.dash} dash`, pad.dodge && `${pad.dodge} dodge`].filter(Boolean).map((t) => ` · ${t}`).join('');
+    this.hud.buildMoves(cols, `Gamepad${this.couch ? ' (press a button to join)' : ''}: ${pad.move} · ${pad.jump} jump · ${pad.light} light · ${pad.heavy} heavy · ${pad.special} special · ${pad.block} block${more}`);
   }
 
   private showControlsHint() {
     if (this.plan.practice) return; // the checklist tells it better
     if (this.couch) {
       this.hud.showHint([
-        ['Player 1', 'WASD · F light · G heavy · H special · L-Shift block'],
-        ['Player 2', 'Arrows · 1 2 3 or , . / attacks · R-Shift or Enter block'],
-        ['Moves', 'Hold Tab'],
+        ...(['p1', 'p2'] as const).map((slot, i): [string, string] => { const l = this.input.labels(slot, this.input.device[slot] === 'pad' ? 'pad' : 'keys'), one = (t: string) => t.split(' / ')[0]; return [`Player ${i + 1}`, `${one(l.move)}, ${one(l.jump)} ${one(l.crouch)} · ${one(l.light)} light · ${one(l.heavy)} heavy · ${one(l.special)} special · ${one(l.block)} block`]; }),
+        ['Moves', `Hold ${this.input.labels('p1').moves}`],
         ...TRICKS,
       ], 'Two players, one keyboard', true);
       return;
     }
     if (this.touchOn) {
-      this.hud.showHint([['Stick', 'move, jump (up), crouch (down)'], ['Dash', 'flick the stick twice'], ['Buttons', 'Light, Heavy, Special, Block'], ['Crown Art', 'down + Special with a full meter'], ...TRICKS], 'Controls');
+      this.hud.showHint([['Stick', 'move, jump (up), crouch (down)'], ['Dash, Dodge', 'one tap each'], ['Use', 'between Light and Heavy: both at once'], ['Burst', 'between Block and Special'], ['Crown Art', 'down + Special with a full meter'], ...TRICKS], 'Controls');
       return;
     }
-    const k = KEY_LABELS.solo;
+    const pad = this.input.device.solo === 'pad', k = this.input.labels('solo', pad ? 'pad' : 'keys');
     this.hud.showHint([
-      ['Move', k.move], ['Jump', k.jump], ['Crouch', k.crouch], ['Dash', 'double tap'],
+      ['Move', k.move], ['Jump', k.jump], ['Crouch', k.crouch], ['Dash', pad && k.dash ? `${k.dash} or double tap` : 'double tap'],
       ['Light', k.light], ['Heavy', k.heavy], ['Special', k.special], ['Block', k.block],
-      ['Crown Art', '↓ + Special, full meter'], ['Moves', 'hold Tab'],
-      ...TRICKS,
+      ['Crown Art', '↓ + Special, full meter'], ['Moves', `hold ${k.moves}`],
+      ...TRICKS.map(([a, b]): [string, string] => [a, a === 'Dodge' && k.dodge ? `${k.dodge} or ${b}` : b]),
     ], 'Controls');
   }
 
@@ -812,19 +1007,43 @@ export class DuelGame implements GameInstance {
     this.refreshSides();
   }
 
+  /**
+   * Touch: the picture moves up a little, so that the fighters stand above the
+   * controls (not while somebody is high in the air), or down on an upright
+   * phone, away from the checklist; and whoever does end up
+   * behind them is seen through them.
+   */
+  private clearThumbs(st: DuelState) {
+    const cam = this.view!.camera;
+    if (!this.touchOn) { if (this.raised) { this.raised = 0; cam.clearViewOffset(); } return; }
+    const w = innerWidth, h = innerHeight, wide = w > h, high = Math.max(st.fighters[0].y, st.fighters[1].y), want = st.phase === 'finale' || st.phase === 'matchEnd' ? 0 : (wide ? (h < 520 ? 0.17 : 0) : this.practice ? -0.1 : 0) * (1 - Math.min(1, Math.max(0, high - 0.3) / 1.1));
+    this.raised += (want - this.raised) * 0.09;
+    if (Math.abs(this.raised) < 0.001 && !want) this.raised = 0;
+    if (this.raised) cam.setViewOffset(w, h, 0, this.raised * h, w, h); else if (cam.view?.enabled) cam.clearViewOffset();
+    if (this.touchCheck % 5) return;
+    this.input.seeThrough(st.fighters.map((f) => {
+      const a = this.view!.project(f.x, f.y), b = this.view!.project(f.x, f.y + 1.85), half = Math.abs(a.y - b.y) * 0.24;
+      return { left: a.x - half, right: a.x + half, top: b.y, bottom: a.y };
+    }));
+  }
+  private raised = 0;
+
   // ------------------------------------------------------------------ simulation
 
   update(_dt: number) {
     if (this.disposed) return;
-    if (this.at !== 'fight') { this.before(_dt); return; }
+    if (this.at !== 'fight') { this.tape?.stop(); this.before(_dt); return; }
     if (!this.sim) return;
     if (!this.ctx.net.isHost()) {
       this.guestUpdate();
       return;
     }
     if (!this.host) return;
+    if (this.cards.open) this.menu?.poll();
     // Paused with nobody else playing: freeze the fight.
     if (!this.ctx.input.enabled && !this.ctrl.includes('remote')) return;
+    if (this.tape?.hold(this.sim.state, this.alone && this.skipReplay())) return;
+    if (this.alone && !this.slow.step(this.sim.state.hitstop > 0)) return; // (a press now is kept for the next step)
     const inputs: [FighterInput, FighterInput] = [this.inputFor(0), this.inputFor(1)];
     this.stepSim(inputs);
   }
@@ -833,7 +1052,7 @@ export class DuelGame implements GameInstance {
   private before(dt: number) {
     if (!this.input.enabled() && this.alone) return; // paused, and nobody else is waiting
     this.menu?.poll();
-    if (this.at === 'select') this.flow?.update(dt);
+    if (this.at === 'select') { this.flow?.update(dt); this.guess(dt); }
     else if (this.coming && this.guestId && !this.guestReady && (this.goBeat -= dt) <= 0) this.sendGo();
     this.passTime(dt);
   }
@@ -841,22 +1060,80 @@ export class DuelGame implements GameInstance {
   /** Host / offline: the buttons for side `s` this tick. */
   private inputFor(s: 0 | 1): FighterInput {
     switch (this.ctrl[s]) {
-      case 'local': return this.input.read(this.couch ? 'p1' : 'solo');
-      case 'local2': return this.input.read('p2');
-      case 'cpu': return this.practice ? this.practice.partner(this.sim.state) : cpuInput(this.sim.state, s, this.skill, this.cpuMem[s]);
+      case 'local': return this.logged(this.input.read(this.couch ? 'p1' : 'solo', situationOf(this.sim.state, s)), s);
+      case 'local2': return this.input.read('p2', situationOf(this.sim.state, s));
+      case 'cpu': return this.practice ? this.practice.partner(this.sim.state) : cpuInput(this.sim.state, s, this.circuit ? boutOf(this.circuit).skill : this.skill, this.cpuMem[s]);
       case 'remote': return unpackInput(this.host!.guestInput());
     }
   }
 
+  /** Training: list what was read, if the player wants to see it. */
+  private logged(i: FighterInput, s: 0 | 1) {
+    if (this.practice && this.ctx.settings.fight.showInputs) (this.log ??= new InputLog(this.hud.root)).tick(packInput(i), this.sideKeys(s));
+    else if (this.log) { this.log.dispose(); this.log = null; }
+    return i;
+  }
+  private log: InputLog | null = null;
+
+  /** The key set (or pad) of the player on a side; null = nobody on this device. */
+  private slotOf(s: number): Slot | null { return this.ctrl[s] === 'local' ? (this.couch ? 'p1' : 'solo') : this.ctrl[s] === 'local2' ? 'p2' : null; }
+
+  /** Big hits are felt in the hands, on a gamepad. Not with reduced motion. */
+  private shake(e: DuelEvent) {
+    if (this.ctx.render.reducedMotion) return;
+    const feel = (s: number, strong: number, weak: number, ms: number) => { const slot = this.slotOf(s); if (slot) this.input.rumble(slot, strong, weak, ms); };
+    if (e.type === 'hit' && e.heavy) { if (e.blocked) feel(1 - e.by, 0.15, 0.4, 90); else { feel(1 - e.by, 0.9, 0.6, 220); feel(e.by, 0.35, 0.35, 110); } }
+    else if (e.type === 'parry') feel(e.by, 0.2, 0.8, 90);
+    else if (e.type === 'guardBreak') feel(e.who, 1, 0.6, 280);
+    else if (e.type === 'crownArt') feel(e.by, 0.5, 0.9, 350);
+    else if (e.type === 'clash') { feel(0, 0.6, 0.8, 200); feel(1, 0.6, 0.8, 200); }
+    else if (e.type === 'ko') { feel(e.loser, 1, 1, 450); feel(1 - e.loser, 0.6, 0.6, 250); }
+  }
+
   /** Host / offline: one simulation step. */
   private stepSim(inputs: [FighterInput, FighterInput]) {
-    for (const e of this.host!.step([packInput(inputs[0]), packInput(inputs[1])])) this.happen(e);
+    const events = this.host!.step([packInput(inputs[0]), packInput(inputs[1])]);
+    for (const e of events) this.happen(e);
+    if (this.circuit) tally(this.circuit, this.sim.state, events, this.mySide);
     this.practice?.tick(this.sim.state);
+    this.tape?.record(this.sim);
+  }
+
+  /** While the replay runs: a fresh press of any attack button. */
+  private skipReplay() {
+    if (!this.tape?.playing) { this.pressed = true; return false; }
+    const hands = this.couch ? [this.input.read('p1'), this.input.read('p2')] : [this.input.read('solo')], now = hands.some((i) => i.light || i.heavy || i.special), fresh = now && !this.pressed;
+    this.pressed = now;
+    return fresh;
+  }
+
+  /**
+   * The biggest moments go by slowly: a counter that launches, a Crown Art that
+   * connects, the last blow of a round. Alone (or two on one keyboard) the match
+   * itself slows down; online its clock is shared, so only the picture lingers.
+   */
+  private linger(e: DuelEvent) {
+    const st = this.sim.state;
+    let seconds = 0, rate = 0.35, always = false;
+    if (e.type === 'crownArt') this.crowned[e.by] = st.tick;
+    else if (e.type === 'ko' && st.timer > 0) { seconds = 0.6; rate = 0.3; always = true; }
+    else if (e.type === 'finale') { seconds = 0.5; rate = 0.3; always = true; }
+    else if (e.type === 'hit' && !e.blocked) {
+      const by = st.fighters[e.by];
+      if (st.tick - this.crowned[e.by] < 200 && (by.move === 'crownArt' || e.projectile)) { this.crowned[e.by] = -999; seconds = 0.45; }
+      else if (e.counter && st.fighters[1 - e.by].state === 'launched' && by.combo <= 1) seconds = 0.42;
+    }
+    if (!seconds || this.plan.practice) return;
+    if (this.alone) this.slow.start(seconds, rate, always); else if (this.view && e.type !== 'ko' && e.type !== 'finale') this.view.hang = 0.22; // (those two have it in the view already)
   }
 
   /** Something happened, and this is the one time it is heard and seen here: it goes to sound, the view and the HUD. */
-  private happen = (e: DuelEvent) => {
+  private happen = (e: DuelEvent, tick?: number) => {
+    this.tape?.note(e, tick === undefined ? this.sim.state.tick : tick + 1); // (the guest's steps count from 0)
+    this.linger(e);
     this.sound.event(e, this.sim.state);
+    this.shake(e);
+    if (e.type === 'swing' && this.log && this.ctrl[e.by] === 'local') { const f = FIGHTERS[this.sim.state.fighters[e.by].fighter]; this.log.note(MOVES[f.id]?.[e.slot]?.name ?? ''); }
     if (e.type === 'clash') this.hud.announce('Clash!', '', '#ffd23f', 520);
     this.pendingEvents.push(e);
     this.practice?.event(e, this.sim.state);
@@ -867,8 +1144,12 @@ export class DuelGame implements GameInstance {
   /** Not the host: step my copy, and tell the host what I press. */
   private guestUpdate() {
     if (!this.guest) return;
-    const net = this.ctx.net, mine = packInput(this.input.read('solo'));
-    this.guest.update(mine, Math.max(0, net.ping() || 0) / (1000 / 60));
+    const net = this.ctx.net, mine = packInput(this.input.read('solo', this.guest.started ? situationOf(this.guest.shown(), this.mySide) : undefined));
+    // (both copies stand still for the replay, for the same number of ticks; what I press goes on being sent)
+    if (!this.guest.started || !this.tape?.hold(this.sim.state)) {
+      this.guest.update(mine, Math.max(0, net.ping() || 0) / (1000 / 60));
+      if (this.guest.started) this.tape?.record(this.sim, this.guest.shown());
+    }
     const packet = this.guest.packet(this.plan.serial);
     if (packet) net.send('di', packet, net.hostId());
   }
@@ -939,7 +1220,7 @@ export class DuelGame implements GameInstance {
         }
         break;
       case 'matchEnd':
-        if (!this.matchEndShown && st.phaseTicks >= 60) { this.showMatchEnd(st); if (once('victory')) a.musicStinger('victory'); }
+        if (!this.matchEndShown && st.phaseTicks >= (this.circuit ? 105 : 60)) { this.showMatchEnd(st); if (once('victory')) a.musicStinger('victory'); }
         break;
     }
   }
@@ -961,6 +1242,7 @@ export class DuelGame implements GameInstance {
   private showMatchEnd(st: DuelState) {
     this.matchEndShown = true;
     const w: 0 | 1 = st.matchWinner === 0 || st.matchWinner === 1 ? st.matchWinner : st.fighters[0].wins >= st.fighters[1].wins ? 0 : 1;
+    if (this.circuit) { this.boutOver(this.circuit, st, w); return; }
     this.hud.showMatchEnd({
       winner: this.winnerName(w),
       color: SIDE_COLORS[w],
@@ -1026,6 +1308,8 @@ export class DuelGame implements GameInstance {
     this.newHost = false;
     this.mode = 'online';
     if (!same || this.at !== 'fight') {
+      // (they come 30 times a second: one of the next will find it there)
+      if (this.keyOf(plan) !== this.viewKey && !this.got.has(plan.stage)) { void this.fetchStage(plan.stage); return; }
       // The host is fighting already, or in another match than I am: straight to it.
       this.run++; this.waits = [];
       this.seatMe(who.id, plan.guestSide);
@@ -1050,6 +1334,8 @@ export class DuelGame implements GameInstance {
     const net = this.ctx.net;
     this.guestId = p.id;
     this.mode = 'online';
+    // Somebody to play with: a run of the Circuit ends here (what it won so far is saved).
+    if (this.circuit) { const waiting = this.at === 'show' && this.cards.open; this.circuit = null; this.cards.close(); if (waiting) { this.openFlow(this.plan ? (this.plan.serial + 1) & 255 : 0); return; } }
     if (this.at === 'select' && this.flow) {
       this.menu!.couch = false;
       this.flow.join(p, unpackPick(p.look, mix(this.ctx.seed, 2 - this.mySide) % FIGHTERS.length));
@@ -1143,6 +1429,8 @@ export class DuelGame implements GameInstance {
     if (this.disposed) return;
     const dt = Math.min(0.1, Math.max(0, frameDt));
     if (this.at !== 'fight') {
+      this.tape?.stop(); this.tapeHud?.frame(false, -1); this.slow.stop();
+      if (this.view) { this.view.shot = null; this.view.pace = 1; }
       const still = !this.input.enabled() && this.alone ? 0 : dt;
       if (this.onStage) { if (this.view && this.sim) this.view.update(this.guest ? this.guest.shown() : this.sim.state, [], still); }
       else if (this.at === 'select' && this.flow) this.flow.draw(still);
@@ -1157,9 +1445,14 @@ export class DuelGame implements GameInstance {
     this.watchPhase(st);
     const events = this.pendingEvents;
     this.pendingEvents = [];
-    this.view.update(st, events, dt);
+    const film = this.filmed(), paused = !this.input.enabled() && this.alone;
+    this.view.shot = film?.shot ?? null; this.view.still = paused;
+    this.view.pace = film ? film.pace : this.alone ? this.slow.pace : 1;
+    // What is on the tape goes to the picture and nowhere else.
+    if (film) this.view.update(film.state, film.events, paused ? 0 : dt); else this.view.update(st, events, dt);
     this.ctx.audio.setMusicIntensity(this.view.heat);
     this.sound.frame(st, dt, this.view.heat, !this.input.enabled() && this.alone);
+    this.clearThumbs(st);
     this.refreshKeys();
     this.practice?.frame();
     this.hud.events(events, st);
@@ -1167,20 +1460,36 @@ export class DuelGame implements GameInstance {
     this.hud.setMovesOpen(this.input.movesHeld);
   }
 
+  /** The replay's picture for this frame, if one is on; and its graphics. */
+  private filmed(): ReplayFrame | null {
+    const tape = this.tape;
+    if (!tape) return null;
+    const film = tape.frame();
+    if (tape.wipe === 0 || (film && !this.wiped)) this.sound.cue('swish');
+    this.wiped = tape.wipe >= 0 || !!film;
+    const w = this.sim.state.roundWinner;
+    this.tapeHud?.frame(!!film, tape.wipe, film ? (film.shot.last ? 'The finish' : `Round ${this.sim.state.round}`) : '', this.alone, w === 0 || w === 1 ? SIDE_COLORS[w] : '#7a8492');
+    return film;
+  }
+  private wiped = false;
+
   dispose() {
     this.disposed = true;
     this.run++; this.waits = [];
+    this.cards?.close();
     this.flow?.dispose(); this.menu?.dispose(); this.vs?.dispose(); this.set?.dispose();
     this.flow = null; this.set = null; this.picture = null;
     this.sound.dispose();
     this.practice?.dispose();
+    this.log?.dispose();
     this.input.dispose();
     this.view?.dispose();
     this.view = null;
+    this.forget();
     // The select screen and the stages set a film look and an exposure: the next game must not inherit them.
     this.ctx.render.finish = null;
     this.ctx.render.renderer.toneMappingExposure = 1;
-    this.hud?.dispose();
+    this.hud?.dispose(); this.tapeHud?.dispose();
     this.ctx.input.setTouchLayout(null);
     this.pendingEvents = [];
   }

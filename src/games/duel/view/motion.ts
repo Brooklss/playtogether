@@ -108,6 +108,8 @@ export class Motion {
     // Parried, or the guard broken: the arms are already flying as the moment hangs.
     if (changed && st === 'stagger') { this.strike = 0.6; this.recoilX.kick(-3); this.head.kick(-4); this.whip.kick(5); }
     if (changed && st === 'parry') this.strike = 0.85;
+    // Beaten, and struck again: the body is thrown into the blow as the moment hangs.
+    if (st === 'dazed' && frozen && this.frozenFor === 0 && fs.stateTicks > 2) { this.strike = 0.8; this.squash.kick(-0.5); this.whip.kick(5); }
     if (hurt && this.hitAge === 0) {
       const p = 1 + (st === 'hit' ? 0 : 0.6), s = this.react.side, low = this.react.reel === 'body' || this.react.reel === 'crumple';
       this.head.kick(low ? 5 * p : -8 * p, 20); this.recoilX.kick(low ? 3 * p : -3.6 * p);
@@ -136,6 +138,14 @@ export class Motion {
     if (st === 'launched' || st === 'down' || st === 'wallBounce' || st === 'thrown') this.react.lying = true; else if (st !== 'ko') this.react.lying = false;
     this.lastState = st; this.lastTicks = fs.stateTicks; this.lastY = fs.y; this.lastVy = fs.vy; this.lastX = fs.x;
     if (this.turn > 0) this.turn = Math.max(0, this.turn - dt / 0.2);
+  }
+
+  /** A blow landed at this height of the body (0 = the soles, 1 = the crown), this hard (1 = a heavy one): the part that was hit gives first. */
+  struck(at: number, k: number) {
+    if (this.react.lying) { this.recoilY.kick(this.react.side * 3 * k); this.recoilX.kick((at > 0.6 ? -2.5 : 2.5) * k); return; }
+    if (at > 0.78) { this.head.kick(-5 * k, 20); this.recoilX.kick(-1.4 * k); }
+    else if (at > 0.42) { this.recoilX.kick(2.8 * k); this.head.kick(2.4 * k, 20); }
+    else { this.squash.kick(-0.7 * k); this.lean.kick(1.5 * k); }
   }
 
   /** Move towards `goal` for `dt` seconds and write this frame's pose. `x` is where along the stage the hero is drawn. */

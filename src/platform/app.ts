@@ -166,9 +166,15 @@ export class App {
     document.getElementById('boot')?.remove();
     tidyAddress();
     const code = normalizeRoomCode(new URLSearchParams(location.search).get('room') ?? '');
+    const preview = import.meta.env.DEV && new URLSearchParams(location.search).get('crownbreakers');
+    if (preview) this.lastGameId = 'duel';
     const back = takeResume();
     if (back?.updated) this.toast('PlayTogether was updated, so the page refreshed itself.');
     if (code.length === 6) void this.enterRoom('join', code, this.lastGameId, back);
+    else if (preview === 'fight') void this.enterRoom('solo', soloCode(), 'duel', null, { alone: 'cpu' });
+    else if (preview === 'practice') void this.enterRoom('solo', soloCode(), 'duel', null, { alone: 'practice' });
+    else if (preview === 'models') this.showGarage('duel');
+    else if (preview === 'menu') this.showMenu();
     else if (back?.room?.solo) void this.enterRoom('solo', soloCode(), back.room.gameId, back);
     else this.showMenu();
   }
@@ -191,7 +197,8 @@ export class App {
     this.setScreen(renderMenu(this.ui, this.profile, this.games, this.lastGameId, {
       create: (id) => void this.enterRoom('create', makeRoomCode(), id),
       solo: (id) => void this.enterRoom('solo', soloCode(), id),
-      training: (id) => void this.enterRoom('solo', soloCode(), id, null, true),
+      training: (id) => void this.enterRoom('solo', soloCode(), id, null, this.games.find((g) => g.id === id)?.training?.options),
+      soloEntry: (id, i) => void this.enterRoom('solo', soloCode(), id, null, this.games.find((g) => g.id === id)?.soloEntries?.[i]?.options),
       join: (code) => void this.enterRoom('join', code, this.lastGameId),
       select: (id) => { this.lastGameId = id; },
       settings: () => this.openSettings(),
@@ -258,7 +265,7 @@ export class App {
 
   // ------------------------------------------------------------------ rooms
 
-  private async enterRoom(mode: 'create' | 'join' | 'solo', code: string, gameId: string, back: Resume | null = null, training = false) {
+  private async enterRoom(mode: 'create' | 'join' | 'solo', code: string, gameId: string, back: Resume | null = null, entry: GameOptions | null = null) {
     this.solo = mode === 'solo';
     // Coming back to a room we opened ourselves (page refresh): same settings,
     // and no need to wait long for another host.
@@ -290,7 +297,7 @@ export class App {
           this.toast('Nobody is here yet. Your friends will join you automatically.');
         }
       } else {
-        await session.create(code, game.id, mine?.options ?? { ...defaultsFor(game), ...(training ? game.training?.options : null) });
+        await session.create(code, game.id, mine?.options ?? { ...defaultsFor(game), ...entry });
       }
     } catch (e) {
       if (session !== this.session) return; // cancelled
@@ -312,8 +319,8 @@ export class App {
     if (session.state.phase === 'ingame') {
       if (back?.start) session.startWithMe();
       void this.startGame();
-    } else if (training && game.training) {
-      // Straight into the lesson: the lobby is where they come back to afterwards.
+    } else if (entry) {
+      // Straight into the lesson (or whatever the home page's button was for): the lobby is where they come back to afterwards.
       session.startWithMe();
     } else {
       this.loading.hide();

@@ -5,88 +5,109 @@
  *   - light captured in real places (public/duel/env), graded for each stage:
  *     it lights the heroes, fills the shadows of the set and shows in everything
  *     that shines
- *   - `Occ`, a coarse solid copy of a set that lamps are traced through once,
- *     when the stage is built: real shadows and dark corners for free
  *
- * The files are loaded with `loadReal` (through the platform's loader, so they
- * count in the loading bar); packing them is done bit by bit with `packReal`.
+ * The pictures are fetched, unpacked and packed in workers (paintWorker.ts);
+ * `loadFirst`, `loadLineUp` and `loadStages` fetch what each part of the game
+ * needs, and may be called any number of times.
  */
 import * as THREE from 'three';
 import type { AssetLoader } from '../../../platform/assets/loader';
 import type { RenderCore } from '../../../platform/render/renderCore';
+import { CLOTH, MEAN, SURF, clothPicture, frontPictures, pack, paint, sheet, surfacePicture, type Done, type Pair, type Task } from './paintings';
+
+export { MEAN };
 
 /** The photographed surfaces, in the order of the picture arrays, and the metres one picture covers. */
 export const SURFACES = ['concrete_floor_worn_001', 'worn_asphalt', 'metal_plate', 'dirty_carpet', 'painted_concrete', 'rusty_metal_02', 'factory_wall', 'red_brick_03'] as const;
 const METRES = [2.6, 2.2, 1.4, 1.1, 2.6, 1.7, 2.2, 1.05];
-/** Mean colours are taken out (a surface's paint says how light it is); this is where they are put. */
-export const MEAN = 0.3;
+/** Those that stages have on the floor, where they are seen from close by. */
+const FLOORS = ['concrete_floor_worn_001', 'worn_asphalt', 'metal_plate'] as const;
 const S = 512, F = 1024, N = SURFACES.length;
 
-type Pic = CanvasImageSource & { width: number; height: number };
-const pics = new Map<string, Pic>();
 const hdrs = new Map<string, THREE.DataTexture>();
 export const PLACES = ['rooftop_night', 'hansaplatz', 'autoshop_01', 'studio_small_08'] as const;
 export type Place = (typeof PLACES)[number];
 
-let job: Promise<void> | null = null;
+/** Fetch the light of some places. */
+const loadPlaces = (assets: Pick<AssetLoader, 'hdr'>, names: readonly Place[]) => Promise.all(names.map(async (n) => {
+  if (!hdrs.has(n)) try { hdrs.set(n, await assets.hdr(`duel/env/${n}.hdr`)); } catch (e) { console.warn(`[duel] no light from "${n}"`, e); }
+})).then(() => undefined);
+
+/** What suits, and the hall the heroes line up in, are made of. */
+export const loadFirst = (assets: Pick<AssetLoader, 'hdr'>): Promise<void> => Promise.all([loadPlaces(assets, ['studio_small_08']), get('cloth', { what: 'cloth' })]).then(() => undefined);
+/** The floor and the wall of the line-up. */
+export const loadLineUp = (): Promise<void> => Promise.all([photo('concrete_floor_worn_001', F), photo('painted_concrete', F)]).then(() => undefined);
+/** Everything a stage can be made of. */
+export function loadStages(assets: Pick<AssetLoader, 'hdr'>): Promise<void> {
+  // Floors are bigger pictures; the wall above is never one.
+  return Promise.all([loadPlaces(assets, PLACES), get('surface', { what: 'surface' }), get('fronts', { what: 'fronts' }), ...SURFACES.map((n) => photo(n, S)), ...FLOORS.map((n) => photo(n, F))]).then(() => undefined);
+}
 /** Light only (the customise page needs no stage), or everything. */
-export function loadReal(assets: AssetLoader, all = true): Promise<void> {
-  const light = Promise.all((all ? PLACES : (['studio_small_08'] as const)).map(async (n) => {
-    if (!hdrs.has(n)) try { hdrs.set(n, await assets.hdr(`duel/env/${n}.hdr`)); } catch (e) { console.warn(`[duel] no light from "${n}"`, e); }
-  }));
-  if (!all) return light.then(() => undefined);
-  job ??= Promise.all(SURFACES.flatMap((n) => ['diff', 'nor', 'arm'].map(async (m) => {
-    try { pics.set(`${n}_${m}`, (await assets.texture(`duel/tex/${n}_${m}.webp`, { srgb: false })).image as Pic); } catch (e) { job = null; console.warn(`[duel] surface "${n}" is missing`, e); }
-  }))).then(() => undefined);
-  return Promise.all([light, job]).then(() => undefined);
-}
+export const loadReal = (assets: Pick<AssetLoader, 'hdr'>, all = true): Promise<void> => (all ? Promise.all([loadFirst(assets), loadLineUp(), loadStages(assets)]).then(() => undefined) : loadFirst(assets));
 
-// ---------------------------------------------------------------- surfaces
+// ---------------------------------------------------------------- the painters
 
-interface Pair { a: Uint8Array<ArrayBuffer>; b: Uint8Array<ArrayBuffer> }
-let sheet: Pair | null = null, packed = 0;
-const floors = new Map<string, Pair>();
-let canvas: HTMLCanvasElement | null = null;
+/** Finished pictures by name, and those being made. */
+const done = new Map<string, Done>(), making = new Map<string, Promise<void>>();
+/** Up to this many workers paint at once; they go home when there is nothing left to do. */
+const HANDS = 3;
+const queue: { task: Task; ok: (d: Done) => void; no: (e: unknown) => void }[] = [];
+let hands = 0;
 
-function pixels(name: string, size: number, grey: [number, number, number]): Uint8ClampedArray {
-  canvas ??= document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const g = canvas.getContext('2d', { willReadFrequently: true })!, p = pics.get(name);
-  if (p) g.drawImage(p, 0, 0, size, size); else { g.fillStyle = `rgb(${grey.join(',')})`; g.fillRect(0, 0, size, size); }
-  return g.getImageData(0, 0, size, size).data;
-}
-const LIN = new Float32Array(256).map((_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
-const gamma = new Uint8Array(4097).map((_, i) => { const v = i / 4096; return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)); });
-
-/** a: colour (mean taken out), ambient occlusion. b: bumps x and y, roughness, metalness. Rows are turned round: v goes up. */
-function pack(name: string, size: number, out: Pair, at: number) {
-  const n = size * size, d = pixels(`${name}_diff`, size, [128, 128, 128]).slice(), o = pixels(`${name}_nor`, size, [128, 128, 255]).slice(), m = pixels(`${name}_arm`, size, [255, 180, 0]);
-  // Green paint becomes grey, so that it can be painted any colour; plaster and rust under it keep theirs.
-  const paint = name === 'painted_concrete' || name === 'factory_wall', cool = name === 'metal_plate' || name === 'worn_asphalt' || name === 'dirty_carpet';
-  let sum = 0;
-  const c = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    let r = LIN[d[i * 4]], g = LIN[d[i * 4 + 1]], b = LIN[d[i * 4 + 2]];
-    const l = r * 0.2126 + g * 0.7152 + b * 0.0722;
-    if (paint) { const k = Math.min(1, Math.max(0, (g - Math.max(r, b)) / (l + 0.01) * 6)), q = l * 1.05; r += (q - r) * k; g += (q - g) * k; b += (q - b) * k; }
-    if (cool) { r += (l - r) * 0.75; g += (l - g) * 0.75; b += (l - b) * 0.75; }
-    c[i * 3] = r; c[i * 3 + 1] = g; c[i * 3 + 2] = b; sum += l;
+function hire() {
+  if (hands >= HANDS || !queue.length) return;
+  hands++;
+  let w: Worker | null = null, job = queue.shift();
+  try { w = new Worker(new URL('./paintWorker.ts', import.meta.url), { type: 'module' }); } catch { /* the page does it, then */ }
+  const next = () => { job = queue.shift(); if (job) start(); else { w?.terminate(); hands--; } };
+  const here = (j: NonNullable<typeof job>) => { paint(j.task).then(j.ok, j.no).finally(next); };
+  const start = () => { if (w) w.postMessage(job!.task); else here(job!); };
+  if (w) {
+    w.onmessage = ({ data }: MessageEvent<{ done?: Done; error?: string }>) => { if (data.done) job!.ok(data.done); else job!.no(new Error(data.error)); next(); };
+    // The worker itself did not load, or fell over: do it here.
+    w.onerror = () => { w!.terminate(); w = null; here(job!); };
   }
-  const k = MEAN / Math.max(1e-4, sum / n) * 4096;
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const i = y * size + x, q = (at + (size - 1 - y) * size + x) * 4;
-    out.a[q] = gamma[Math.min(4096, c[i * 3] * k) | 0]; out.a[q + 1] = gamma[Math.min(4096, c[i * 3 + 1] * k) | 0]; out.a[q + 2] = gamma[Math.min(4096, c[i * 3 + 2] * k) | 0]; out.a[q + 3] = m[i * 4];
-    out.b[q] = o[i * 4]; out.b[q + 1] = o[i * 4 + 1]; out.b[q + 2] = m[i * 4 + 1]; out.b[q + 3] = m[i * 4 + 2];
+  start();
+}
+
+function get(key: string, task: Task): Promise<void> {
+  let p = making.get(key);
+  if (!p) {
+    if (typeof Worker === 'undefined') return Promise.resolve();
+    p = new Promise<Done>((ok, no) => { queue.push({ task, ok, no }); hire(); }).then((d) => { done.set(key, d); }).catch((e) => { making.delete(key); console.warn(`[duel] picture "${key}" is missing`, e); });
+    making.set(key, p);
   }
+  return p;
 }
-/** Pack the next picture. True when all are done. Safe to call at any time, any number of times. */
-export function packReal(): boolean {
-  if (packed >= N) return true;
-  sheet ??= { a: new Uint8Array(S * S * 4 * N), b: new Uint8Array(S * S * 4 * N) };
-  pack(SURFACES[packed], S, sheet, S * S * packed);
-  return ++packed >= N;
+const photo = (name: string, size: number) => get(`${name}/${size}`, { what: 'photo', name, size, urls: ['diff', 'nor', 'arm'].map((m) => new URL(`${import.meta.env.BASE_URL ?? './'}duel/tex/${name}_${m}.webp`, document.baseURI).href) });
+
+/** A packed surface, or plain grey where it is missing. */
+function packed(name: string, size: number): Pair {
+  const d = done.get(`${name}/${size}`);
+  if (d) return { a: d[0], b: d[1] };
+  const g = (v: number[]) => new Uint8ClampedArray(v), one = pack('', 1, g([128, 128, 128, 255]), g([128, 128, 255, 255]), g([255, 180, 0, 255]));
+  const fill = (p: Uint8Array) => { const o = new Uint8Array(size * size * 4); for (let i = 0; i < o.length; i++) o[i] = p[i & 3]; return o; };
+  return { a: fill(one.a), b: fill(one.b) };
 }
-function arrays(): Pair { while (!packReal()) { /* the rest at once */ } return sheet!; }
+/** All surfaces in one pile. */
+function pile(k: 'a' | 'b'): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(S * S * 4 * N);
+  SURFACES.forEach((n, i) => out.set(packed(n, S)[k], S * S * 4 * i));
+  return out;
+}
+
+let surface: HTMLCanvasElement | null = null;
+/** The painted picture every stage's surfaces share: concrete, metal panels, brick. */
+export function surfaceCanvas(): HTMLCanvasElement {
+  if (surface) return surface;
+  surface = document.createElement('canvas'); surface.width = surface.height = SURF;
+  const g = surface.getContext('2d')!, img = g.createImageData(SURF, SURF);
+  img.data.set(done.get('surface')?.[0] ?? surfacePicture(sheet));
+  g.putImageData(img, 0, 0);
+  return surface;
+}
+/** The fronts of all buildings. */
+export function frontPixels(): Uint8Array<ArrayBuffer> { let d = done.get('fronts'); if (!d) done.set('fronts', (d = [frontPictures(sheet)])); return d[0]; }
 
 const kept = new Map<string, THREE.Texture>();
 const set = (t: THREE.Texture, srgb: boolean, aniso: number) => {
@@ -95,20 +116,15 @@ const set = (t: THREE.Texture, srgb: boolean, aniso: number) => {
 };
 const keep = (k: string, make: () => THREE.Texture) => { let t = kept.get(k); if (!t) kept.set(k, (t = make())); return t; };
 /** The two picture arrays all sets share. They are kept for the session. */
-export const surfaceArrays = () => {
-  const p = arrays();
-  return { a: keep('a', () => set(new THREE.DataArrayTexture(p.a, S, S, N), true, 2)), b: keep('b', () => set(new THREE.DataArrayTexture(p.b, S, S, N), false, 1)) };
-};
+export const surfaceArrays = () => ({ a: keep('a', () => set(new THREE.DataArrayTexture(pile('a'), S, S, N), true, 2)), b: keep('b', () => set(new THREE.DataArrayTexture(pile('b'), S, S, N), false, 1)) });
 /** One surface at full size, for a floor. */
 export function floorPair(name: (typeof SURFACES)[number]) {
-  const get = () => { let p = floors.get(name); if (!p) { p = { a: new Uint8Array(F * F * 4), b: new Uint8Array(F * F * 4) }; pack(name, F, p, 0); floors.set(name, p); } return p; };
-  return { a: keep(`${name}/a`, () => set(new THREE.DataTexture(get().a, F, F), true, 4)), b: keep(`${name}/b`, () => set(new THREE.DataTexture(get().b, F, F), false, 1)) };
+  if (!done.has(`${name}/${F}`) && typeof Worker !== 'undefined') console.warn(`[duel] the floor "${name}" is not loaded: add it to FLOORS`);
+  return { a: keep(`${name}/a`, () => set(new THREE.DataTexture(packed(name, F).a, F, F), true, 4)), b: keep(`${name}/b`, () => set(new THREE.DataTexture(packed(name, F).b, F, F), false, 1)) };
 }
-export const packFloor = (name: (typeof SURFACES)[number]) => { floorPair(name); };
 
 // ---------------------------------------------------------------- cloth and wear
 
-const CLOTH = 256;
 let cloth: THREE.DataTexture | null = null;
 /**
  * The picture every suit and costume is worn and creased with (it tiles):
@@ -116,17 +132,7 @@ let cloth: THREE.DataTexture | null = null;
  */
 export function clothTexture(): THREE.DataTexture {
   if (cloth) return cloth;
-  const n = CLOTH, d = new Uint8Array(n * n * 4);
-  const h = (x: number, y: number, s: number) => { let v = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s, 1274126177); v = Math.imul(v ^ (v >>> 13), 1103515245); return ((v ^ (v >>> 16)) >>> 0) / 4294967296; };
-  const noise = (u: number, v: number, fx: number, fy: number, s: number) => { const x = u * fx, y = v * fy, i = Math.floor(x), j = Math.floor(y), a = x - i, b = y - j, p = a * a * (3 - 2 * a), q = b * b * (3 - 2 * b), w = (k: number, m: number) => ((k % m) + m) % m, X = w(i, fx), Y = w(j, fy), X1 = w(i + 1, fx), Y1 = w(j + 1, fy); return (h(X, Y, s) * (1 - p) + h(X1, Y, s) * p) * (1 - q) + (h(X, Y1, s) * (1 - p) + h(X1, Y1, s) * p) * q; };
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const u = x / n, v = y / n, w1 = noise(u, v, 3, 3, 1) - 0.5, w2 = noise(u, v, 4, 4, 2) - 0.5, U = u + w1 * 0.16, V = v + w2 * 0.16;
-    const f = (a: number) => 1 - Math.abs(a * 2 - 1), c = Math.pow(f(noise(U, V, 3, 7, 3)), 1.6) * 0.55 + Math.pow(f(noise(U, V, 6, 13, 4)), 1.8) * 0.3 + noise(u, v, 9, 9, 5) * 0.15;
-    const g = noise(u, v, 64, 64, 6) * 0.5 + noise(u, v, 128, 128, 7) * 0.5, st = noise(u, v, 4, 4, 8) * 0.45 + noise(U, V, 9, 9, 9) * 0.3 + noise(u, v, 26, 26, 10) * 0.25;
-    const sc = Math.pow(f(noise(U * 1, V, 5, 48, 11)), 26) * noise(u, v, 11, 5, 12) + Math.pow(f(noise(u, V, 44, 5, 13)), 30) * noise(u, v, 5, 12, 14);
-    const o = (y * n + x) * 4; d[o] = 255 * c; d[o + 1] = 255 * g; d[o + 2] = 255 * st; d[o + 3] = 255 * Math.min(1, sc * 1.3);
-  }
-  cloth = new THREE.DataTexture(d, n, n); set(cloth, false, 4);
+  cloth = new THREE.DataTexture(done.get('cloth')?.[0] ?? clothPicture(), CLOTH, CLOTH); set(cloth, false, 4);
   return cloth;
 }
 
@@ -193,57 +199,3 @@ export function placeLight(core: RenderCore, name: Place, g: Grade): PlaceLight 
 }
 /** How many steps of blur the reflections have (three's prefiltered cube). */
 export const envLod = (t: THREE.Texture | null) => { const w = (t?.image as { width?: number } | undefined)?.width ?? 64; return Math.max(1, Math.log2(w) - 3); };
-
-// ---------------------------------------------------------------- shadows of the set
-
-const X0 = -18, Y0 = 0, Z0 = -20, CELL = 0.2, NX = 180, NY = 55, NZ = 136;
-/** A coarse solid copy of a set: which 20 cm cubes have something in them. */
-export class Occ {
-  private g = new Uint8Array(NX * NY * NZ);
-  /** Triangles for which `skip(vertex)` is true let light through. */
-  mark(P: ArrayLike<number>, idx: ArrayLike<number>, skip: (v: number) => boolean) {
-    const g = this.g;
-    for (let t = 0; t < idx.length; t += 3) {
-      const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
-      if (skip(idx[t])) continue;
-      if (Math.min(P[a + 2], P[b + 2], P[c + 2]) > 4 || Math.max(P[a + 2], P[b + 2], P[c + 2]) < Z0) continue;
-      const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
-      const n = Math.min(60, Math.ceil(Math.max(Math.hypot(ux, uy, uz), Math.hypot(vx, vy, vz)) / 0.16)) || 1;
-      for (let i = 0; i <= n; i++) for (let j = 0; j <= n - i; j++) {
-        const u = i / n, v = j / n, x = ((P[a] + ux * u + vx * v - X0) / CELL) | 0, y = ((P[a + 1] + uy * u + vy * v - Y0) / CELL) | 0, z = ((P[a + 2] + uz * u + vz * v - Z0) / CELL) | 0;
-        if (x >= 0 && y >= 0 && z >= 0 && x < NX && y < NY && z < NZ) g[(y * NZ + z) * NX + x] = 1;
-      }
-    }
-  }
-  /** Can light pass from a to b? The first and last bit of the way are free. */
-  clear(ax: number, ay: number, az: number, bx: number, by: number, bz: number, near = 0.3, far = 0.45): boolean {
-    const dx = bx - ax, dy = by - ay, dz = bz - az, L = Math.sqrt(dx * dx + dy * dy + dz * dz), g = this.g;
-    if (L < near + far) return true;
-    const st = CELL * 0.95 / L, end = 1 - far / L;
-    for (let t = near / L; t < end; t += st) {
-      const x = (ax + dx * t - X0) / CELL, y = (ay + dy * t - Y0) / CELL, z = (az + dz * t - Z0) / CELL;
-      if (x < 0 || y < 0 || z < 0 || x >= NX || y >= NY || z >= NZ) continue;
-      if (g[((y | 0) * NZ + (z | 0)) * NX + (x | 0)]) return false;
-    }
-    return true;
-  }
-  /** How open the half space above a surface is, 0…1. */
-  open(x: number, y: number, z: number, nx: number, ny: number, nz: number): number {
-    let o = 0;
-    const sx = x + nx * 0.24, sy = y + ny * 0.24, sz = z + nz * 0.24;
-    for (const d of DIRS) {
-      let vx = d[0], vy = d[1], vz = d[2]; const k = vx * nx + vy * ny + vz * nz;
-      if (k < 0) { vx -= 2 * k * nx; vy -= 2 * k * ny; vz -= 2 * k * nz; }
-      let q = 1; const g = this.g;
-      for (let s = 0; s < 8; s++) {
-        const r = 0.08 + s * 0.2, Y = sy + vy * r; if (Y < 0) { q = s / 8; break; }
-        const X = (sx + vx * r - X0) / CELL, Yc = (Y - Y0) / CELL, Z = (sz + vz * r - Z0) / CELL;
-        if (X < 0 || Z < 0 || X >= NX || Yc >= NY || Z >= NZ) break;
-        if (g[((Yc | 0) * NZ + (Z | 0)) * NX + (X | 0)]) { q = s / 8; break; }
-      }
-      o += q;
-    }
-    return o / DIRS.length;
-  }
-}
-const DIRS = Array.from({ length: 10 }, (_, i) => { const y = 1 - (i + 0.5) / 5, a = i * 2.39996, r = Math.sqrt(1 - y * y); return [Math.cos(a) * r, y, Math.sin(a) * r] as const; });

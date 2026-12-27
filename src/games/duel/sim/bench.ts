@@ -88,7 +88,7 @@ export interface Report {
 
 const GUARDS: FighterStateName[] = ['block', 'crouchBlock'];
 const LAUNCHERS: Record<string, string[]> = {
-  ironroot: ['crouchHeavy'], zephyra: ['light3', 'crouchHeavy'], helia: ['light3', 'special2'], foldwalker: [], tessel: ['heavy2', 'crouchHeavy'], ramjack: ['light3', 'crouchHeavy'], thunderhead: ['heavy2'],
+  ironroot: ['crouchHeavy'], zephyra: ['light3', 'crouchHeavy'], helia: ['light3', 'special2'], foldwalker: [], tessel: ['heavy2', 'crouchHeavy'], ramjack: ['light3', 'crouchHeavy'], thunderhead: ['heavy2'], highwire: ['heavy2'],
 };
 
 export function playMatch(fighters: [number, number], hands: [Hands, Hands], o: { seed: number; stage?: number; roundsToWin?: number; roundSeconds?: number; watch?: (sim: DuelSim, events: DuelEvent[]) => void }): Report {

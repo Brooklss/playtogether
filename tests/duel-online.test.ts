@@ -20,6 +20,7 @@ vi.mock('../src/games/duel/view/select', async () => (await import('./duel/peers
 vi.mock('../src/games/duel/view/versus', async () => (await import('./duel/peers')).drawing.versus());
 vi.mock('../src/games/duel/view/heroes', async () => (await import('./duel/peers')).drawing.heroes());
 vi.mock('../src/games/duel/view/practice', async () => (await import('./duel/peers')).drawing.practice());
+vi.mock('../src/games/duel/view/hudladder', () => ({ LadderCards: class { open = false; close() {} press() {} ladder() {} final() {} end() {} } }));
 vi.mock('../src/games/duel/view/moments', () => ({ STRUCK: 12, RUNG: 73 }));
 vi.mock('../src/games/duel/sound', async () => (await import('./duel/peers')).drawing.sound());
 
@@ -273,6 +274,16 @@ describe('a room', () => {
     ['the fight', (a, b) => at(a, 'fight') && at(b, 'fight') && b.g.sim.state.tick > 200],
     ['the result card', (a, b) => !!a.screen.card && !!b.screen.card],
   ];
+
+  it('both see the knockout replay, and each knockout itself only once', async () => {
+    const w = new World(30, 0.02), host = await w.host('Ada'), guest = await w.join('Ben');
+    host.session.startGame();
+    await fightingTogether(w, host, guest);
+    await w.until(() => host.screen.states.some((s) => s.phase === 'matchEnd') && guest.screen.states.some((s) => s.phase === 'matchEnd'), 200, 'the match to end');
+    const kos = (p: Peer) => p.screen.events.filter((e) => e.type === 'ko' || e.type === 'finale' || e.type === 'matchEnd').map((e) => keyOf(e));
+    expect(kos(guest)).toEqual(kos(host));
+    if (kos(host).some((k) => k.startsWith('ko'))) { expect(host.screen.replayed).toBe(420); expect(guest.screen.replayed).toBe(420); }
+  });
 
   it('a match, a rematch and other fighters: the same for both, on a bad line', async () => {
     const w = new World(50, 0.05), [a, b] = await both(w);

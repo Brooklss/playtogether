@@ -16,8 +16,12 @@
 import * as THREE from 'three';
 import type { RenderCore } from '../../../platform/render/renderCore';
 import type { Bin } from './bin';
-import { MEAN, Occ, SCALES, SURFACES, floorPair, type PlaceLight } from './realkit';
+import { MEAN, SCALES, SURFACES, floorPair, surfaceCanvas } from './realkit';
+import { FD, FW, floorLight, floorRect, setLight, type Bake } from './stagelight';
 import { rng } from './sprites';
+
+export type { Bake, Lamp } from './stagelight';
+import type { ScatterLook } from './scatter';
 
 type Draw = (g: CanvasRenderingContext2D, w: number, h: number) => void;
 
@@ -70,6 +74,8 @@ export interface StageUniforms {
   uMain: { value: number }; uLampB: { value: THREE.Color };
   /** The heroes' shadow: the key light's depth picture, the way into it, and (strength, softness). */
   uShad: { value: THREE.Texture | null }; uShadM: { value: THREE.Matrix4 }; uShadK: { value: THREE.Vector2 };
+  /** The floor as a mirror (mirror.ts): the picture, the way from the world into it, and 1 while it may be looked into. */
+  uPlanar: { value: THREE.Texture | null }; uPlanarM: { value: THREE.Matrix4 }; uPlanarK: { value: number };
 }
 
 /** GLSL: a colour of the set as the climax tints it. */
@@ -82,60 +88,10 @@ export const CROWN = /* glsl */ `uniform vec4 uCrown; uniform vec2 uCrownO;
 float crownWave(vec3 p) { float d = length(p - vec3(uCrownO.x, uCrownO.y, 0.0)), e = (d - uCrown.w) / (2.0 + d * 0.1); return smoothstep(0.0, -2.0, e) + 1.4 * exp(-e * e); }
 `;
 
-let surface: HTMLCanvasElement | null = null;
-/** The picture every stage's surfaces share. Painting it takes a while: do it behind a loading screen; it is kept. */
-export function paintSurface(): HTMLCanvasElement { return (surface ??= surfacePicture()); }
 function surfaceTexture(bin: Bin): THREE.Texture {
-  const t = bin.add(new THREE.CanvasTexture(paintSurface()));
+  const t = bin.add(new THREE.CanvasTexture(surfaceCanvas()));
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
   return t;
-}
-
-/** R = concrete, G = metal panels, B = brick, each centred on mid grey. 512 px = 4 m. */
-function surfacePicture(): HTMLCanvasElement {
-  const S = 512, r = rng(5);
-  const layer = (draw: Draw) => { const c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d', { willReadFrequently: true })!; g.fillStyle = 'rgb(128,128,128)'; g.fillRect(0, 0, S, S); draw(g, S, S); return g.getImageData(0, 0, S, S).data; };
-  // Blotches that wrap around the edges, so the picture tiles.
-  const blot = (g: CanvasRenderingContext2D, n: number, R0: number, R1: number, a: number) => {
-    for (let i = 0; i < n; i++) {
-      const x = r() * S, y = r() * S, R = R0 + r() * (R1 - R0), v = r() < 0.5 ? 0 : 255;
-      for (const dx of [-S, 0, S]) for (const dy of [-S, 0, S]) {
-        if (x + dx + R < 0 || x + dx - R > S || y + dy + R < 0 || y + dy - R > S) continue;
-        const gr = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, R);
-        gr.addColorStop(0, `rgba(${v},${v},${v},${a})`); gr.addColorStop(1, `rgba(${v},${v},${v},0)`);
-        g.fillStyle = gr; g.fillRect(x + dx - R, y + dy - R, 2 * R, 2 * R);
-      }
-    }
-  };
-  const speck = (g: CanvasRenderingContext2D, n: number, a: number) => { for (let i = 0; i < n; i++) { g.fillStyle = r() < 0.5 ? `rgba(0,0,0,${a * r()})` : `rgba(255,255,255,${a * r()})`; g.fillRect(r() * S, r() * S, 1 + r() * 2, 1 + r() * 2); } };
-  const a = layer((g) => {
-    blot(g, 60, 30, 130, 0.16); blot(g, 120, 6, 30, 0.12); speck(g, 9000, 0.3);
-    g.strokeStyle = 'rgba(0,0,0,.55)';
-    for (let i = 0; i < 9; i++) { let x = r() * S, y = r() * S, t = r() * 6.28; g.lineWidth = 0.8 + r(); g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 14; k++) { t += (r() - 0.5) * 0.9; x += Math.cos(t) * 11; y += Math.sin(t) * 11; g.lineTo(x, y); } g.stroke(); }
-    for (let i = 0; i < 26; i++) { const x = r() * S, y = r() * S, h = 40 + r() * 120; const gr = g.createLinearGradient(0, y, 0, y + h); gr.addColorStop(0, 'rgba(0,0,0,.22)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x, y, 2 + r() * 7, h); }
-  });
-  const b = layer((g) => {
-    blot(g, 40, 30, 110, 0.12); speck(g, 4000, 0.16);
-    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
-      const q = S / 4, v = (r() - 0.5) * 0.24; g.fillStyle = v > 0 ? `rgba(255,255,255,${v})` : `rgba(0,0,0,${-v})`; g.fillRect(x * q, y * q, q, q);
-      g.fillStyle = 'rgba(0,0,0,.7)'; g.fillRect(x * q, y * q, q, 3); g.fillRect(x * q, y * q, 3, q);
-      g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(x * q + 3, y * q + 3, q - 3, 2); g.fillRect(x * q + 3, y * q + 3, 2, q - 3);
-      for (const [u, w] of [[12, 12], [q - 12, 12], [12, q - 12], [q - 12, q - 12]]) { g.fillStyle = 'rgba(0,0,0,.6)'; g.beginPath(); g.arc(x * q + u, y * q + w, 4, 0, 7); g.fill(); g.fillStyle = 'rgba(255,255,255,.5)'; g.beginPath(); g.arc(x * q + u - 1, y * q + w - 1, 2, 0, 7); g.fill(); }
-    }
-    for (let i = 0; i < 60; i++) { g.strokeStyle = `rgba(255,255,255,${0.1 + r() * 0.2})`; g.lineWidth = 1; const x = r() * S, y = r() * S; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 70, y + (r() - 0.5) * 70); g.stroke(); }
-  });
-  const c = layer((g) => {
-    const rows = 24, bh = S / rows, bw = S / 8;
-    for (let y = 0; y < rows; y++) for (let x = -1; x < 9; x++) { const v = (r() - 0.45) * 0.55; g.fillStyle = v > 0 ? `rgba(255,255,255,${v})` : `rgba(0,0,0,${-v})`; g.fillRect(x * bw + (y % 2 ? bw / 2 : 0), y * bh, bw, bh); }
-    g.fillStyle = 'rgba(0,0,0,.6)';
-    for (let y = 0; y < rows; y++) { g.fillRect(0, y * bh, S, 2.5); for (let x = 0; x < 9; x++) g.fillRect(x * bw + (y % 2 ? bw / 2 : 0), y * bh, 2.5, bh); }
-    blot(g, 40, 30, 120, 0.2); speck(g, 5000, 0.2);
-  });
-  const out = document.createElement('canvas'); out.width = out.height = S;
-  const g = out.getContext('2d')!, img = g.createImageData(S, S);
-  for (let i = 0; i < S * S; i++) { img.data[i * 4] = a[i * 4]; img.data[i * 4 + 1] = b[i * 4]; img.data[i * 4 + 2] = c[i * 4]; img.data[i * 4 + 3] = 255; }
-  g.putImageData(img, 0, 0);
-  return out;
 }
 
 export function stageUniforms(bin: Bin): StageUniforms {
@@ -151,6 +107,7 @@ export function stageUniforms(bin: Bin): StageUniforms {
     uHeat: { value: 0 }, uCrown: { value: new THREE.Vector4(0, 0, 0, -20) }, uCrownO: { value: new THREE.Vector2(0, 1) }, uBeam: { value: new THREE.Vector4(0, 0, 3, 0) }, uPool: { value: new THREE.Vector4(0, 3, 2, 0) }, uPoolC: { value: new THREE.Color(1, 1, 1) }, uHot: { value: new THREE.Color(1, 1, 1) }, uHotK: { value: 0 },
     uSurfA: { value: null }, uSurfB: { value: null }, uEnv: { value: null }, uEnvK: { value: new THREE.Vector2(0, 3) }, uMain: { value: 1 }, uLampB: { value: new THREE.Color(0, 0, 0) },
     uShad: { value: null }, uShadM: { value: new THREE.Matrix4() }, uShadK: { value: new THREE.Vector2(0, 0) },
+    uPlanar: { value: null }, uPlanarM: { value: new THREE.Matrix4() }, uPlanarK: { value: 0 },
   };
 }
 
@@ -174,21 +131,6 @@ export function nearFirst(idx: number[], pos: ArrayLike<number>): number[] {
 
 // ---------------------------------------------------------------- the set
 
-/** A lamp of the set. It shines round about, or with `to` and `cone` (degrees to each side) like a spot. `b`: it belongs to the second circuit, whose colour and strength change with the fight (`uLampB`). */
-export interface Lamp { p: [number, number, number]; c: string; r: number; k?: number; to?: [number, number, number]; cone?: number; b?: boolean; /** Metres across: how soft its shadows are. */ size?: number; /** How much it shows in the haze (1 = like the others). */ haze?: number }
-export interface Bake {
-  /** The captured light that fills the shadows, and how strong it is. */
-  place: PlaceLight; amb: number;
-  /** Direction the main light travels. */
-  dir: THREE.Vector3; key: string; keyK: number;
-  lamps: Lamp[];
-  /** How thick the air is: the lamps' light hangs in it. */
-  haze?: number;
-  /** Leave out shadows and the darkness near the floor (for things that hang or fly). */
-  free?: boolean;
-  /** The solid copy of the set; the first thing that is built with this light makes it. */
-  occ?: Occ;
-}
 /**
  * What something is made of. `steel` is painted and worn, `metal` bare,
  * `panel` an old name for steel; `plain` has no picture to speak of.
@@ -217,10 +159,11 @@ ${CROWN}${HOT}
 #ifdef PARTS
 attribute float part; uniform mat4 uPart[PARTS];
 #endif
-attribute vec4 lit, alb, mat, dom; attribute vec3 air;
+attribute vec4 lit, alb, mat, dom, rim; attribute vec3 air;
 uniform float uPulse, uMain; uniform vec3 uFlash, uLampB; uniform vec4 uFxPos[${FX_LIGHTS}]; uniform vec3 uFxCol[${FX_LIGHTS}]; uniform vec2 uFogK; uniform float uKick, uTime;
-varying vec3 vE, vT, vP, vLP, vN, vLN, vAir; varying vec4 vM, vL; varying float vF;
+varying vec3 vE, vT, vP, vLP, vN, vLN, vAir; varying vec4 vM, vL, vR; varying float vF; uniform vec3 uFog;
 void main() {
+  vR = rim * 0.001;
   #ifdef PARTS
   mat4 M = uPart[int(part + 0.5)]; vec3 p = (M * vec4(position, 1.0)).xyz, nw = normalize(mat3(M) * normal);
   #else
@@ -232,8 +175,10 @@ void main() {
   else {
     vec3 l = vec3(0.0);
     for (int i = 0; i < ${FX_LIGHTS}; i++) { vec3 d = uFxPos[i].xyz - p; float q = dot(d, d), r = uFxPos[i].w; l += uFxCol[i] * (0.25 + 0.75 * max(0.0, dot(nw, d * inversesqrt(q + 0.01)))) * r * r / (q + r * r * 0.35); }
-    vE = hotter(lit.rgb) * uMain + uLampB * lit.a + l + uFlash * (0.4 + 0.6 * max(0.0, nw.y) + 0.3 * abs(nw.x)) + uCrown.rgb * crownWave(p) * 0.3;
-    vAir = air * uMain;
+    // (the last term is the light of the whole place, which reaches into every corner that is open to it)
+    vE = hotter(lit.rgb) * uMain + uLampB * lit.a + uFog * 1.5 * (0.7 + 0.5 * nw.y) * dom.w * (0.3 + 0.7 * uMain) + l + uFlash * (0.4 + 0.6 * max(0.0, nw.y) + 0.3 * abs(nw.x)) + uCrown.rgb * crownWave(p) * 0.3;
+    // (only a breath of it: the sky and the far city behind the set do not have it, and next to them a set full of haze looks cut out of card)
+    vAir = air * uMain * 0.3;
   }
   vF = 1.0 - exp(-max(0.0, -p.z - uFogK.x) * uFogK.y);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
@@ -245,17 +190,44 @@ vec3 mirrorOf(vec3 R, float r) { return textureLod(uEnv, R, uEnvK.y * r * (2.0 -
 const SET_FRAG = /* glsl */ `precision highp sampler2DArray;
 uniform sampler2DArray uSurfA, uSurfB; uniform sampler2D uNoise; uniform vec3 uFog, uFlash; uniform float uDim, uMain;
 ${SCALES}${REFLECT}
-varying vec3 vE, vT, vP, vLP, vN, vLN, vAir; varying vec4 vM, vL; varying float vF;
+varying vec3 vE, vT, vP, vLP, vN, vLN, vAir; varying vec4 vM, vL, vR; varying float vF;
+/** Lines every s metres, w wide, fading out where they get thinner than a pixel. */
+float seams(vec2 p, vec2 s, float w, float px) { vec2 q = abs(fract(p / s + 0.5) - 0.5) * s; return (1.0 - smoothstep(w, w + px, min(q.x, q.y))) * min(1.0, w / px); }
 void main() {
   vec3 c;
-  if (vM.x > 100.0) c = vE;
-  else {
+  if (vM.x > 100.0) {
+    c = vE; float least = min(vR.z, vR.w);
+    if (least > 0.28 && dot(c, vec3(0.3, 0.5, 0.2)) < 1.6) { // a lit window, not a lamp: a room with a light in it, things standing about below, a dark frame
+      vec2 q = vR.xy / vR.zw; float id = floor(vLP.x * 0.9 + vLP.z * 0.31) + floor(vLP.y * 0.7) * 7.0, h = fract(sin(id * 12.99) * 43758.5), k = floor(q.x * 5.0 + h * 9.0), t = 0.16 + 0.3 * fract(sin(k * 78.23 + id) * 9758.3);
+      vec2 d = (q - vec2(0.25 + 0.5 * h, 0.86)) * vec2(1.1, 1.0); float room = 0.34 + 1.05 * exp(-dot(d, d) * 3.4);
+      c *= room * (0.8 + 0.4 * texture2D(uNoise, vLP.xy * 0.6 + h).r) * (1.0 - 0.5 * smoothstep(t + 0.03, t - 0.03, q.y)) * smoothstep(0.0, 0.03, min(min(q.x, 1.0 - q.x) * vR.z, min(q.y, 1.0 - q.y) * vR.w));
+    }
+  } else {
     vec3 an = abs(vLN), T = vec3(1.0, 0.0, 0.0), B = vec3(0.0, 1.0, 0.0); vec2 g;
     if (an.y > max(an.x, an.z)) { g = vec2(vLP.x, -vLP.z); B = vec3(0.0, 0.0, -1.0); } else if (an.x > an.z) { g = vec2(vLP.z, vLP.y); T = vec3(0.0, 0.0, 1.0); } else g = vLP.xy;
     float layer = floor(vM.x + 0.5), show = vM.y; vec3 uv = vec3(g * SCALE[int(layer)], layer);
     vec4 A = texture(uSurfA, uv);
-    float big = texture2D(uNoise, g * 0.071 + 0.37).r, dirt = 0.55 + 0.9 * big;
-    vec3 a = vT * mix(vec3(1.0), A.rgb * ${(1 / MEAN).toFixed(3)}, show) * dirt;
+    // Nothing is one tone all over: broad patches, rain streaks down whatever stands upright, dirt where it meets the ground.
+    float big = smoothstep(0.3, 0.7, texture2D(uNoise, g * 0.071 + 0.37).r), up = an.y > max(an.x, an.z) ? 0.0 : 1.0, old = smoothstep(0.12, 0.4, show);
+    vec3 a = vT * mix(vec3(1.0), A.rgb * ${(1 / MEAN).toFixed(3)}, show) * (0.62 + 0.76 * big);
+    // (rain only draws streaks down tall walls, and they die out on the way; on anything small the same picture would be the grain of a plank)
+    float tall = up * smoothstep(1.6, 4.0, vR.w), px = max(fwidth(g.x), fwidth(g.y)) + 1e-4, raw = texture2D(uNoise, mix(g * 0.43, vec2(g.x * 1.1, g.y * 0.16), tall) + 0.11).r, run = smoothstep(0.36, 0.66, raw);
+    if (layer < 0.5 && show > 0.9) a *= mix(clamp(pow(raw * 2.0, 1.9), 0.28, 1.5), 1.0, tall * 0.7); // bare concrete: stains, pitting, hairline cracks
+    a *= 1.0 - old * (0.2 + 0.26 * tall * exp(-max(0.0, vR.w - vR.y) * 0.3)) * (1.0 - run);
+    if (vR.z > 0.0) { // a flat piece that knows how far its edges are
+      vec2 ed = min(vR.xy, vR.zw - vR.xy); float e = min(ed.x, ed.y), least = min(vR.z, vR.w), w = min(0.016, least * 0.09);
+      if (layer < 0.5 && show > 0.9 && vR.z > 2.6 && vR.w > 1.6) { // cast concrete: the boards it was poured between, and the holes of their ties
+        vec2 S = vec2(2.4, 1.25), id = floor(vR.xy / S), hole = (abs(fract(vR.xy / S) - 0.5) - vec2(0.33, 0.24)) * S;
+        a *= (0.86 + 0.28 * fract(sin(dot(id, vec2(12.99, 78.23)) + vR.z) * 43758.5)) * (1.0 - 0.55 * seams(vR.xy, S, 0.011, px)) * (1.0 - 0.6 * smoothstep(0.03 + px, 0.03, length(hole)) * min(1.0, 0.03 / px));
+      } else if (layer > 4.5 && layer < 5.5 && show < 0.9 && vR.z > 1.8 && vR.w > 0.6) { // sheet steel: plates with a row of rivets along each joint
+        vec2 S = vec2(1.2, 1.5), q = abs(fract(vR.xy / S + 0.5) - 0.5) * S; float near = min(q.x, q.y); vec2 rv = vec2(near - 0.045, (fract((q.x < q.y ? vR.y : vR.x) / 0.15) - 0.5) * 0.15);
+        a *= (0.88 + 0.24 * fract(sin(dot(floor(vR.xy / S), vec2(12.99, 78.23)) + vR.w) * 43758.5)) * (1.0 - 0.6 * seams(vR.xy, S, 0.007, px)); a *= 1.0 + 0.5 * smoothstep(0.013 + px, 0.013, length(rv)) * min(1.0, 0.013 / px);
+      }
+      // Edges: paint rubbed off and corners chipped pale, and a shade of dirt just inside them.
+      a *= 1.0 - 0.3 * old * exp(-e * 11.0) * smoothstep(0.3, 1.2, least);
+      a = mix(a, a * 1.9 + 0.012, old * (1.0 - smoothstep(w, w + px, e)) * min(1.0, w / px) * (0.25 + 0.75 * run));
+    }
+    float foot = up * exp(-max(0.0, vP.y) * 2.6) * step(-0.05, vP.y); a *= 1.0 - (0.35 + 0.4 * (1.0 - run)) * foot;
     #ifdef LOW
     c = a * vE * (0.4 + 0.6 * A.a) * (1.0 - 0.6 * vM.w);
     c += a * vM.w * vE * 0.9;
@@ -275,57 +247,12 @@ void main() {
   c = mix(c, uFog + uFlash * 0.2, vF) * uDim + vAir * (0.4 + 0.6 * uDim);
   gl_FragColor = vec4(c, 1.0);${TAIL}}`;
 
-/** What the lamps, the main light and the place give a point: written into `out` as r, g, b, second circuit, direction x, y, z, openness. */
-const LUM = (c: THREE.Color) => c.r * 0.3 + c.g * 0.5 + c.b * 0.2;
-export function lightUp(b: Bake, x: number, y: number, z: number, nx: number, ny: number, nz: number, out: Float32Array, rays = 3) {
-  const o = b.occ, free = !!b.free || !o, C = b.place.cube, open = free ? 1 : o.open(x, y, z, nx, ny, nz), ao = open * (0.35 + 0.65 * open), amb = b.amb * ao;
-  const ax = nx * nx, ay = ny * ny, az = nz * nz, fx = nx > 0 ? 0 : 3, fy = ny > 0 ? 6 : 9, fz = nz > 0 ? 12 : 15;
-  let r = (C[fx] * ax + C[fy] * ay + C[fz] * az) * amb, g = (C[fx + 1] * ax + C[fy + 1] * ay + C[fz + 1] * az) * amb, bl = (C[fx + 2] * ax + C[fy + 2] * ay + C[fz + 2] * az) * amb, second = 0;
-  let dx = nx * 0.15 * amb, dy = ny * 0.15 * amb + 0.1 * amb, dz = nz * 0.15 * amb;
-  const D = b.dir, dl = Math.hypot(D.x, D.y, D.z), kx = -D.x / dl, ky = -D.y / dl, kz = -D.z / dl, kd = nx * kx + ny * ky + nz * kz;
-  if (kd > 0 && b.keyK > 0) {
-    let q = 1; if (!free) { q = 0; for (let i = 0; i < rays; i++) { const u = (i / Math.max(1, rays - 1) - 0.5) * 1.4; if (o.clear(x + nx * 0.22, y + ny * 0.22, z + nz * 0.22, x + kx * 14 + u, y + ky * 14, z + kz * 14 - u * 0.7)) q += 1 / rays; } }
-    const s = kd * b.keyK * q, c = COL.set(b.key); r += c.r * s; g += c.g * s; bl += c.b * s; const m = LUM(c) * s; dx += kx * m; dy += ky * m; dz += kz * m;
-  }
-  for (const l of b.lamps) {
-    const px = l.p[0] - x, py = l.p[1] - y, pz = l.p[2] - z, q = px * px + py * py + pz * pz, s = 1 / Math.sqrt(q + 0.01), cos = (nx * px + ny * py + nz * pz) * s;
-    let f = (cos > 0 ? cos * 0.94 + 0.06 : 0.06 * (1 + cos)) * (l.r * l.r) / (q + l.r * l.r * 0.12) * (l.k ?? 1);
-    if (f < 0.006) continue;
-    if (l.to) f *= cone(l, -px * s, -py * s, -pz * s);
-    if (f < 0.006) continue;
-    if (!free) { const e = l.size ?? 0.5; let v = 0; for (let i = 0; i < rays; i++) { const a = i * 2.4 + 0.7, t = e * Math.sqrt((i + 0.3) / rays); if (o.clear(x + nx * 0.22, y + ny * 0.22, z + nz * 0.22, l.p[0] + Math.cos(a) * t, l.p[1] + Math.sin(a * 1.7) * t * 0.5, l.p[2] + Math.sin(a) * t)) v++; } f *= 0.05 + 0.95 * v / rays; }
-    const c = COL.set(l.c);
-    if (l.b) second += f; else { r += c.r * f; g += c.g * f; bl += c.b * f; const m = LUM(c) * f; dx += px * s * m; dy += py * s * m; dz += pz * s * m; }
-  }
-  const total = r * 0.3 + g * 0.5 + bl * 0.2 + 1e-4;
-  out[0] = r; out[1] = g; out[2] = bl; out[3] = second; out[4] = dx / total; out[5] = dy / total; out[6] = dz / total; out[7] = open;
-}
-const COL = new THREE.Color();
-function cone(l: Lamp, dx: number, dy: number, dz: number) {
-  const t = l.to!, ax = t[0] - l.p[0], ay = t[1] - l.p[1], az = t[2] - l.p[2], L = Math.hypot(ax, ay, az) || 1, c = (dx * ax + dy * ay + dz * az) / L, out = Math.cos((l.cone ?? 30) * Math.PI / 180), k = Math.max(0, Math.min(1, (c - out) / ((1 - out) * 0.6)));
-  return k * k * (3 - 2 * k);
-}
-/** Light that hangs in the air between the viewer and a point. */
-function airLight(b: Bake, x: number, y: number, z: number, out: Float32Array, at: number) {
-  const cx = Math.max(-6, Math.min(6, x * 0.45)), cy = 1.3, cz = 9, dx = x - cx, dy = y - cy, dz = z - cz, L = Math.hypot(dx, dy, dz), n = 12, st = Math.min(40, L) / n, h = b.haze ?? 0;
-  let r = 0, g = 0, bl = 0;
-  if (h > 0) for (const l of b.lamps) {
-    if (l.b || l.haze === 0) continue;
-    let sum = 0;
-    for (let i = 0; i < n; i++) {
-      const t = (i + 0.5) * st / L, X = l.p[0] - cx - dx * t, Y = l.p[1] - cy - dy * t, Z = l.p[2] - cz - dz * t, q = X * X + Y * Y + Z * Z; let f = 1 / (q + 0.6);
-      if (l.to) { const s = 1 / Math.sqrt(q + 0.01); f *= cone(l, -X * s, -Y * s, -Z * s); }
-      sum += f;
-    }
-    const c = COL.set(l.c), f = sum * st * h * l.r * l.r * (l.k ?? 1) * (l.haze ?? 1) * 0.02; r += c.r * f; g += c.g * f; bl += c.b * f;
-  }
-  out[at] = r; out[at + 1] = g; out[at + 2] = bl;
-}
-
 export class SetKit {
   private pos: number[] = []; private nor: number[] = []; private alb: number[] = []; private mat: number[] = []; private glow: number[] = []; private part: number[] = []; private thin: number[] = []; private idx: number[] = [];
   private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler(); private v = new THREE.Vector3(); private s = new THREE.Vector3(); private nm = new THREE.Matrix3(); private col = new THREE.Color();
   private parent: THREE.Matrix4 | null = null;
+  /** Where a point is on its flat face, and how big the face is (millimetres; 0 = not a flat piece), for seams and worn edges. */
+  private rim: number[] = []; private size: [number, number, number] | null = null;
   /** Which moving part new pieces belong to (only matters when built with `parts`). */
   now = 0;
   /** While true, new pieces throw no shadow (wires, rails, glass). */
@@ -351,14 +278,21 @@ export class SetKit {
     this.col.set(p.c);
     const k = KINDS[p.kind ?? (p.glow ? 'plain' : 'concrete')], b = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 255), thin = this.sheer || p.glow || p.kind === 'glass' ? 1 : 0;
     const mat = p.glow ? [GLOWS, 0, 0, 0] : [k[0], b(k[1]), b(p.rough ?? k[2]), b(p.metal ?? k[3])];
-    for (let i = 0; i < P.count; i++) {
-      this.v.fromBufferAttribute(P, i).applyMatrix4(this.m); this.pos.push(this.v.x, this.v.y, this.v.z);
-      this.v.fromBufferAttribute(N, i).applyMatrix3(this.nm).normalize(); this.nor.push(this.v.x, this.v.y, this.v.z);
-      this.alb.push(this.col.r, this.col.g, this.col.b, p.pulse ?? 0); this.mat.push(mat[0], mat[1], mat[2], mat[3]);
-      this.glow.push(p.glow ?? 0); this.part.push(this.now); this.thin.push(thin);
+    // (a stage has tens of thousands of these points: no detours)
+    const A = P.array, B = N.array, m = this.m.elements, q = this.nm.elements, { pos, nor, alb, glow, part, idx } = this, mats = this.mat, thins = this.thin, { r, g, b: bl } = this.col, pulse = p.pulse ?? 0, shine = p.glow ?? 0, S = this.size, rim = this.rim, mm = (v: number) => Math.max(0, Math.min(65000, Math.round(v * 1000)));
+    for (let i = 0, o = 0; i < P.count; i++, o += 3) {
+      const X = A[o], Y = A[o + 1], Z = A[o + 2], n0 = B[o], n1 = B[o + 1], n2 = B[o + 2];
+      pos.push(m[0] * X + m[4] * Y + m[8] * Z + m[12], m[1] * X + m[5] * Y + m[9] * Z + m[13], m[2] * X + m[6] * Y + m[10] * Z + m[14]);
+      const a = q[0] * n0 + q[3] * n1 + q[6] * n2, b1 = q[1] * n0 + q[4] * n1 + q[7] * n2, c = q[2] * n0 + q[5] * n1 + q[8] * n2, l = 1 / (Math.sqrt(a * a + b1 * b1 + c * c) || 1);
+      nor.push(a * l, b1 * l, c * l);
+      alb.push(r, g, bl, pulse); mats.push(mat[0], mat[1], mat[2], mat[3]); glow.push(shine); part.push(this.now); thins.push(thin);
+      if (!S) rim.push(0, 0, 0, 0);
+      else if (Math.abs(n0) > 0.5) rim.push(mm(Z + S[2] / 2), mm(Y + S[1] / 2), mm(S[2]), mm(S[1]));
+      else if (Math.abs(n1) > 0.5) rim.push(mm(X + S[0] / 2), mm(Z + S[2] / 2), mm(S[0]), mm(S[2]));
+      else rim.push(mm(X + S[0] / 2), mm(Y + S[1] / 2), mm(S[0]), mm(S[1]));
     }
-    if (geo.index) for (let i = 0; i < geo.index.count; i++) this.idx.push(base + geo.index.getX(i));
-    else for (let i = 0; i < P.count; i++) this.idx.push(base + i);
+    if (geo.index) { const I = geo.index.array; for (let i = 0; i < I.length; i++) idx.push(base + I[i]); }
+    else for (let i = 0; i < P.count; i++) idx.push(base + i);
     geo.dispose();
     return this;
   }
@@ -366,13 +300,20 @@ export class SetKit {
   /** A box standing on `y`, cut finely enough for lamps and shadows to show on it. */
   box(p: Paint, x: number, y: number, z: number, w: number, h: number, d: number, rx = 0, ry = 0, rz = 0) {
     const cut = this.parent || z > -9 ? 1.0 : 2.2, n = (v: number) => (p.glow ? 1 : Math.max(1, Math.min(36, Math.ceil(v / cut))));
-    return this.add(new THREE.BoxGeometry(w, h, d, n(w), n(h), n(d)), p, x, y + h / 2, z, rx, ry, rz);
+    this.size = [w, h, d]; this.add(new THREE.BoxGeometry(w, h, d, n(w), n(h), n(d)), p, x, y + h / 2, z, rx, ry, rz); this.size = null;
+    return this;
   }
   cyl(p: Paint, x: number, y: number, z: number, r0: number, r1: number, h: number, seg = 12, rx = 0, ry = 0, rz = 0) {
     return this.add(new THREE.CylinderGeometry(r1, r0, h, seg, Math.max(1, Math.min(12, Math.ceil(h / 1.3)))), p, x, y + h / 2, z, rx, ry, rz);
   }
+  /** Thin things far away: never thinner than about a pixel and a half, or they break up into dots. */
+  private thick(r: number, a: [number, number, number], b: [number, number, number]) {
+    this.v.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2); if (this.parent) this.v.applyMatrix4(this.parent);
+    return Math.max(r, Math.min(0.05, (8.5 - this.v.z) * 0.00072));
+  }
   /** A round bar between two points. */
   bar(p: Paint, a: [number, number, number], b: [number, number, number], r: number, seg = 6) {
+    r = this.thick(r, a, b);
     const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), L = A.distanceTo(B);
     const g = new THREE.CylinderGeometry(r, r, L, seg, Math.max(1, Math.min(14, Math.ceil(L / 1.3))), true);
     g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize()));
@@ -396,8 +337,12 @@ export class SetKit {
   }
   /** A cable hanging between two points. */
   cable(p: Paint, a: [number, number, number], b: [number, number, number], sag: number, r = 0.03) {
+    r = this.thick(r, a, b);
     const c = new THREE.QuadraticBezierCurve3(new THREE.Vector3(...a), new THREE.Vector3((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - sag * 2, (a[2] + b[2]) / 2), new THREE.Vector3(...b)), was = this.sheer;
-    this.sheer = true; this.add(new THREE.TubeGeometry(c, 14, r, 5), p); this.sheer = was;
+    const g = new THREE.TubeGeometry(c, 14, r, 5);
+    // A wire a pixel or two thick has one tone: with a lit and a dark side it would flicker into dots.
+    if (r < 0.05) { const N = g.getAttribute('normal'); for (let i = 0; i < N.count; i++) N.setXYZ(i, 0, 0.5, 0.866); }
+    this.sheer = true; this.add(g, p); this.sheer = was;
     return this;
   }
 
@@ -406,16 +351,7 @@ export class SetKit {
   /** `parts`: one matrix per moving part, changed freely every frame. */
   build(light: Bake, kick?: THREE.IUniform<number>, parts?: THREE.Matrix4[]): THREE.Mesh {
     const n = this.pos.length / 3, P = this.pos, N = this.nor;
-    if (!light.occ && !light.free) (light.occ = new Occ()).mark(P, this.idx, (v) => this.thin[v] > 0);
-    const lit = new Float32Array(n * 4), dom = new Int8Array(n * 4), air = new Uint8Array(n * 3), out = new Float32Array(8), ar = new Float32Array(3);
-    for (let i = 0; i < n; i++) {
-      const e = this.glow[i], x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
-      if (e > 0) { for (let c = 0; c < 3; c++) lit[i * 4 + c] = this.alb[i * 4 + c] * e; continue; }
-      lightUp(light, x, y, z, N[i * 3], N[i * 3 + 1], N[i * 3 + 2], out, z < -13 ? 1 : 3);
-      lit.set([out[0], out[1], out[2], out[3]], i * 4);
-      dom[i * 4] = Math.max(-127, Math.min(127, out[4] * 127)); dom[i * 4 + 1] = Math.max(-127, Math.min(127, out[5] * 127)); dom[i * 4 + 2] = Math.max(-127, Math.min(127, out[6] * 127)); dom[i * 4 + 3] = out[7] * 127;
-      if (light.haze && !this.low) { airLight(light, x, y, z, ar, 0); for (let c = 0; c < 3; c++) air[i * 3 + c] = Math.min(255, ar[c] * 255); }
-    }
+    const { lit, dom, air } = setLight(light, P, N, this.idx, this.alb, this.glow, this.thin, !!light.haze && !this.low);
     const geo = this.bin.add(new THREE.BufferGeometry());
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(N.map((v) => Math.round(v * 127))), 3, true));
@@ -424,9 +360,11 @@ export class SetKit {
     geo.setAttribute('mat', new THREE.BufferAttribute(new Uint8Array(this.mat), 4));
     geo.setAttribute('dom', new THREE.BufferAttribute(dom, 4, true));
     geo.setAttribute('air', new THREE.BufferAttribute(air, 3, true));
+    geo.setAttribute('rim', new THREE.BufferAttribute(new Uint16Array(this.rim), 4));
     if (parts) geo.setAttribute('part', new THREE.BufferAttribute(new Uint8Array(this.part), 1));
     const idx = parts ? this.idx : nearFirst(this.idx, P);
     geo.setIndex(n > 65535 ? new THREE.BufferAttribute(new Uint32Array(idx), 1) : new THREE.BufferAttribute(new Uint16Array(idx), 1));
+    if (!light.free) stood.set(light, [...(stood.get(light) ?? []), { pos: P, idx: this.idx, thin: this.thin }]);
     const mat = this.bin.add(new THREE.ShaderMaterial({ uniforms: { ...this.u, uKick: kick ?? { value: 0 }, ...(parts ? { uPart: { value: parts } } : {}) }, defines: { ...(parts ? { PARTS: parts.length } : {}), ...(this.low ? { LOW: 1 } : {}) }, vertexShader: SET_VERT, fragmentShader: SET_FRAG }));
     const m = new THREE.Mesh(geo, mat);
     m.frustumCulled = false;
@@ -462,6 +400,8 @@ export function sky(bin: Bin, u: StageUniforms, s: SkyLook): THREE.Mesh {
         float cover = 0.5 - 0.06 * ht, cl = smoothstep(cover, cover + 0.12, n) * uK.x * smoothstep(0.0, 0.1, h), edge = smoothstep(cover + 0.13, cover, n) * cl;
         c = mix(c, mix(uCloud, uCloud2, ht) * (0.35 + 1.1 * (1.0 - h) * (1.3 - n)), cl);
         c += edge * lo * 0.8;
+        // The lights of the town in the haze over the roofs.
+        c *= 1.0 + 1.6 * exp(-h * 1.8); c += lo * 0.9 * exp(-h * 3.2) * (0.7 + 0.6 * n);
         c += uFlash * (0.25 + cl * (0.6 + 2.2 * edge) + 0.5 * h);
         gl_FragColor = vec4(c * uDim + uCrown.rgb * (0.05 + 0.3 * cl * h) * step(0.0, uCrown.w), 1.0);${TAIL}}`,
   }));
@@ -497,34 +437,60 @@ export interface FloorLook {
   open?: boolean;
   /** How much of the place shows in it (1 = all). */
   sheen?: number;
+  /** What lies about on it (scatter.ts). */
+  litter?: ScatterLook;
 }
-const FW = 144, FD = 96;
+
+/** What has been built in a light so far, for the marks it leaves on the floor. */
+const stood = new WeakMap<Bake, { pos: ArrayLike<number>; idx: ArrayLike<number>; thin: ArrayLike<number> }[]>();
+const CW = 576, CD = 384;
+/**
+ * Where the set meets the floor: a picture of the ground from above, dark under
+ * and right around everything that stands on it or hangs close over it (wheels,
+ * the belly of a car, the foot of a wall). Red = dark, green = the wider rim of
+ * dirt and damp that gathers there.
+ */
+function contact(light: Bake, [x0, x1, z0, z1]: readonly [number, number, number, number]): Uint8Array<ArrayBuffer> {
+  const g = new Float32Array(CW * CD), kx = CW / (x1 - x0), kz = CD / (z1 - z0), TOP = 0.5;
+  for (const { pos: P, idx, thin } of stood.get(light) ?? []) for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3; if (thin[idx[t]]) continue;
+    if (Math.min(P[a + 1], P[b + 1], P[c + 1]) > TOP || Math.max(P[a + 1], P[b + 1], P[c + 1]) < 0.012) continue;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const n = Math.max(1, Math.min(48, Math.ceil(Math.max(Math.hypot(ux, uy, uz), Math.hypot(vx, vy, vz)) / 0.05)));
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= n - i; j++) {
+      const u = i / n, v = j / n, y = P[a + 1] + uy * u + vy * v, x = ((P[a] + ux * u + vx * v - x0) * kx) | 0, z = ((P[a + 2] + uz * u + vz * v - z0) * kz) | 0;
+      if (y > TOP || y < -0.05 || x < 0 || z < 0 || x >= CW || z >= CD) continue;
+      const k = 1 - Math.max(0, y) / TOP * 0.55; if (k > g[z * CW + x]) g[z * CW + x] = k;
+    }
+  }
+  const soft = (from: Float32Array, r: number) => { let a = from; for (let pass = 0; pass < 2; pass++) for (const across of [true, false]) { const o = new Float32Array(CW * CD), w = 1 / (2 * r + 1), [n, m, sn, sm] = across ? [CD, CW, CW, 1] : [CW, CD, 1, CW]; for (let j = 0; j < n; j++) { let s = 0; for (let i = -r; i < m; i++) { if (i + r < m) s += a[j * sn + (i + r) * sm]; if (i - r - 1 >= 0) s -= a[j * sn + (i - r - 1) * sm]; if (i >= 0) o[j * sn + i * sm] = s * w; } } a = o; } return a; };
+  const near = soft(g, 1), wide = soft(g, 5), out = new Uint8Array(CW * CD * 4);
+  for (let i = 0; i < CW * CD; i++) { out[i * 4] = Math.min(1, Math.max(near[i], wide[i] * 1.5)) * 255; out[i * 4 + 1] = Math.min(1, wide[i] * 2.2) * 255; out[i * 4 + 3] = 255; }
+  return out;
+}
 
 export function floor(core: RenderCore, bin: Bin, u: StageUniforms, f: FloorLook, light: Bake): THREE.Mesh {
   const low = core.preset.name === 'low', max = low ? 2 : core.preset.name === 'medium' ? 4 : 8;
   const refl = f.mirrors.slice(0, max), n = refl.length, pair = low ? null : floorPair(f.surf), layer = SURFACES.indexOf(f.surf);
   // The light on the floor, worked out once: a picture of it, 25 cm to a point near the fight.
-  const x0 = -18, x1 = 18, z1 = 8, z0 = Math.max(f.zFar, -16), data = new Uint16Array(FW * FD * 4), raw = new Float32Array(FW * FD * 4), out = new Float32Array(8);
-  for (let j = 0; j < FD; j++) for (let i = 0; i < FW; i++) { lightUp(light, x0 + (i + 0.5) / FW * (x1 - x0), 0, z0 + (j + 0.5) / FD * (z1 - z0), 0, 1, 0, out, 3); raw.set([out[0], out[1], out[2], out[3]], (j * FW + i) * 4); }
-  for (let j = 0; j < FD; j++) for (let i = 0; i < FW; i++) for (let c = 0; c < 4; c++) {
-    let s = 0, w = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const I = i + a, J = j + b; if (I < 0 || J < 0 || I >= FW || J >= FD) continue; const k = (2 - Math.abs(a)) * (2 - Math.abs(b)); s += raw[(J * FW + I) * 4 + c] * k; w += k; }
-    data[(j * FW + i) * 4 + c] = THREE.DataUtils.toHalfFloat(s / w);
-  }
+  const [x0, x1, z0, z1] = floorRect(f.zFar), data = floorLight(light, f.zFar);
   const lm = bin.add(new THREE.DataTexture(data, FW, FD, THREE.RGBAFormat, THREE.HalfFloatType)); lm.minFilter = lm.magFilter = THREE.LinearFilter; lm.needsUpdate = true;
+  const cm = bin.add(new THREE.DataTexture(contact(light, [x0, x1, z0, z1]), CW, CD)); cm.minFilter = THREE.LinearMipmapLinearFilter; cm.magFilter = THREE.LinearFilter; cm.generateMipmaps = true; cm.needsUpdate = true;
   const geo = bin.add(new THREE.PlaneGeometry(160, 1, 24, 1)), P = geo.getAttribute('position'); // two strips: the far edge and the near one
   for (let i = 0; i < P.count; i++) P.setXYZ(i, P.getX(i), 0, P.getY(i) > 0 ? f.zFar : 40);
   const pr = f.print, j = f.joints;
   const mat = bin.add(new THREE.ShaderMaterial({
     defines: low ? { LOW: 1 } : {},
     uniforms: {
-      ...u, uMapA: { value: pair?.a ?? null }, uMapB: { value: pair?.b ?? null }, uLit: { value: lm }, uTint: { value: new THREE.Color(f.tint).multiplyScalar(1 / MEAN) }, uG: { value: new THREE.Vector4(f.wet, f.puddles, f.rough ?? 1, f.metal ?? 0) }, uSize: { value: 1 / f.size },
+      ...u, uMapA: { value: pair?.a ?? null }, uMapB: { value: pair?.b ?? null }, uLit: { value: lm }, uTouch: { value: cm }, uTint: { value: new THREE.Color(f.tint).multiplyScalar(1 / MEAN) }, uG: { value: new THREE.Vector4(f.wet, f.puddles, f.rough ?? 1, f.metal ?? 0) }, uSize: { value: 1 / f.size },
       uRect: { value: new THREE.Vector4(x0, z0, 1 / (x1 - x0), 1 / (z1 - z0)) }, uPrint: { value: pr?.map ?? null }, uPrintR: { value: new THREE.Vector4(pr?.x ?? 0, pr?.z ?? 0, 1 / (pr?.w ?? 1), 1 / (pr?.d ?? 1)) }, uJoint: { value: new THREE.Vector4(...(j ?? [1, 1, 0, 0])) }, uPrintK: { value: pr?.rough ?? 1 },
       uRefP: { value: refl.map((m) => new THREE.Vector4(...m.p, m.r)) }, uRefC: { value: refl.map((m) => { const c = new THREE.Color(m.c).multiplyScalar(m.k ?? 1); return new THREE.Vector4(c.r, c.g, c.b, m.b ?? 0); }) },
     },
     vertexShader: 'varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: `precision highp sampler2DArray; precision highp sampler2DShadow;
-      uniform sampler2D uMapA, uMapB, uNoise, uLit, uPrint; uniform sampler2DArray uSurfA; uniform vec2 uFogK; uniform vec3 uTint, uFog, uFlash, uLampB; uniform vec3 uPoolC; uniform vec4 uPool, uG, uBeam, uRect, uPrintR, uJoint; uniform float uTime, uDim, uPulse, uMain, uSize, uPrintK;
+      uniform sampler2D uMapA, uMapB, uNoise, uLit, uPrint, uTouch; uniform sampler2DArray uSurfA; uniform vec2 uFogK; uniform vec3 uTint, uFog, uFlash, uLampB; uniform vec3 uPoolC; uniform vec4 uPool, uG, uBeam, uRect, uPrintR, uJoint; uniform float uTime, uDim, uPulse, uMain, uSize, uPrintK;
       uniform sampler2DShadow uShad; uniform mat4 uShadM; uniform vec2 uShadK;
+      uniform sampler2D uPlanar; uniform mat4 uPlanarM; uniform float uPlanarK;
       ${CROWN}${HOT}${REFLECT}
       uniform vec4 uRefP[${Math.max(1, n)}]; uniform vec4 uRefC[${Math.max(1, n)}]; uniform vec4 uFxPos[${FX_LIGHTS}]; uniform vec3 uFxCol[${FX_LIGHTS}]; uniform vec4 uHero[2]; uniform vec3 uHeroCol[2]; uniform vec4 uFeet[2];
       varying vec3 vP;
@@ -537,18 +503,20 @@ export function floor(core: RenderCore, bin: Bin, u: StageUniforms, f: FloorLook
         #else
         vec4 A = texture2D(uMapA, uv), Q = texture2D(uMapB, uv);
         #endif
-        vec4 E = texture2D(uLit, (vP.xz - uRect.xy) * uRect.zw);
+        vec2 lq = (vP.xz - uRect.xy) * uRect.zw; vec4 E = texture2D(uLit, lq); vec2 touch = texture2D(uTouch, lq).rg;
         float pud = ${f.puddles ? 'smoothstep(0.47, 0.56, big + (A.a - 0.9) * 0.15) * uG.y' : '0.0'}, wet = clamp(uG.x + pud, 0.0, 1.0);
         vec3 a = A.rgb * uTint * (0.35 + 1.3 * big); float rough = clamp(Q.z * uG.z, 0.06, 1.0);
         ${pr ? 'vec2 pq = (vP.xz - uPrintR.xy) * uPrintR.zw + 0.5; if (pq.x > 0.0 && pq.x < 1.0 && pq.y > 0.0 && pq.y < 1.0) { vec4 t = texture2D(uPrint, vec2(pq.x, 1.0 - pq.y)); float k = t.a * (0.72 + 0.28 * smoothstep(0.25, 0.4, A.g)); a = mix(a, t.rgb, k); rough *= mix(1.0, uPrintK, k); }' : ''}
         ${j ? 'vec2 jq = abs(fract(vP.xz / uJoint.xy + 0.5) - 0.5) * uJoint.xy, jw = fwidth(vP.xz); float seam = max((1.0 - smoothstep(uJoint.z, uJoint.z + jw.x, jq.x)) * min(1.0, uJoint.z / jw.x), (1.0 - smoothstep(uJoint.z, uJoint.z + jw.y, jq.y)) * min(1.0, uJoint.z / jw.y)); a *= 1.0 - uJoint.w * seam; a *= 0.88 + 0.24 * fract(sin(dot(floor(vP.xz / uJoint.xy + 0.5), vec2(12.99, 78.23))) * 43758.5);' : ''}
+        // Dirt gathers where things stand.
+        a *= 1.0 - 0.45 * touch.g * (0.5 + 0.7 * big);
         a *= 1.0 - 0.5 * wet; rough = mix(rough, 0.07, pud) * (1.0 - 0.45 * uG.x);
         vec3 V = normalize(cameraPosition - vP);
         // Water lies flat over the stones; a little wind moves it.
         vec2 bump = (Q.xy * 2.0 - 1.0) * (1.0 - 0.94 * pud) * (1.0 - 0.5 * uG.x); vec3 N = normalize(vec3(bump.x, 1.0, -bump.y)), R = reflect(-V, N); R.y = abs(R.y);
         vec2 bq = (vP.xz - uBeam.xy) / uBeam.z; float beam = uBeam.w * smoothstep(1.0, 0.6, length(bq));
         // The heroes stand in the main light: their shadow, sharp at the feet and soft farther off.
-        float key = 1.0, near = 1.0;
+        float key = 1.0, near = 1.0 - 0.88 * touch.r;
         for (int i = 0; i < 2; i++) { vec4 h = uHero[i]; if (h.w < 0.5) continue;
           float up = exp(-max(0.0, h.y) * 1.3); vec2 b = (vP.xz - vec2(h.x, 0.0)) * vec2(1.15, 2.2) / (1.0 + h.y * 0.4); near *= 1.0 - LOOSE * up * exp(-dot(b, b) * 1.6);
           vec2 f0 = (vP.xz - uFeet[i].xy) * vec2(3.3, 6.2), f1 = (vP.xz - uFeet[i].zw) * vec2(3.3, 6.2); near *= 1.0 - 0.9 * up * min(1.0, exp(-dot(f0, f0)) + exp(-dot(f1, f1))); }
@@ -566,13 +534,23 @@ export function floor(core: RenderCore, bin: Bin, u: StageUniforms, f: FloorLook
         vec3 spec = uFog * 0.7 * wet;
         #else
         vec3 spec = mirrorOf(R, rough) * ${(f.sheen ?? 1).toFixed(2)} * (0.3 + 0.7 * uMain) * ${f.open ? '1.0' : 'min(1.0, 0.12 + dot(E.rgb, vec3(0.3)))'} * mix(0.55, 1.0, key);
+        // The stage itself in the floor: sharp in standing water, blurred and broken up by the grain of dry stone.
+        vec3 coat = vec3(0.0);
+        if (uPlanarK > 0.5) { vec4 pc = uPlanarM * vec4(vP, 1.0); vec2 pq = pc.xy / pc.w;
+          float seen = smoothstep(1.0, 0.5, rough) * ${(f.sheen ?? 1).toFixed(2)};
+          spec = mix(spec, min(textureLod(uPlanar, clamp(pq + bump * (0.012 + 0.05 * rough), 0.002, 0.998), rough * rough * 7.0).rgb, vec3(24.0)), seen);
+          // The film of water on the stone between the puddles is smooth: it mirrors sharply, but only seen at a flat angle.
+          coat = min(textureLod(uPlanar, clamp(pq + bump * 0.02, 0.002, 0.998), 1.2).rgb, vec3(24.0)) * uG.x * (1.0 - pud) * ${(f.sheen ?? 1).toFixed(2)} * (0.02 + 0.98 * fr); }
         #endif
         ${n ? `for (int i = 0; i < ${n}; i++) { float g = uRefC[i].a; spec += hotter(uRefC[i].rgb) * (g > 1.5 ? uPulse : g > 0.5 ? 1.0 : uMain) * (g > 0.5 && g < 1.5 ? uLampB : vec3(1.0)) * min(glint(R, uRefP[i].xyz - vP, uRefP[i].w, rough), 14.0 / max(1.0, uRefC[i].r)); }` : ''}
         spec += uFlash * 0.4;
         for (int i = 0; i < ${FX_LIGHTS}; i++) if (uFxPos[i].y > -40.0) { vec3 L = uFxPos[i].xyz - vP; float r = uFxPos[i].w; light += uFxCol[i] * r * r / (dot(L, L) + r * r * 0.35) * near; spec += uFxCol[i] * glint(R, L, 0.4, rough) * 3.0; }
-        ${low || f.wet + f.puddles < 0.1 ? '' : `for (int i = 0; i < 2; i++) { vec4 h = uHero[i]; if (h.w < 0.5) continue; // their soft image in a wet or polished floor
+        ${low || f.wet + f.puddles < 0.1 ? '' : `if (uPlanarK < 0.5) for (int i = 0; i < 2; i++) { vec4 h = uHero[i]; if (h.w < 0.5) continue; // their soft image in a wet or polished floor (the mirror shows the real one)
           if (R.z < -0.02 && vP.z > 0.0) { vec2 q = vP.xy - R.xy / R.z * vP.z - h.xy; float s = clamp(q.y, 0.25, h.z - 0.2); float body = smoothstep(0.42, 0.1, length(q - vec2(0.0, s)) * mix(1.25, 0.85, step(0.9, q.y) * step(q.y, 1.5))); spec = mix(spec, uHeroCol[i] * (0.08 + 0.3 * light), body * 0.75 * (1.0 - rough) * smoothstep(2.0, 0.1, vP.z)); } }`}
         vec3 c = a * (1.0 - metal) * light * A.a + spec * F * A.a * (0.25 + 0.75 * near);
+        #ifndef LOW
+        c += coat * A.a;
+        #endif
         float fg = 1.0 - exp(-max(0.0, -vP.z - uFogK.x) * uFogK.y);
         c = mix(c, uFog + uFlash * 0.2, fg) * uDim + uCrown.rgb * crownWave(vP) * (a * 0.5 + 0.6 * F) * near;
         c *= 1.0 - 0.8 * smoothstep(1.4, 8.0, vP.z);

@@ -17,6 +17,10 @@ export const STAGE_PROPS: PropSpot[][] = [
   [{ skin: 'canister', kind: 'explosive', x: 0 }, { skin: 'coil', kind: 'hazard', x: -5.5 }, { skin: 'coil', kind: 'hazard', x: 5.5 }],
   // Crown Hall
   [{ skin: 'sparkjet', kind: 'hazard', x: 0 }, { skin: 'speaker', kind: 'throwable', x: -5.5 }, { skin: 'speaker', kind: 'throwable', x: 5.5 }],
+  // Night Line
+  [{ skin: 'fuelcan', kind: 'explosive', x: 0 }, { skin: 'livewire', kind: 'hazard', x: -5 }, { skin: 'livewire', kind: 'hazard', x: 5 }, { skin: 'strapbox', kind: 'throwable', x: -7.4 }, { skin: 'strapbox', kind: 'throwable', x: 7.4 }],
+  // Greywater Docks
+  [{ skin: 'gasbottle', kind: 'explosive', x: 0 }, { skin: 'lifering', kind: 'throwable', x: -4 }, { skin: 'lifering', kind: 'throwable', x: 4 }, { skin: 'breaker', kind: 'hazard', x: -6.6 }, { skin: 'breaker', kind: 'hazard', x: 6.6 }],
 ];
 
 /** Half width and height of throwables and explosives. */

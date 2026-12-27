@@ -13,7 +13,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { PRESETS, detectQuality, gpuName, lowerQuality, type QualityPreset } from './quality';
 import { SpeedBlurShader } from './speedBlurShader';
-import { FilmKit, FilmPipeline, type FinishLook, type MovingBody } from './film';
+import { FilmKit, FilmPipeline, LENS_SHEET, type FinishLook, type MovingBody } from './film';
 import { StatsOverlay } from './stats';
 import type { QualityName, Settings } from '../storage';
 
@@ -382,7 +382,7 @@ export class RenderCore {
   async warm(scene: THREE.Scene, camera: THREE.PerspectiveCamera, slice = 10) {
     const r = this.renderer, pause = () => new Promise<void>((ok) => setTimeout(ok, 3));
     await pause();
-    await Promise.all([this.film?.compile(r), this.compile(scene, camera)]);
+    await Promise.all([this.film?.compile(r, !!scene.getObjectByName(LENS_SHEET)), this.compile(scene, camera)]);
     // Effects at rest have nothing to draw: one of each will do.
     const all: THREE.Object3D[] = [], lights: THREE.Light[] = [];
     scene.updateMatrixWorld();

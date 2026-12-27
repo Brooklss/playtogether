@@ -9,6 +9,9 @@
  */
 import * as THREE from 'three';
 import type { Bin } from './bin';
+import { rng } from './rng';
+
+export { rng };
 
 /** Pictures on the sheet (4 columns, ROWS rows). */
 export const CELL = {
@@ -18,14 +21,14 @@ export const CELL = {
   blob: 12, lines: 13, flare: 14, hex: 15,
   // Close combat: a smear of light, a splinter of glass, a glint, a breath of light.
   burst: 16, shard: 17, glint: 18, rim: 19,
+  // One shape for each hero's power (powers.ts): a curved cut, sunrays, a slit in space, an empty tile, shock diamonds in
+  // a jet, a crystal, a potsherd, a four-pointed twinkle, the front of a pressure wave, a taut strand, a fault, wavering heat.
+  crescent: 20, rays: 21, slit: 22, cell: 23,
+  diamonds: 24, prism: 25, sherd: 26, twinkle: 27,
+  ripple: 28, strand: 29, fault: 30, heat: 31,
 } as const;
-const ROWS = 5;
+const ROWS = 8;
 
-/** Small deterministic random generator, so stages and textures look the same every time. */
-export function rng(seed: number) {
-  let s = seed >>> 0;
-  return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
-}
 
 function sheet(bin: Bin, low: boolean): THREE.Texture {
   const S = low ? 128 : 256;
@@ -119,6 +122,29 @@ function sheet(bin: Bin, low: boolean): THREE.Texture {
   cell(CELL.glint, (R) => radial(R * 0.6, [[0, 1], [0.1, 0.8], [0.3, 0.16], [1, 0]]));
   cell(CELL.rim, (R) => radial(R, [[0, 0], [0.7, 0], [0.86, 0.16], [0.93, 0.3], [1, 0]]));
 
+  // A cut: a thin moon, its belly towards +x.
+  cell(CELL.crescent, (R) => { for (const [w, a] of [[0.34, 0.16], [0.2, 0.35], [0.08, 1]] as const) { g.fillStyle = W(a); g.beginPath(); g.moveTo(-R * 0.35, -R * 0.96); g.quadraticCurveTo(R * (0.75 + w), 0, -R * 0.35, R * 0.96); g.quadraticCurveTo(R * (0.75 - w), 0, -R * 0.35, -R * 0.96); g.fill(); } });
+  // Sunrays, long and short, round an open middle.
+  cell(CELL.rays, (R) => { radial(R * 0.42, [[0, 0.5], [0.5, 0.2], [1, 0]]); for (let i = 0; i < 24; i++) { const L = R * (i % 2 ? 0.62 : 0.96) * (0.9 + 0.1 * r()); g.save(); g.rotate((i / 24) * 6.283); const gr = g.createLinearGradient(R * 0.2, 0, L, 0); gr.addColorStop(0, W(0)); gr.addColorStop(0.25, W(0.95)); gr.addColorStop(1, W(0)); g.fillStyle = gr; g.beginPath(); g.moveTo(R * 0.2, -R * 0.026); g.lineTo(L, 0); g.lineTo(R * 0.2, R * 0.026); g.fill(); g.restore(); } });
+  // A slit in space: two hard lips, an echo of them outside, and nothing between.
+  cell(CELL.slit, (R) => { g.lineJoin = 'miter'; for (const [dx, k, w, a] of [[0.42, 0.93, 0.11, 0.22], [0.42, 0.93, 0.045, 1], [0.66, 0.7, 0.02, 0.45], [0.82, 0.5, 0.014, 0.25]] as const) for (const s of [-1, 1]) { g.strokeStyle = W(a); g.lineWidth = R * w; g.beginPath(); g.moveTo(k < 0.9 ? s * R * dx * 0.55 : 0, -R * k); g.lineTo(s * R * dx, 0); g.lineTo(k < 0.9 ? s * R * dx * 0.55 : 0, R * k); g.stroke(); } });
+  cell(CELL.cell, (R) => { for (const [w, a] of [[0.2, 0.18], [0.07, 1]] as const) { hexPath(R * 0.84, Math.PI / 6); g.strokeStyle = W(a); g.lineWidth = R * w; g.stroke(); } hexPath(R * 0.8, Math.PI / 6); g.fillStyle = W(0.1); g.fill(); });
+  // The exhaust of something very fast: bright diamonds, smaller and fainter to the left.
+  cell(CELL.diamonds, (R) => { let x = R * 0.8; for (let i = 0; i < 6; i++) { const w = R * 0.24 * Math.pow(0.88, i), h = R * 0.23 * Math.pow(0.8, i), a = Math.pow(0.76, i); for (const [k, q] of [[1.35, 0.25], [1, 0.6], [0.5, 1]] as const) { g.fillStyle = W(a * q); g.beginPath(); g.moveTo(x + w * k, 0); g.lineTo(x, -h * k); g.lineTo(x - w * k, 0); g.lineTo(x, h * k); g.fill(); } x -= w * 1.5; } });
+  // A crystal lying along +x: a six-sided stem seen as three facets, and its point.
+  cell(CELL.prism, (R) => { const face = (y0: number, y1: number, tip: number, a: number) => { g.fillStyle = W(a); g.beginPath(); g.moveTo(-R * 0.92, y0 * 0.6); g.lineTo(R * 0.45, y0); g.lineTo(R * 0.95, tip); g.lineTo(R * 0.45, y1); g.lineTo(-R * 0.92, y1 * 0.6); g.fill(); }; face(-R * 0.21, -R * 0.07, 0, 0.95); face(-R * 0.07, R * 0.1, 0, 0.34); face(R * 0.1, R * 0.21, 0, 0.62); g.strokeStyle = W(1); g.lineWidth = R * 0.018; g.beginPath(); g.moveTo(-R * 0.92, -R * 0.042); g.lineTo(R * 0.45, -R * 0.07); g.lineTo(R * 0.95, 0); g.lineTo(R * 0.45, R * 0.1); g.stroke(); });
+  // A curved piece of a broken pot: a thick lip, and a ragged lower edge.
+  cell(CELL.sherd, (R) => { g.beginPath(); g.arc(0, R * 0.62, R * 1.25, -2.25, -0.95); g.lineTo(R * 0.5, R * 0.3); g.lineTo(R * 0.22, R * 0.1); g.lineTo(-R * 0.08, R * 0.52); g.lineTo(-R * 0.34, R * 0.16); g.closePath(); g.fillStyle = W(0.62); g.fill(); g.strokeStyle = W(1); g.lineWidth = R * 0.09; g.beginPath(); g.arc(0, R * 0.62, R * 1.22, -2.23, -0.97); g.stroke(); });
+  cell(CELL.twinkle, (R) => { radial(R * 0.24, soft); g.fillStyle = W(1); g.beginPath(); for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2, L = R * (i % 2 ? 0.92 : 0.62), b = a + Math.PI / 4; g[i ? 'lineTo' : 'moveTo'](Math.cos(a) * L, Math.sin(a) * L); g.lineTo(Math.cos(b) * R * 0.09, Math.sin(b) * R * 0.09); } g.fill(); });
+  // The front of a pressure wave, moving to +x: a hard leading edge, the air thinning out behind it.
+  cell(CELL.ripple, (R) => { for (let i = 0; i < 16; i++) { const q = i / 15, x = -R * (0.62 + 0.4 * q), a = 0.95 - 0.32 * q; g.strokeStyle = W(i ? 0.1 * (1 - q) * (1 - q) : 0.9); g.lineWidth = R * (i ? 0.06 : low ? 0.045 : 0.026); g.beginPath(); g.ellipse(x, 0, R * 1.5, R * 1.1, 0, -a, a); g.stroke(); } });
+  // A taut strand from end to end, and the lay of the wire along it.
+  cell(CELL.strand, (R) => { for (const [w, a] of [[0.1, 0.1], [0.018, 1]] as const) { const gr = g.createLinearGradient(-R, 0, R, 0); gr.addColorStop(0, W(0)); gr.addColorStop(0.12, W(a)); gr.addColorStop(0.88, W(a)); gr.addColorStop(1, W(0)); g.fillStyle = gr; g.fillRect(-R, -R * w, 2 * R, 2 * R * w); } g.strokeStyle = W(0.7); g.lineWidth = R * 0.014; for (let x = -0.8; x < 0.8; x += 0.1) { g.beginPath(); g.moveTo(R * x, R * 0.045); g.lineTo(R * (x + 0.05), -R * 0.045); g.stroke(); } });
+  // The ground giving way along +x: straight runs, sudden corners, slabs shoved aside.
+  cell(CELL.fault, (R) => { g.lineJoin = 'miter'; g.lineCap = 'butt'; const run = (x: number, y: number, dir: number, len: number, w: number, deep: number) => { const n = deep ? 3 : 7; for (let i = 0; i < n; i++) { const a = dir + (i % 2 ? 1 : -1) * (0.3 + 0.35 * r()), L = (len / n) * (0.8 + 0.4 * r()), nx = x + Math.cos(a) * L, ny = y + Math.sin(a) * L, q = w * (1 - (i / n) * 0.8); g.fillStyle = W(1 - 0.4 * (i / n)); g.beginPath(); g.moveTo(x, y - q); g.lineTo(nx, ny - q * 0.7); g.lineTo(nx, ny + q * 0.7); g.lineTo(x, y + q); g.fill(); if (!deep && i > 0) run(nx, ny, dir + (i % 2 ? 1 : -1) * (0.75 + 0.3 * r()), len * 0.3, q * 0.6, 1); x = nx; y = ny; } }; radial(R * 0.3, [[0, 0.5], [1, 0]], -R * 0.75, 0); run(-R * 0.94, 0, 0, R * 1.95, R * 0.062, 0); });
+  // Hot air: strands that waver as they climb.
+  cell(CELL.heat, (R) => { for (let i = 0; i < 9; i++) { const x0 = (i / 8 - 0.5) * 1.3 * R, p = r() * 6.28, h = 0.6 + 0.4 * r(); for (let k = 0; k < 26; k++) { const u = k / 25, y = R * (0.92 - 1.84 * u * h); radial(R * (0.05 + 0.03 * Math.sin(u * 9 + p)), [[0, 0.32 * Math.sin(u * Math.PI)], [1, 0]], x0 * (1 - 0.35 * u) + Math.sin(u * 8 + p) * R * 0.09, y); } } });
+
   const t = bin.add(new THREE.CanvasTexture(c));
   t.anisotropy = 4;
   return t;
@@ -171,7 +197,7 @@ void main() {
   q = vec2(c * q.x - s * q.y, s * q.x + c * q.y);
   if (iBox.w > 0.5) gl_Position = projectionMatrix * viewMatrix * vec4(iPos.x + q.x, iPos.y, iPos.z - q.y, 1.0);
   else { vec4 mv = viewMatrix * vec4(iPos, 1.0); mv.xy += q; gl_Position = projectionMatrix * mv; }
-  vec2 cell = vec2(mod(iCell, 4.0), ${ROWS - 1}.0 - floor(iCell / 4.0));
+  vec2 cell = vec2(mod(iCell, 4.0), ${ROWS - 1}.0 - floor(iCell / 4.0 + 0.01));
   vUv = (cell + 0.012 + uv * 0.976) * vec2(0.25, ${(1 / ROWS).toFixed(4)});
   vC = iCol;
 }`;

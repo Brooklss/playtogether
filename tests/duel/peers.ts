@@ -31,7 +31,7 @@ class BadLine extends MemoryTransport {
 const cutOff = new Set<string>();
 
 /** What a stand-in for the screen writes down. */
-export interface Screen { events: DuelEvent[]; states: { tick: number; round: number; phase: string; x: [number, number] }[]; card: { isHost: boolean; onRematch(): void; onChange?(): void; winner: string } | null; toasts: string[]; views: number }
+export interface Screen { events: DuelEvent[]; states: { tick: number; round: number; phase: string; x: [number, number] }[]; card: { isHost: boolean; onRematch(): void; onChange?(): void; winner: string } | null; toasts: string[]; views: number; /** Frames that showed a knockout replay. */ replayed: number }
 
 export class Peer {
   session: RoomSession;
@@ -39,7 +39,7 @@ export class Peer {
   game: DuelGame | null = null;
   starting = false;
   gone = false;
-  screen: Screen = { events: [], states: [], card: null, toasts: [], views: 0 };
+  screen: Screen = { events: [], states: [], card: null, toasts: [], views: 0, replayed: 0 };
   handlers = new Map<string, ((d: unknown, from: string) => void)[]>();
   private turn = 0;
   private again = false;
@@ -74,7 +74,7 @@ export class Peer {
     const { DuelGame } = await import('../../src/games/duel/game');
     const s = this.session, screen = this.screen;
     const ctx = {
-      hud: { screen }, render: new Core(screen), assets: { ms: this.loadMs }, audio: standIn(), settings: { touchControls: 'off' },
+      hud: { screen }, render: new Core(screen), assets: { ms: this.loadMs }, audio: standIn(), settings: { touchControls: 'off', fight: { binds: {}, rumble: false, blockToggle: false, holdClash: false, showInputs: false } },
       input: { enabled: true, setTouchLayout() {} }, loading: standIn(), seed: s.state.seed, options: { rounds: 1, time: '60', stage: 'random', alone: 'cpu', cpuSkill: 'normal', cpuFighter: 'random', ...s.state.options },
       toast: (m: string) => { screen.toasts.push(m); }, returnToLobby: () => s.endGame(),
       net: {
@@ -163,12 +163,13 @@ export function standIn(own: Record<string, unknown> = {}): any {
 
 export const drawing = {
   stage: (names: { name: string; blurb: string }[]) => ({
-    STAGES: names, paintAhead: () => true,
+    STAGES: names, loadStage: async () => {}, viewParts: async () => ({}),
     DuelView: class {
-      heat = 0; insetLeft = 0;
+      heat = 0; insetLeft = 0; shot: unknown = null;
       constructor(private core: Core & { setView(s: unknown, c: unknown): void }) { core.setView({}, {}); core.screen.views++; }
       update(st: DuelState, events: DuelEvent[]) {
         const s = this.core.screen;
+        if (this.shot) { s.replayed++; return; } // (the tape: not the match)
         s.events.push(...events);
         s.states.push({ tick: st.tick, round: st.round, phase: st.phase, x: [st.fighters[0].x, st.fighters[1].x] });
       }
@@ -190,7 +191,7 @@ export const drawing = {
   selectset: () => ({ SelectSet: class { constructor() { let n = 0; return standIn({ heroes: [], cover: {}, addHero: () => ++n >= 7 }); } } }),
   select: () => ({ SelectScreen: class { constructor() { return standIn({ covered: () => 0 }); } } }),
   versus: () => ({ DOOR: 0.26, VersusGraphics: class { constructor() { const v: any = standIn({ shut: false, close: () => { v.shut = true; }, open: () => { v.shut = false; } }); return v; } } }),
-  heroes: () => ({ cutCostume() {}, preloadHeroes: (a: { ms: number }) => new Promise((r) => setTimeout(r, a.ms)) }),
+  heroes: () => ({ cutCostume() {}, preloadHeroes: (a: { ms: number }) => new Promise((r) => setTimeout(r, a.ms)), preloadLineUp: (a: { ms: number }) => new Promise((r) => setTimeout(r, a.ms)) }),
   practice: () => ({ Practice: class { constructor() { return standIn({ root: { getBoundingClientRect: () => ({ width: 0, right: 0 }) }, partner: () => unpackInput(0) }); } } }),
   sound: () => ({ DuelSound: class { constructor() { return standIn(); } } }),
 };

@@ -35,6 +35,8 @@ const MANNER: Record<FighterId, Manner> = {
   // short and stamping, shoulders rolling behind the fists
   ramjack: { long: 0.45, faster: 0.10, lift: 0.045, bounce: 0.018, low: 0.03, sway: 0.06, roll: 0.17, hands: 0.12 },
   thunderhead: { long: 0.57, faster: 0.11, lift: 0.045, bounce: 0.01, low: 0.03, sway: 0.03, roll: 0.05, hands: 0 },
+  // one foot in front of the other, toes first, the arms keeping the balance
+  highwire: { long: 0.55, faster: 0.12, lift: 0.085, bounce: 0.03, low: 0.0, sway: 0.08, roll: 0.05, hands: 0.3 },
 };
 
 const TAU = Math.PI * 2;

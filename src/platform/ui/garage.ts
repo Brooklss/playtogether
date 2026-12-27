@@ -6,7 +6,7 @@ import { h } from './dom';
 import { icon } from './icons';
 import { getPart, setPart } from './looks';
 import { PLAYER_COLORS, saveProfile, type Profile } from '../storage';
-import { putOnAir } from './broadcast';
+import { portrait, putOnAir } from './broadcast';
 import type { GameModule } from '../types';
 
 export interface GarageActions {
@@ -20,7 +20,17 @@ export function renderGarage(root: HTMLElement, profile: Profile, game: GameModu
   putOnAir(game);
   let look = profile.looks?.[game.id] ?? -1;
   if (!(look >= 0)) look = 0;
+  // Opening a fighter link previews the classic suit without changing the saved look.
+  if (import.meta.env.DEV && game.id === 'duel') {
+    const search = new URLSearchParams(location.search);
+    const fighter = search.get('fighter')?.toLowerCase();
+    if (search.get('crownbreakers') === 'models' && fighter) {
+      const index = groups[0].choices.findIndex(c => c.name.toLowerCase() === fighter);
+      if (index >= 0) look = setPart(0, groups, 0, index);
+    }
+  }
   const title = h('h1');
+  const banner = game.id === 'duel' ? h('div', { class: 'crown-banner', 'aria-hidden': 'true' }) : null;
   const blurb = h('p', { class: 'garage-blurb' });
   const stats = h('div', { class: 'garage-stats' });
   const body = h('div', { class: 'garage-groups' });
@@ -33,7 +43,13 @@ export function renderGarage(root: HTMLElement, profile: Profile, game: GameModu
   };
 
   const draw = () => {
-    const main = groups[0].choices[getPart(look, groups, 0)];
+    const fighter = getPart(look, groups, 0);
+    const main = groups[0].choices[fighter];
+    if (banner) {
+      const face = portrait(game.id, fighter);
+      if (face) banner.replaceChildren(face);
+      screen.style.setProperty('--fighter-ink', main.swatch ?? 'var(--game)');
+    }
     title.textContent = main.name;
     screen.style.setProperty('--me', profile.color);
     blurb.textContent = main.blurb ?? '';
@@ -58,7 +74,7 @@ export function renderGarage(root: HTMLElement, profile: Profile, game: GameModu
           h('div', { class: 'looks', role: 'radiogroup', 'aria-label': g.label }, ...g.choices.map((c, ci) => h('button', {
             class: `look${ci === cur ? ' on' : ''}`, role: 'radio', 'aria-checked': String(ci === cur),
             onclick: () => { look = setPart(look, groups, gi, ci); commit(); },
-          }, c.swatch ? h('span', { class: 'look-dot', style: `--c:${c.swatch}` }) : null, c.name, c.fresh ? h('span', { class: 'look-new' }, 'New') : null))));
+          }, game.id === 'duel' && gi === 0 ? h('span', { class: 'crown-thumb' }, portrait(game.id, ci)) : c.swatch ? h('span', { class: 'look-dot', style: `--c:${c.swatch}` }) : null, c.name, c.fresh ? h('span', { class: 'look-new' }, 'New') : null))));
       }),
     );
   };
@@ -73,7 +89,7 @@ export function renderGarage(root: HTMLElement, profile: Profile, game: GameModu
     h('main', { class: 'garage-main' },
       h('section', { class: 'garage-panel panel' },
         h('div', { class: 'vents', 'aria-hidden': 'true' }),
-        h('div', { class: 'garage-head' }, title, blurb),
+        h('div', { class: 'garage-head' }, banner, title, blurb),
         stats,
         body,
         game.looks!.note ? h('div', { class: 'note' }, game.looks!.note) : null,
@@ -82,7 +98,7 @@ export function renderGarage(root: HTMLElement, profile: Profile, game: GameModu
           groups.length > 1 ? h('button', { class: 'big', onclick: reset }, 'Reset') : null,
         ),
       ),
-      h('div', { class: 'garage-stage', 'aria-hidden': 'true' }, h('span', { class: 'garage-hint' }, game.looks!.hint ?? 'Drag to turn')),
+      h('div', { class: 'garage-stage', 'aria-hidden': game.id === 'duel' ? 'false' : 'true' }, h('span', { class: 'garage-hint' }, game.looks!.hint ?? 'Drag to turn')),
     ),
   );
   const onKey = (e: KeyboardEvent) => {

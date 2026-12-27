@@ -13,6 +13,7 @@ import type { ArenaFrame, ArenaLook, Cast, Cue } from '../arena';
 import { BLINK, City, FACE, haze, markStrip, panels, wordAt, words, type Beacon } from '../scenery';
 import { CELL, rng } from '../sprites';
 import { SetKit, sky, type Bake, type Lamp } from '../stagekit';
+import { letters } from './docksparts';
 import { Base, BURST, C, FAR_SPARK, GLASS, JET, P, Parts, SIDES, STEAM, WALL, between, finish, step01, times } from './base';
 
 const TRAIN = 0, SHIP = 1, DISH = 2, FAN0 = 3, FAN1 = 4, SIGN = 5, PARTS = 6;
@@ -25,7 +26,7 @@ export class Rooftops extends Base {
     rimDir: new THREE.Vector3(-0.85, -0.45, 0.7), rimColor: '#ffb06a', rimIntensity: 9,
     edge: '#cfd8e6', edgeStrength: 0.05, background: '#07090d',
     place: 'rooftop_night', grade: { turn: 0.06, sat: 0.3, sky: '#a8bce0', ground: '#2a2724', contrast: 1.25, max: 40 }, envK: 0.13,
-    finish: finish({ warmth: -0.02 }), exposure: 1.15, pool: 0.75, dust: '#6f7378', spark: '#ffe0b0',
+    finish: finish({ warmth: -0.02, bloom: 0.22, shadows: [-0.014, 0.002, 0.026], highlights: [0.012, -0.004, 0.006] }), shaft: { p: [-5.2, 5.7, -6.7], c: '#cfe0ff', k: 0.8 }, exposure: 1.3, pool: 0.75, dust: '#6f7378', spark: '#ffe0b0',
     intro: { from: [-9, 7.2, 9], at: [8, 7, -40] },
   };
   private parts = new Parts(PARTS);
@@ -44,9 +45,9 @@ export class Rooftops extends Base {
   constructor(core: RenderCore, cast: Cast) {
     super(core, cast);
     const { bin, u, low } = this, place = this.daylight();
-    this.fog('#141a24', 11, 0.0145, '#10151c'); u.uHot.value.set('#c4d2ea');
+    this.fog('#23272f', 11, 0.0145, '#10151c'); u.uHot.value.set('#c4d2ea');
     this.shed = { y: 5.2, z: -4.5, sparks: 4, dust: C('#5c6066'), spark: C('#ffd9a0') };
-    this.put(sky(bin, u, { top: '#04060a', mid: '#0b1018', low: '#2c2722', cloud: '#232629', cloudK: 0.9, drift: 0.003, hot: ['#030406', '#080b10', '#1a1c20', '#1c2126'], sun: { x: 52, y: 62, c: '#8f98a8', r: 3.4 } }));
+    this.put(sky(bin, u, { top: '#0a0d13', mid: '#1b212b', low: '#40372e', cloud: '#363a40', cloudK: 0.9, drift: 0.003, hot: ['#030406', '#080b10', '#1a1c20', '#1c2126'], sun: { x: 52, y: 62, c: '#8f98a8', r: 3.4 } }));
 
     // ---- the city, three rows deep, with the Spire
     const r = rng(4), tones = ['#23242a', '#2b2926', '#1f2329', '#332d28', '#262a2c'], tone = () => tones[Math.floor(r() * tones.length)];
@@ -73,6 +74,8 @@ export class Rooftops extends Base {
     const lamps: Lamp[] = [
       { p: [4.8, 2.5, -4.6], c: '#ffac58', r: 3.0, k: 2.2, size: 0.15, haze: 0.8 }, { p: [-5.2, 5.7, -6.7], to: [-1.2, 0, 0.2], cone: 27, c: '#dce8fa', r: 6, k: 2.6, size: 0.25, haze: 0.7 },
       { p: [12.1, 2.3, -4.6], c: '#dfeaff', r: 1.7, k: 1.1, size: 0.1 }, { p: [7.5, 3.4, -12.6], c: '#fff0d8', r: 3.2, k: 1.4, haze: 0.5 }, { p: [-13, 3, -9.5], c: '#ffbe80', r: 2.6, k: 0.7 },
+      // what comes out of the brick house's windows, on the tank, the parapet and the plant below it
+      { p: [-10.4, 5.2, -9.2], c: '#ffb878', r: 3.4, k: 0.8, size: 1.2, haze: 0 }, { p: [-6.4, 3.0, -3.0], c: '#a8bcd8', r: 3.4, k: 0.85, size: 1.2, haze: 0 },
     ];
     const bake: Bake = { place, amb: 0.022, dir: this.look.keyDir, key: '#dfe6f0', keyK: 0.07, lamps, haze: 0.3 };
     const k = new SetKit(bin, u, this.low), brick = P('#8a6f62', 'brick'), cap = P('#77756f', 'concrete'), galv = { ...P('#8f9599', 'metal'), rough: 0.5 }, steel = P('#4c5054', 'steel'), black = P('#1c1d1f', 'steel');
@@ -129,7 +132,7 @@ export class Rooftops extends Base {
     m.now = DISH; m.add(new THREE.SphereGeometry(1, 20, 7, 0, 6.2832, 0, 0.9), P('#8e9292', 'steel'), 0, 0, 0, -1.9, 0, 0, 0.8, 0.64, 0.8); m.bar(galv, [0, 0, 0], [0, 0.35, 0.75], 0.02, 5); m.bar(galv, [0, -1.1, -0.1], [0, 0, -0.1], 0.05, 8);
     for (const i of [FAN0, FAN1]) { m.now = i; for (let j = 0; j < 4; j++) m.box(P('#2a2b2c', 'plain'), 0.2, 0, 0, 0.34, 0.012, 0.16, 0.5, j * 1.571, 0); }
     // An enamel sign on two hooks: it swings in the wind and when somebody is thrown about.
-    m.now = SIGN; m.bar(black, [-0.35, 0, 0], [-0.35, -0.3, 0], 0.008, 4); m.bar(black, [0.35, 0, 0], [0.35, -0.3, 0], 0.008, 4); m.box({ ...P('#a83226', 'steel'), rough: 0.35 }, 0, -0.95, 0, 0.98, 0.64, 0.03); for (const [y, w] of [[-0.5, 0.7], [-0.66, 0.5], [-0.82, 0.62]] as const) m.box(P('#d8d2c2', 'plain'), 0, y, 0.017, w, 0.07, 0.002);
+    m.now = SIGN; m.bar(black, [-0.35, 0, 0], [-0.35, -0.3, 0], 0.008, 4); m.bar(black, [0.35, 0, 0], [0.35, -0.3, 0], 0.008, 4); m.box({ ...P('#a83226', 'steel'), rough: 0.35 }, 0, -0.95, 0, 0.98, 0.64, 0.03); const enamel = P('#d8d2c2', 'plain'); letters(m, enamel, 'DANGER', 0, -0.52, 0.017, 0.165); letters(m, enamel, 'KEEP OUT', 0, -0.77, 0.017, 0.125); for (const x of [-0.45, 0.45]) for (const y of [-0.37, -0.89]) m.cyl(black, x, y, 0.016, 0.012, 0.012, 0.008, 6, Math.PI / 2);
     this.put(m.build({ ...bake, occ: undefined, lamps: [], free: true, amb: 0.2, key: '#aab6c8', keyK: 0.3 }, undefined, this.parts.m));
     this.parts.hide(TRAIN);
 
@@ -148,7 +151,7 @@ export class Rooftops extends Base {
       for (const y of [1.35, 1.75]) b.bar(galv, [0, y, -6.6], [0, y, 4.6], 0.026, 8);
     });
 
-    this.ground({ surf: 'worn_asphalt', size: 2.4, tint: '#454648', rough: 0.9, sheen: 0.8, wet: 0.6, puddles: 0.8, joints: [1.0, 7.0, 0.012, 0.35], zFar: -7.3, open: true, mirrors: [
+    this.ground({ litter: { seed: 37, n: 1700, clump: 0.45, edges: 0.75, area: [-13, 13, -7.1, 3.0], bits: [{ surf: 'concrete_floor_worn_001', tint: '#77787a', size: [0.008, 0.035], flat: 0.3, share: 9 }, { surf: 'worn_asphalt', tint: '#3c3d40', size: [0.02, 0.1], flat: 0.75, share: 3 }, { surf: 'rusty_metal_02', tint: '#70503c', size: [0.015, 0.07], flat: 0.9, share: 2 }, { surf: 'metal_plate', tint: '#8c9092', size: [0.012, 0.05], flat: 0.1, long: 4, share: 1 }] }, surf: 'worn_asphalt', size: 2.4, tint: '#454648', rough: 0.9, sheen: 0.8, wet: 0.6, puddles: 0.8, joints: [1.0, 7.0, 0.012, 0.35], zFar: -7.3, open: true, mirrors: [
       { p: [4.8, 2.45, -4.7], c: '#ffb468', r: 0.12, k: 420 }, { p: [-5.2, 5.75, -6.7], c: '#e8f0ff', r: 0.2, k: 260 }, { p: [7.5, 4.4, -14.4], c: '#d8ccb0', r: 1.9, k: 1.3 }, { p: [12.1, 2.35, -4.8], c: '#e6f0ff', r: 0.1, k: 260 }, { p: [-13, 26, -88], c: '#c8b898', r: 6, k: 0.16 }, { p: [16, 20, -86], c: '#d8a878', r: 7, k: 0.1 },
     ] }, bake);
     this.rain = this.drift({ n: 1500, c: '#9fb0c4', k: 0.3, box: [-12, 0, -7, 12, 11, 5], v: [-1.6, -15, 0], swirl: 0, size: 0, rain: 0.62 });

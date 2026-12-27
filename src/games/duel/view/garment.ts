@@ -31,6 +31,8 @@ export type Skin = string | { near: RegExp } | ((x: number, y: number, z: number
 export interface Surf { pt(a: number, h: number, off: number, out: V3): void }
 
 const TAU = Math.PI * 2;
+/** Cosine of the angle from which on two flat faces keep an edge between them (36°; bevels are 45°). */
+const CREASE = 0.81;
 export const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 export const smooth = (a: number, b: number, v: number) => { const t = clamp((v - a) / (b - a || 1e-6), 0, 1); return t * t * (3 - 2 * t); };
 export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -91,21 +93,27 @@ export class Field implements Surf {
 
 export class BodyScan {
   private readonly dom: Uint8Array;
-  private readonly cells = new Map<number, number[]>();
+  private grid: Map<number, number[]> | null = null;
   private readonly fields = new Map<string, Field>();
   private static readonly CELL = 0.04;
   constructor(readonly src: ScanInput) {
-    const { verts, skinIndex, skinWeight } = src;
-    const n = verts.length / 3;
+    const { verts, skinIndex, skinWeight } = src, n = verts.length / 3;
     this.dom = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
       let b = 0, w = -1;
       for (let k = 0; k < 4; k++) if (skinWeight[i * 4 + k] > w) { w = skinWeight[i * 4 + k]; b = skinIndex[i * 4 + k]; }
       this.dom[i] = b;
-      const key = this.key(verts[i * 3], verts[i * 3 + 1], verts[i * 3 + 2]);
-      const c = this.cells.get(key);
-      if (c) c.push(i); else this.cells.set(key, [i]);
     }
+  }
+  /** The vertices by the 4 cm cube they are in: made when something is first cut to fit. */
+  private get cells() {
+    if (this.grid) return this.grid;
+    const { verts } = this.src, grid = (this.grid = new Map<number, number[]>());
+    for (let i = 0; i < verts.length / 3; i++) {
+      const key = this.key(verts[i * 3], verts[i * 3 + 1], verts[i * 3 + 2]), c = grid.get(key);
+      if (c) c.push(i); else grid.set(key, [i]);
+    }
+    return grid;
   }
   private key(x: number, y: number, z: number) {
     const s = BodyScan.CELL;
@@ -175,12 +183,12 @@ export class BodyScan {
   }
 
   private near(x: number, y: number, z: number, k: number, ok: ((b: string) => boolean) | null, out: number[], dist: number[]) {
-    const s = BodyScan.CELL, V = this.src.verts;
+    const s = BodyScan.CELL, V = this.src.verts, cells = this.cells;
     out.length = 0; dist.length = 0;
     for (let ring = 1; ring <= 6; ring++) {
       out.length = 0; dist.length = 0;
       for (let iz = -ring; iz <= ring; iz++) for (let iy = -ring; iy <= ring; iy++) for (let ix = -ring; ix <= ring; ix++) {
-        const c = this.cells.get(this.key(x + ix * s, y + iy * s, z + iz * s));
+        const c = cells.get(this.key(x + ix * s, y + iy * s, z + iz * s));
         if (!c) continue;
         for (const i of c) {
           if (ok && !ok(this.dominant(i))) continue;
@@ -294,6 +302,8 @@ export class Tailor {
   private skin: Skin = 'pelvis';
   private side: 1 | -1 = 1;
   private boneIx = new Map<string, number>();
+  /** Flat polygons whose neighbours may round them off when the piece is finished: first vertex, how many, and how big they are. */
+  private flats: [number, number, number][] = [];
 
   constructor(readonly scan: BodyScan | null) {
     scan?.src.boneNames.forEach((b, i) => this.boneIx.set(b, i));
@@ -314,7 +324,7 @@ export class Tailor {
     this.pos.push(x * s, y, z);
     this.nor.push(nx * s, ny, nz);
     this.mat.push(m.slot, m.kind, m.rough, m.metal);
-    this.fx.push(m.glow ?? 0, shade * (m.shade ?? 1), along, m.stitch ? edge : 1);
+    this.fx.push(m.glow ?? 0, shade * (m.shade ?? 1), along, m.stitch || m.kind === Kind.Brushed || m.kind === Kind.Paint ? edge : 1); // (metal and paint wear along their edges)
     const scan = this.scan;
     if (!scan) return;
     const sk = this.skin;
@@ -482,15 +492,17 @@ export class Tailor {
     this.sheet(T, nv, nu, m, { closed: true, out: (b) => o.out(back(b)), shade: o.shade ? (b) => o.shade!(back(b)) : undefined, along: al, edge: ed });
   }
 
-  /** Flat-shaded polygons, transformed by `M`. Each polygon is a convex fan, counter-clockwise from outside. */
-  polys(list: V3[][], m: Mat, M?: THREE.Matrix4, warp?: (p: V3) => V3, shade = 1) {
+  /** Polygons, transformed by `M`. Each is a convex fan, counter-clockwise from outside. Where they meet at a small angle `build` makes them one curved surface, unless `hard`. `edge(i)`: polygon i is a bevel (worn bright on metal). */
+  polys(list: V3[][], m: Mat, M?: THREE.Matrix4, warp?: (p: V3) => V3, shade = 1, o: { hard?: boolean; edge?: (i: number) => boolean } = {}) {
     const v = new THREE.Vector3();
-    for (const poly of list) {
+    for (let k = 0; k < list.length; k++) {
+      const poly = list[k], worn = o.edge?.(k) ? 0 : 1;
       const q = poly.map((p) => { if (M) { v.set(...p).applyMatrix4(M); p = [v.x, v.y, v.z]; } return warp ? warp(p) : p; });
       let nx = 0, ny = 0, nz = 0;
       for (let i = 0; i < q.length; i++) { const a = q[i], b = q[(i + 1) % q.length]; nx += (a[1] - b[1]) * (a[2] + b[2]); ny += (a[2] - b[2]) * (a[0] + b[0]); nz += (a[0] - b[0]) * (a[1] + b[1]); }
       const l = Math.hypot(nx, ny, nz) || 1, base = this.pos.length / 3;
-      for (const p of q) this.vert(p[0], p[1], p[2], nx / l, ny / l, nz / l, m, shade, 0, 1);
+      for (const p of q) this.vert(p[0], p[1], p[2], nx / l, ny / l, nz / l, m, shade, 0, worn);
+      if (!o.hard) this.flats.push([base, q.length, l]);
       for (let i = 1; i < q.length - 1; i++) this.face(base, base + i, base + i + 1);
     }
   }
@@ -517,7 +529,7 @@ export class Tailor {
       F.push([P(a, 1, c, 2), P(a, -1, c, 2), P(a, -1, c, 0), P(a, 1, c, 0)]);
       for (const e of [1, -1]) F.push([P(a, c, e, 0), P(a, c, e, 1), P(a, c, e, 2)]);
     }
-    this.polys(F.map(outwards), m, M, o.warp);
+    this.polys(F.map(outwards), m, M, o.warp, 1, { edge: (i) => i > 5 });
   }
 
   /** A turned part around the local y axis: `profile` is [radius, y] from bottom to top. Each step is a crisp facet ring unless `soft`. */
@@ -557,13 +569,13 @@ export class Tailor {
       return [p[0] - x * b, p[1] - y * b];
     });
     const top = loops.map(inset);
-    const F: V3[][] = [];
+    const F: V3[][] = [], worn = new Set<number>();
     loops.forEach((lp, k) => {
       const tp = top[k];
       for (let i = 0; i < lp.length; i++) {
         const j = (i + 1) % lp.length;
         F.push([[lp[i][0], lp[i][1], 0], [lp[j][0], lp[j][1], 0], [lp[j][0], lp[j][1], depth - b], [lp[i][0], lp[i][1], depth - b]]);
-        F.push([[lp[i][0], lp[i][1], depth - b], [lp[j][0], lp[j][1], depth - b], [tp[j][0], tp[j][1], depth], [tp[i][0], tp[i][1], depth]]);
+        worn.add(F.length); F.push([[lp[i][0], lp[i][1], depth - b], [lp[j][0], lp[j][1], depth - b], [tp[j][0], tp[j][1], depth], [tp[i][0], tp[i][1], depth]]);
       }
     });
     const vec = (l: [number, number][]) => l.map((p) => new THREE.Vector2(p[0], p[1]));
@@ -574,7 +586,7 @@ export class Tailor {
       F.push([[a[0], a[1], depth], [c[0], c[1], depth], [d[0], d[1], depth]]);
       if (o.back) F.push([[a[0], a[1], 0], [d[0], d[1], 0], [c[0], c[1], 0]]);
     }
-    this.polys(F, m, M, o.warp);
+    this.polys(F, m, M, o.warp, 1, { edge: (i) => worn.has(i) });
   }
 
   /** A round tube through points. */
@@ -608,7 +620,7 @@ export class Tailor {
     };
     for (let i = 0; i < P.count; i += 3) F.push([push(i), push(i + 1), push(i + 2)]);
     g.dispose();
-    for (const f of F) this.polys([f], m, M, undefined, 0.86 + 0.28 * h(f[0][0] * 90, f[0][1] * 90, f[0][2] * 90));
+    for (const f of F) this.polys([f], m, M, undefined, 0.86 + 0.28 * h(f[0][0] * 90, f[0][1] * 90, f[0][2] * 90), { hard: true });
   }
 
   /** Matrix that sits on a surface: x across, y up the surface, z outward. */
@@ -623,8 +635,32 @@ export class Tailor {
     return spin ? M.multiply(new THREE.Matrix4().makeRotationZ(spin)) : M;
   }
 
+  /**
+   * Round off what was put together from flat polygons: where neighbours meet at
+   * less than `CREASE` they share a normal (a cuirass bent round a chest, a
+   * helmet in sections); anything sharper (a bevel, the edge of a blade) stays an edge.
+   */
+  private round() {
+    const at = new Map<string, number[]>(), P = this.pos, N = this.nor, flat = N.slice(), of = new Map<number, number>();
+    const key = (i: number) => `${Math.round(P[i * 3] * 4000)},${Math.round(P[i * 3 + 1] * 4000)},${Math.round(P[i * 3 + 2] * 4000)}`;
+    for (const [first, n, size] of this.flats) for (let i = first; i < first + n; i++) { const k = key(i), l = at.get(k); of.set(i, size); if (l) l.push(i); else at.set(k, [i]); }
+    for (const l of at.values()) {
+      if (l.length < 2) continue;
+      for (const i of l) {
+        let x = 0, y = 0, z = 0;
+        for (const j of l) {
+          if (flat[i * 3] * flat[j * 3] + flat[i * 3 + 1] * flat[j * 3 + 1] + flat[i * 3 + 2] * flat[j * 3 + 2] < CREASE) continue;
+          const w = of.get(j)!; x += flat[j * 3] * w; y += flat[j * 3 + 1] * w; z += flat[j * 3 + 2] * w;
+        }
+        const s = Math.hypot(x, y, z) || 1; N[i * 3] = x / s; N[i * 3 + 1] = y / s; N[i * 3 + 2] = z / s;
+      }
+    }
+    this.flats = [];
+  }
+
   /** Finish: the geometry, indexed. */
   build(): THREE.BufferGeometry {
+    this.round();
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     const N = new Int16Array(this.nor.length);

@@ -7,7 +7,7 @@
  * (for blocks, parries and dodges).
  */
 import { h } from '../../../platform/ui/dom';
-import { FIGHTERS } from '../config/fighters';
+import { ROSTER as FIGHTERS } from '../config/fighters';
 import { MOVES } from '../sim/moves';
 import { NO_INPUT, type DuelEvent, type DuelState, type FighterInput, type PropSkin } from '../sim/types';
 import { calm, play, sweep } from './hudfx';
@@ -66,7 +66,7 @@ export class Practice {
   onStep: (last: boolean) => void = () => {};
 
   constructor(private parent: HTMLElement, private me: 0 | 1, fighter: number, skins: readonly PropSkin[], private onExit: () => void) {
-    const f = FIGHTERS[fighter], thing = skins.find((s) => s === 'dish' || s === 'cardoor' || s === 'speaker'), bang = skins.find((s) => s === 'barrel' || s === 'canister');
+    const f = FIGHTERS[fighter], thing = skins.find((s) => s === 'dish' || s === 'cardoor' || s === 'speaker' || s === 'strapbox' || s === 'lifering'), bang = skins.find((s) => s === 'barrel' || s === 'canister' || s === 'fuelcan' || s === 'gasbottle');
     this.steps = [
       { id: 'walk', chapter: 0, title: 'Walk', how: 'Left Right', tip: 'Walk towards your partner, then back away.', why: 'Most fights are won by standing at the right distance.', partner: 'stand', parts: ['Towards', 'Away'] },
       { id: 'jump', chapter: 0, title: 'Jump', how: 'Jump', tip: 'Press it on its own, or while walking to jump forwards or back.', why: 'A jump clears low kicks and most shots along the floor.', partner: 'stand' },
@@ -236,11 +236,17 @@ export class Practice {
 
   /** An input in words, with the player's own keys in place of the names. */
   private inputs(how: string): HTMLElement[] {
-    const k = this.keys, side = (d: 1 | -1) => dirKey(d * this.facing > 0 ? 'right' : 'left', k);
+    const k = this.keys, one = how === 'Toward , Toward' ? 'dash' : how === 'Down , Down' ? 'dodge' : null;
+    // Devices with a button for it (or for two at once) show that too.
+    if (k?.touch) how = how.replace('Light + Heavy', 'Use');
+    if (one && k?.keys[one]) how += ' or One';
+    const side = (d: 1 | -1) => dirKey(d * this.facing > 0 ? 'right' : 'left', k);
     const cap = (el: HTMLElement, name: string) => h('span', { class: 'kc' }, el, h('small', {}, name));
     return how.split(' ').map((t) => {
       switch (t) {
         case 'Light': case 'Heavy': case 'Special': case 'Block': { const id = t.toLowerCase() as 'light'; return cap(key(id, k ? k.keys[id] : t), t); }
+        case 'Use': return cap(key('', 'Use'), 'both');
+        case 'One': return cap(key('', k!.keys[one!]!), one!);
         case 'Left': return cap(dirKey('left', k), 'left');
         case 'Right': return cap(dirKey('right', k), 'right');
         case 'Toward': return cap(side(1), 'towards');

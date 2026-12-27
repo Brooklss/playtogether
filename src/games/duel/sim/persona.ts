@@ -101,6 +101,12 @@ export const PERSONAS: Record<FighterId, Persona> = {
     open: { jabs: 1.1, step: 1.1, low: 1, heavy: 2, rise: 1.4, breaker: 0.72, rush: 0.5, jump: 0.2, throw: 1.05, power1: 2.4, power2: 1.4 },
     power1: [2.8, 10], power2: [2.2, 5], ender: 'special2', enderAirOnly: true, antiAir: 'heavy', crown: 9, crownRaw: 0.9,
   },
+  // Hovers at the end of her line; hooks in, a string of kicks, and out over the top.
+  highwire: {
+    range: 3.3, sway: 0.9, tempo: 28, novice: 0.85, press: 0.35, flit: 0.4, trade: 0.1, punish: 1, guard: 0.85, agile: 1.6, tools: 0.8, flair: 1.2,
+    open: { jabs: 1.6, step: 1.7, low: 1, heavy: 1.4, rise: 0.8, breaker: 0.5, rush: 1.3, jump: 0.8, throw: 1, power1: 1.5, power2: 0.9 },
+    power1: [2.2, 5.2], power2: [1.6, 5], ender: 'special1', antiAir: 'heavy', crown: 7, crownRaw: 0.4,
+  },
 };
 
 /** How good the hands and the head are. Chances are 0…1. */

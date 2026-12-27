@@ -189,15 +189,18 @@ button.swatch.sel { box-shadow: 0 0 0 3px var(--ink), 0 0 0 6px var(--ring, #fff
 .board-pic, .board-pic > .game-pic, .faceoff, .led { position: absolute; inset: 0; }
 .board-pic > .game-pic { animation: drift 26s ease-in-out infinite alternate; }
 .board-pic .game-pic img { object-position: 60% 45%; }
+/* Two faces, high up and left of the middle. */
+.board-pic .game-pic img[src*='hero/duel'] { object-position: 38% 20%; }
 @keyframes drift { from { transform: scale(1.01); } to { transform: scale(1.08) translate(-1%, 1%); } }
 /* The wall is made of tiles of tiny lamps: a fine grid, and seams where tiles meet. */
 .led { background: linear-gradient(115deg, rgba(255,255,255,.1) 0%, transparent 28%, transparent 66%, rgba(255,255,255,.05) 100%), linear-gradient(90deg, rgba(0,0,0,.24) 1px, transparent 1px) 0 0 / 12.5% 100%, linear-gradient(180deg, rgba(0,0,0,.24) 1px, transparent 1px) 0 0 / 100% 25%, radial-gradient(circle at 50% 50%, transparent 0 1px, rgba(0,0,0,.17) 1.5px) 0 0 / 3px 3px; pointer-events: none; }
 .with-pair::before, .with-pair::after, .slate .faceoff::before { content: ''; position: absolute; inset: -14px; background: url(./assets/arena.webp) 50% 35% / cover; filter: blur(7px) brightness(1.5); }
 .with-pair::after { background: var(--game); -webkit-mask: url(./assets/arena-light.webp) 50% 35% / cover; mask: url(./assets/arena-light.webp) 50% 35% / cover; filter: blur(5px); z-index: 0; }
 .faceoff { z-index: 1; }
-.faceoff img { position: absolute; top: 3%; height: 152%; width: auto; max-width: none; filter: drop-shadow(0 0 22px color-mix(in srgb, var(--game) 55%, transparent)); }
+.faceoff img { position: absolute; top: 3%; height: 125%; width: auto; max-width: none; filter: drop-shadow(0 0 22px color-mix(in srgb, var(--game) 55%, transparent)); }
 .fo-a { left: 31%; transform: translateX(-50%); }
 .fo-b { right: 25%; transform: translateX(50%) scaleX(-1); }
+.slate .fo-a { left: 26%; } .slate .fo-b { right: 21%; }
 .faceoff img.unknown { filter: brightness(0) drop-shadow(0 0 1px var(--game)) drop-shadow(0 0 14px var(--game)); }
 .board-pic.cut .fo-a { animation: inA .5s cubic-bezier(.15,.8,.2,1); }
 .board-pic.cut .fo-b { animation: inB .5s cubic-bezier(.15,.8,.2,1); }
@@ -264,7 +267,18 @@ button.game-card { position: relative; flex: 1 1 0; min-width: 0; height: clamp(
 .pass-photo .game-pic { position: absolute; inset: 0 0 9px; }
 .pass-photo::after { content: ''; position: absolute; inset: auto 0 0; height: 9px; background: var(--me); }
 /* `--head`: where the head starts in the cut-out, so that short and tall alike look into the camera. */
-.portrait { position: absolute; height: 330%; width: auto; max-width: none; left: 50%; top: calc((var(--head) - .03) * -330%); transform: translateX(-56%); }
+.portrait { position: absolute; height: 290%; width: auto; max-width: none; left: 50%; top: calc((var(--head) - .03) * -290%); transform: translateX(-51%); }
+/* A single atlas serves the menu, select screen, HUD and circuit. */
+img.crown-face, .faceoff.comic-duel img.crown-face {
+  position:absolute; width:408%; height:204%; max-width:none; max-height:none;
+  left:calc(-1% - var(--col) * 102%); top:calc(-1% - var(--row) * 102%);
+  pointer-events:none; filter:none; transform:none;
+}
+.crown-thumb { position:relative; display:inline-block; width:28px; height:28px; margin-left:-5px; overflow:hidden; border-radius:3px; }
+.comic-duel { overflow:hidden; background:#ffda37; }
+.comic-duel > div { position:absolute; overflow:hidden; width:55%; height:100%; clip-path:polygon(0 0,100% 0,82% 100%,0 100%); }
+.comic-duel > div + div { right:0; transform:scaleX(-1); }
+.comic-duel::after { content:''; position:absolute; inset:0; background:linear-gradient(0deg,#060922c9,transparent 43%); }
 .portrait.unknown { filter: brightness(0) opacity(.8); }
 .you { display: flex; flex-direction: column; justify-content: space-between; gap: 9px; min-width: 0; }
 .pass .field { color: #444c58; }
@@ -293,6 +307,9 @@ button.look.garage-open .ic svg { width: 16px; height: 16px; }
 .cta button { width: 100%; white-space: nowrap; }
 .cta .primary { min-height: clamp(64px, 9.6vh, 92px); font-size: clamp(28px, 2.4vw, 38px); }
 .cta .primary .ic svg { width: 28px; height: 28px; }
+/* The other ways to play alone share a row (GameModule.soloEntries and training). */
+.cta-more { display: flex; gap: 10px; }
+.cta .cta-more button.big { flex: 1 1 0; width: auto; min-width: 0; font-size: clamp(18px, 1.5vw, 23px); letter-spacing: .02em; padding-left: 10px; padding-right: 10px; }
 .join-row { display: flex; align-items: center; gap: 10px; color: #c6cdd7; font-size: 15px; font-weight: 500; }
 .join-row > span { white-space: nowrap; }
 .code-input { flex: 1; width: 0; height: 44px; font-family: var(--display); font-size: 25px !important; font-weight: 700; text-transform: uppercase; letter-spacing: .2em; text-align: center; padding: 2px 6px !important; color: var(--game-hi) !important; text-shadow: 0 0 10px var(--game); }
@@ -342,6 +359,7 @@ button.look.garage-open .ic svg { width: 16px; height: 16px; }
   .home .looks { flex-wrap: nowrap; overflow-x: auto; touch-action: pan-x; scrollbar-width: none; margin: 0 -16px; padding: 3px 16px 5px; }
   .home button.look { flex: none; min-height: 36px; }
 }
+@media (max-width: 600px), (max-width: 1000px) and (orientation: portrait), (min-width: 601px) and (max-height: 560px) { .cta { flex-wrap: wrap; } .cta-more { flex: 1 0 100%; } .cta .cta-more button.big { min-height: 44px; font-size: min(5vw, 20px); } }
 @media (max-width: 380px) { .home .live-bug { display: none; } }
 /* Phones on their side. */
 @media (min-width: 601px) and (max-height: 560px) {
@@ -505,6 +523,9 @@ button.code-line { justify-content: space-between; flex-wrap: wrap; gap: 2px 12p
 .seg button::after { content: ''; position: absolute; left: 25%; right: 25%; bottom: 5px; height: 3px; border-radius: 2px; background: #14171b; box-shadow: inset 0 1px 1px #000; }
 .seg button.on { background: linear-gradient(180deg, #1d2127, #2b3038); box-shadow: inset 0 2px 5px rgba(0,0,0,.8); color: #fff; }
 .seg button.on::after { background: var(--game-hi); box-shadow: 0 0 9px 1px var(--game); }
+.pad-focus { outline: 3px solid #fff !important; outline-offset: 2px; }
+.game-keys { margin: 10px 0 0; font-size: 17px; }
+.bind-warn { color: #ffd23f; }
 .binds-box { display: flex; flex-direction: column; gap: 10px; }
 .binds-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .binds { display: flex; flex-direction: column; }
@@ -526,7 +547,7 @@ button.bind.on { background: var(--game); color: var(--game-ink); }
 @keyframes walk { to { transform: scale(1.5); } }
 .loading .bd-shade { background: linear-gradient(180deg, transparent 45%, rgba(4,6,9,.75) 100%); }
 .walkout { position: absolute; inset: 0; }
-.walkout .faceoff img { top: auto; bottom: -14%; height: 106%; }
+.walkout .faceoff img { top: auto; bottom: -4%; height: 96%; }
 .walkout .fo-a { left: 21%; } .walkout .fo-b { right: 21%; }
 .walkout .board { position: absolute; left: 50%; top: 4vh; height: min(46vh, 46vw); aspect-ratio: 16 / 9; transform: translateX(-50%); }
 .walkout .faceoff { animation: picin .6s ease-out; }
@@ -607,3 +628,93 @@ button.touch-btn.big.active { filter: brightness(1.18); }
 .motion-reduced :is(.screen, .loading, .toasts, .modal-back), .motion-reduced :is(.screen, .loading, .toasts, .modal-back) *, .motion-reduced :is(.screen, .loading) *::before, .motion-reduced :is(.screen, .loading) *::after { animation: none !important; transition: none !important; }
 .motion-reduced .bd-sweep { display: none; }
 @media (prefers-reduced-motion: reduce) { .boot-bar div { animation: none; } }
+
+
+/* Only Crownbreakers uses the comic artwork and dark blue framing. */
+[data-game="duel"] .backdrop {
+  background: radial-gradient(ellipse at 20% 30%, #3348b2, transparent 65%), #080b24;
+}
+[data-game="duel"] .bd-pic { opacity: .23; mix-blend-mode: luminosity; }
+[data-game="duel"] .bd-light { opacity: .22; }
+[data-game="duel"] :is(.board,.undercard,.console,.garage-panel) {
+  background: #101433f5; border-radius: 2px; box-shadow: 0 0 0 1px #515ea1, 5px 6px 0 #060822;
+}
+[data-game="duel"] .board { padding: 4px; }
+[data-game="duel"] .lt-title {
+  background: var(--game); color: #0c1031; box-shadow: none;
+  clip-path: polygon(0 0,100% 0,calc(100% - 16px) 100%,0 100%);
+}
+[data-game="duel"] .tagline { background: #090e2b; }
+[data-game="duel"] .lt-tab { color: white; background: #344af1; }
+[data-game="duel"] :is(.pass-slot,.garage-panel .vents), [data-game="duel"] .pass::before, [data-game="duel"] .pass::after { display: none; }
+[data-game="duel"] .pass { margin-top: 0; background: #e6edff; border-radius: 2px; }
+[data-game="duel"] .pass-head { background: #191e52; border-radius: 0; }
+[data-game="duel"] .garage-head {
+  position:relative; isolation:isolate; overflow:hidden; padding:14px 12px;
+  background:#090c25; color:white; border-left:4px solid var(--fighter-ink); box-shadow:none;
+}
+[data-game="duel"] .garage-head h1 { font-size:clamp(30px,4vw,46px); text-shadow:0 2px 6px #060921; }
+[data-game="duel"] .garage-head p { max-width:70%; text-shadow:0 1px 3px #060921; }
+.crown-banner {
+  position:absolute; z-index:-1; right:0; top:50%; width:46%; aspect-ratio:1;
+  overflow:hidden; transform:translateY(-50%); mask-image:linear-gradient(90deg,transparent,#000 65%);
+}
+button.crown-inspect {
+  position:absolute; top:8px; right:4px; background:#0b1032e8; color:white; font-size:15px;
+  min-height:40px; padding:8px 16px; border-radius:3px; border:1px solid #8290c3;
+  box-shadow:inset 3px 0 var(--light); touch-action:manipulation;
+}
+button.crown-inspect:hover { background:#283467; }
+.crown-powers {
+  position:absolute; left:0; right:0; bottom:4px; display:flex; justify-content:center; gap:6px;
+}
+.crown-powers button {
+  min-width:0; min-height:40px; padding:6px clamp(6px,1.5vw,22px);
+  background:#0b1032ed; color:white; border:1px solid #7180ba; border-bottom:3px solid var(--light);
+  font-size:clamp(12px,1.8vw,17px); line-height:1.05; border-radius:3px; box-shadow:none;
+  white-space:normal; touch-action:manipulation;
+}
+.crown-powers button:hover, .crown-powers button:focus-visible { background:#324680; }
+[data-game="duel"] .garage-stage:has(.crown-powers) .garage-hint {
+  left:4px; top:9px; bottom:auto; transform:none; font-size:13px; padding:5px 8px;
+}
+@media (max-height:560px), (max-width:520px) {
+  [data-game="duel"] .garage-stage:has(.crown-powers) .garage-hint { display:none; }
+  .crown-powers button { min-height:32px; font-size:13px; padding:4px 7px; }
+}
+@media (max-height:560px), (max-width:420px) {
+  [data-game="duel"] .garage-head h1 { font-size:29px; }
+  [data-game="duel"] .garage-head p { font-size:14px; }
+  button.crown-inspect { top:0; padding:6px 10px; font-size:13px; }
+}
+[data-game="duel"] .garage-blurb { color: #e8eeff; }
+[data-game="duel"] button:is(.look,.big) {
+  background: #243065; border: 1px solid #4a589f; box-shadow: none; border-radius: 2px;
+}
+[data-game="duel"] button:is(.look.on,.big.primary) { background: #ffda34; color: #080b24; border-color: #ffda34; }
+[data-game="duel"] .home button.look { gap: 4px; padding: 3px 7px; font-size: 16px; }
+[data-game="duel"] .home .crown-thumb { width: 23px; height: 24px; }
+[data-game="duel"] .home .looks-note { min-width: 0; }
+[data-game="duel"] .garage .look:has(.crown-thumb) { flex: 1 1 21%; min-width: 68px; flex-direction: column; gap: 0; padding: 2px; font-size: 14px; }
+[data-game="duel"] .garage .crown-thumb { margin: 0 0 3px; width: 100%; height: clamp(44px,8vh,85px); }
+@media (min-width:601px) and (min-height:561px) {
+  [data-game="duel"] .home .side { overflow-y:auto; overflow-x:hidden; padding:2px 4px 8px; scrollbar-width:thin; }
+  [data-game="duel"] .home .looks { display:grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap:4px; }
+  [data-game="duel"] .home button.look { min-width:0; padding:2px; font-size:clamp(13px,1vw,16px); }
+  [data-game="duel"] .home .garage-open { grid-column:1/-1; }
+}
+/* Twelve fighters and four ways to start have to fit a laptop screen without scrolling the column. */
+@media (min-width:861px) and (min-height:561px) and (max-height:900px) {
+  [data-game="duel"] .home .side { gap:10px; }
+  [data-game="duel"] .home .looks { grid-template-columns: repeat(4, minmax(0,1fr)); }
+  [data-game="duel"] .home .garage-open { grid-column: span 3; }
+  [data-game="duel"] .home button.look { min-height:32px; height:32px; font-size:clamp(12px,.92vw,15px); }
+  [data-game="duel"] .home .pass-id { grid-template-columns:76px minmax(0,1fr); gap:12px; }
+  [data-game="duel"] .home .pass-photo { min-height:76px; }
+  [data-game="duel"] .home .you { gap:6px; }
+  [data-game="duel"] .home .console { padding-top:12px; padding-bottom:12px; gap:8px; }
+  [data-game="duel"] .home .cta { gap:8px; }
+  [data-game="duel"] .home .cta button.big { min-height:46px; }
+  [data-game="duel"] .home .cta button.big.primary { min-height:56px; }
+  [data-game="duel"] .home .join-row :is(input,button) { min-height:38px; height:38px; }
+}

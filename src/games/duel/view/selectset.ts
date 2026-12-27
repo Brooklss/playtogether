@@ -15,7 +15,7 @@
  */
 import * as THREE from 'three';
 import type { RenderCore } from '../../../platform/render/renderCore';
-import { FIGHTERS, type FighterId } from '../config/fighters';
+import { ROSTER as FIGHTERS, type FighterId } from '../config/fighters';
 import { MOVES } from '../sim/moves';
 import type { FighterState, MoveDef, MoveSlot } from '../sim/types';
 import { Bin } from './bin';
@@ -75,6 +75,7 @@ class Mirror {
       if (skinned) {
         // Bones already hold world positions, so the mirror is all that is left to apply.
         const k = new THREE.SkinnedMesh(s.geometry, s.material);
+        k.boundingSphere = s.boundingSphere?.clone() ?? null;
         k.bind(s.skeleton, s.bindMatrix);
         k.bindMode = THREE.DetachedBindMode;
         k.updateMatrixWorld = function () { this.bindMatrixInverse.identity(); };
@@ -233,6 +234,8 @@ export class SelectSet {
   private seats: (Spot | null)[] = [null, null];
   private time = 0; private turn = 0;
   private shot: Shot = 'line'; private shotT = 0; private apart = 0.56;
+  /** The seat that moved last: the one to follow when both do not fit in the picture (a phone held upright). */
+  private eye = 0;
   private cam = { x: 0, dist: 9, y: 1.05, fresh: true };
   /** Share of the picture covered by graphics: from the bottom, and from the top. */
   cover = { bottom: 0.3, top: 0.08 };
@@ -249,10 +252,10 @@ export class SelectSet {
     scene.environment = env;
     if (env) scene.environmentIntensity = 0.2;
     const boost = env ? 1 : 1.3;
-    this.hemi = new THREE.HemisphereLight(0xb4bcc8, 0x2a2622, 0.16 * boost);
+    this.hemi = new THREE.HemisphereLight(0xd6e4ff, 0x48234e, 0.16 * boost);
     // From the front, soft: enough to know everybody by. The spots do the rest.
     this.key = new THREE.DirectionalLight(0xfff0dc, 1.15 * boost); this.key.position.set(-5, 6, 6);
-    this.back = new THREE.DirectionalLight(0xdce8ff, 3.0 * boost); this.back.position.set(-3, 5, -7);
+    this.back = new THREE.DirectionalLight(0x75caff, 3.0 * boost); this.back.position.set(-3, 5, -7);
     scene.add(this.hemi, this.key, this.back);
     this.spots = [this.lamp(-1), this.lamp(1)];
 
@@ -358,6 +361,7 @@ export class SelectSet {
     const h = this.heroes[s.fighter];
     if (!h) return;
     const fresh = !was || was.fighter !== s.fighter;
+    if (fresh) this.eye = seat;
     if (h.dress(s.outfit, s.colour) && !fresh) h.model.flare(0.6);
     if (fresh && h.want === 0) { h.want = 1; if (!quiet) h.play({ state: 'taunt', ticks: TAUNT_TICKS }); }
     if (s.locked && (fresh || !was?.locked) && !quiet) {
@@ -422,7 +426,7 @@ export class SelectSet {
     const p = this.pair;
     if (!p || s === 'line') return;
     // Long weapons need more room between the two, or they end up in the other one's face.
-    const long = p.some((h) => h.model.info.costume.weapon === 'spear' || h.model.info.costume.weapon === 'vane');
+    const long = p.some((h) => h.model.info.costume.weapon === 'spear' || h.model.info.costume.weapon === 'hammer');
     this.apart = long ? 0.78 : 0.56;
     const x = s === 'both' ? this.apart : 1.5;
     p.forEach((h, i) => { h.pivot.position.set(i ? x : -x, 0, 0); h.model.snap(); });
@@ -460,8 +464,8 @@ export class SelectSet {
       const lit = on ? 1 : 0;
       h.lit += (lit - h.lit) * Math.min(1, dt * 7);
       const s = on && line ? this.seats[seat] : null;
-      h.rim.strength.value = 0.05 * (1 - 0.6 * this.dimNow);
-      this.c.set(s ? s.light : '#93b4e6').lerp(GREY, s ? 0.4 : 0);
+      h.rim.strength.value = (0.09 + h.lit * 0.32) * (1 - 0.6 * this.dimNow);
+      this.c.copy(h.model.colours.glow).lerp(GREY, s ? 0.08 : 0.5);
       if (!line) this.c.copy(h.model.colours.glow).lerp(GREY, 0.3);
       h.rim.color.value.lerp(this.c, Math.min(1, dt * 7));
       h.mirror.sync(rich || h.lit > 0.05);
@@ -474,10 +478,10 @@ export class SelectSet {
   private lights(dt: number, line: boolean) {
     const k = 1 - 0.72 * this.dimNow, fast = Math.min(1, dt * 9);
     this.wall.uniforms.uTime.value = this.time;
-    this.wall.uniforms.uWide.value = line ? 1.25 : this.shot === 'both' ? 2.2 : 4.5;
+    this.wall.uniforms.uWide.value = line ? 1.03 : this.shot === 'both' ? 2.2 : 4.5;
     this.wall.uniforms.uDim.value = this.floor.uniforms.uDim.value = k;
     this.scene.environmentIntensity = (line ? 0.32 : 0.42) * k;
-    this.hemi.intensity = (line ? 0.55 : 0.5) * k; this.key.intensity = (line ? 0.62 : 1.5) * k; this.back.intensity = (line ? 1.9 : 2.6) * k;
+    this.hemi.intensity = (line ? 0.89 : 0.74) * k; this.key.intensity = (line ? 1.44 : 1.7) * k; this.back.intensity = (line ? 2.95 : 3.2) * k;
     this.spots.forEach((l, i) => {
       const s = this.seats[i], twin = i === 1 && line && this.seats[0]?.fighter === s?.fighter;
       const h = this.pair ? this.pair[i] : s ? this.heroes[s.fighter] : null, on = !!h && !twin;
@@ -531,13 +535,17 @@ export class SelectSet {
       for (const s of this.seats) { const h = s && this.heroes[s.fighter]; if (h) { sum += h.hx; c++; } }
       const spread = this.seats[0] && this.seats[1] ? Math.abs((this.heroes[this.seats[0].fighter]?.hx ?? 0) - (this.heroes[this.seats[1].fighter]?.hx ?? 0)) : 0;
       const mid = c ? sum / c : 0, room = Math.max(0, all / 2 - (view * aspect) / 2);
-      const tx = fits || spread > view * aspect * 0.5 ? mid * (spread ? 0.6 : 0.16) : clamp(mid, -room - 0.35, room + 0.35);
+      const apart = spread > 0 && (spread + 1.3) / aspect > view * 1.6, near = this.seats[this.eye];
+      // A solo pick has a portrait button for every fighter, so the camera can
+      // follow that fighter while the rest of the line stays in the background.
+      const solo = c === 1;
+      const tx = solo ? mid : apart && near ? this.heroes[near.fighter]?.hx ?? mid : fits || spread > view * aspect * 0.5 ? mid * (spread ? 0.6 : 0.16) : clamp(mid, -room - 0.35, room + 0.35);
       // Two of them far apart, both a step closer to the camera: far enough back for both to be in the picture.
-      const td = Math.max(dist, spread ? Math.min((spread + 1.9) / aspect, view * 1.6) / 2 / TAN + STEP : 0);
-      const k = this.cam.fresh ? 1 : 1 - Math.exp(-dt * 4.5);
+      const td = solo ? Math.max(2.38 / free, 1.65 / aspect) / 2 / TAN + STEP - 0.35 : Math.max(dist, spread && !apart ? Math.min((spread + 1.9) / aspect, view * 1.6) / 2 / TAN + STEP : 0);
+      const k = this.cam.fresh || calm ? 1 : 1 - Math.exp(-dt * (solo ? 7 : 4.5));
       this.cam.x += (tx - this.cam.x) * k; this.cam.dist += (td - this.cam.dist) * k; this.cam.fresh = false;
       const sway = calm ? 0 : Math.sin(this.time * 0.23) * 0.12;
-      cam.position.set(this.cam.x * 1.25 + sway, 1.42, this.cam.dist + 0.35);
+      cam.position.set(this.cam.x * (solo ? 1.04 : 1.25) + sway, 1.42, this.cam.dist + 0.35);
       cam.lookAt(this.cam.x, 1.02, 0);
       shift = this.cover.bottom - this.cover.top;
     } else {
@@ -582,22 +590,27 @@ varying vec2 vP; uniform sampler2D uMapA, uMapB; uniform float uTime, uDim, uWid
 void main() {
   float y = abs(vP.y), x = vP.x, px = fwidth(x);
   vec2 uv = vec2(x, y) / 2.8; vec4 A = texture2D(uMapA, uv), Q = texture2D(uMapB, uv); vec3 tex = A.rgb * ${(1 / MEAN).toFixed(3)};
-  // Oxide red up to the rail, bare grey above it.
-  float low = smoothstep(1.52, 1.50, y); vec3 a = tex * mix(vec3(0.20, 0.195, 0.185), vec3(0.17, 0.045, 0.035), low);
+  // Indigo stage paint with cobalt stripes up to the rail.
+  float low = smoothstep(1.52, 1.50, y); vec3 a = tex * mix(vec3(0.08, 0.11, 0.32), vec3(0.04, 0.18, 0.52), low);
   float rail = smoothstep(0.045, 0.04, abs(y - 1.54)), pipe = smoothstep(0.035, 0.03, abs(y - 2.72)) + smoothstep(0.022, 0.018, abs(y - 2.60));
   float bay = 3.2, bx = mod(x + bay * 0.5, bay) - bay * 0.5, id = floor((x + bay * 0.5) / bay), joint = smoothstep(0.012 + px, 0.004, abs(abs(bx) - bay * 0.5));
   a = mix(a, vec3(0.22, 0.225, 0.23), rail); a = mix(a, vec3(0.16) * (1.3 - 14.0 * abs(fract((y - 2.6) / 0.12) - 0.5) * 0.06), min(1.0, pipe)); a *= 1.0 - 0.75 * joint;
   a *= 1.0 - 0.45 * smoothstep(0.0, 0.05, 1.54 - y) * smoothstep(0.16, 0.05, 1.54 - y) * (1.0 - rail);
-  // One lamp to a bay, throwing its light down the wall; one of them is on its way out.
-  float on = id == -2.0 ? 0.25 + 0.75 * step(-0.2, sin(uTime * 21.0) * sin(uTime * 3.3)) : 1.0;
+  // Cool, steady overhead lighting.
+  float on = 1.0;
   vec2 d = vec2(bx, y - 3.05); float r2 = dot(d, d); float n = (Q.x + Q.y - 1.0) * 1.2;
   float lit = on * (0.16 + 0.84 * smoothstep(0.35, -0.6, d.y)) * 0.62 / (0.22 + r2) * (1.0 + n);
-  vec3 col = a * (vec3(1.0, 0.86, 0.66) * lit + vec3(0.012));
+  vec3 col = a * (vec3(0.58, 0.8, 1.15) * lit + vec3(0.24));
   col += vec3(1.0, 0.88, 0.7) * on * (4.0 * smoothstep(0.065, 0.05, length(d * vec2(0.55, 1.0))) + 0.05 * exp(-r2 * 5.0));
   col = mix(col, vec3(0.01), smoothstep(0.012, 0.006, abs(length(d * vec2(0.55, 1.0)) - 0.085)));
   // Whoever is in the light throws a little of their colour on the wall behind them.
   float p = uA.z * exp(-pow((x - uA.x * 1.35) / uWide, 2.0)), b = uB.z * exp(-pow((x - uB.x * 1.35) / uWide, 2.0)), up = exp(-pow((y - 1.0) * 0.55, 2.0));
-  col += a * (uCa * p + uCb * b) * 1.1 * up;
+  vec3 aura = (uCa * p + uCb * b) * up;
+  float stripe = smoothstep(0.28, 0.31, fract(0.48*x - 0.21*y));
+  float dots = 1.0 - smoothstep(0.19, 0.27, length(fract(vP*14.0) - 0.5));
+  col += (a + vec3(0.32)) * aura * (0.75 + stripe * 0.25);
+  col += vec3(0.016,0.025,0.09) * stripe;
+  col *= 1.0 - dots * 0.16 * (1.0 - smoothstep(0.01,0.026,px));
   col *= A.a * uDim * (1.0 - smoothstep(5.0, 11.0, abs(x)) * 0.75) * smoothstep(0.0, 0.25, y + 0.12);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -614,7 +627,7 @@ void main() {
   vec2 cell = vec2(3.2, 3.2), g = abs(fract(vW.xz / cell) - 0.5) * cell; float joint = 1.0 - smoothstep(0.006, 0.006 + px, min(g.x, g.y));
   vec3 base = A.rgb * ${(1 / MEAN).toFixed(3)} * vec3(0.115, 0.112, 0.106) * (0.55 + 0.45 * stain * stain);
   float a = pool(uA), b = pool(uB), wall = exp(-abs(vW.z + 5.2) * 0.55);
-  vec3 col = base * (vec3(0.10, 0.098, 0.095) + vec3(1.0, 0.86, 0.66) * wall * 0.5 + vec3(1.0, 0.95, 0.86) * (a + b) * 1.25 + (uCa * a + uCb * b) * 0.12);
+  vec3 col = base * (vec3(0.13, 0.17, 0.37) + vec3(1.0, 0.86, 0.66) * wall * 0.5 + vec3(1.0, 0.95, 0.86) * (a + b) * 1.25 + (uCa * a + uCb * b) * 0.55);
   // A worn yellow line, the one they are told to stand behind.
   float line = 1.0 - smoothstep(0.045, 0.045 + px, abs(vW.z - 0.62)); col = mix(col, col * vec3(3.4, 2.3, 0.7) + 0.002, line * 0.75 * smoothstep(0.22, 0.32, A.g));
   col *= (1.0 - joint * 0.75) * A.a * uDim;

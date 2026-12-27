@@ -11,8 +11,10 @@
 import type * as THREE from 'three';
 import type { RenderCore } from '../../../platform/render/renderCore';
 import type { FinishLook } from '../../../platform/render/film';
+import { STAGE_LIST } from '../config/stages';
 import type { Mood } from './mood';
 import type { Grade, Place, PlaceLight } from './realkit';
+import { useLight, type Piece } from './stagelight';
 import type { Mark } from './scenery';
 import type { Sprites } from './sprites';
 import type { StageUniforms } from './stagekit';
@@ -20,6 +22,8 @@ import { Avenue } from './stages/avenue';
 import { Hall } from './stages/hall';
 import { Reactor } from './stages/reactor';
 import { Rooftops } from './stages/rooftops';
+import { NightLine } from './stages/train';
+import { Docks } from './stages/docks';
 
 export interface ArenaLook {
   /** Lights on the heroes (the set has its own, baked). Direction the key light travels. */
@@ -32,6 +36,8 @@ export interface ArenaLook {
   /** The real place whose light this stage has, how it is graded, and how strong it is on the heroes and in reflections. */
   place: Place; grade: Grade; envK: number;
   finish: FinishLook;
+  /** The lamp whose light is seen scattering in the air: where it hangs, its colour, how strongly. */
+  shaft?: { p: [number, number, number]; c: string; k: number };
   /** How brightly the main light shows on the floor round the fighters. */
   pool: number;
   exposure: number;
@@ -70,6 +76,8 @@ export interface Arena {
   u: StageUniforms;
   /** The captured light of the place. */
   light: PlaceLight;
+  /** The ground; `userData.shine` tells how much of a mirror it is. */
+  floor: THREE.Mesh | null;
   update(f: ArenaFrame): void;
   /** A blow heavy enough to shake the building: dust and sparks fall from the set near `x`. */
   shake(x: number, strength: number, f: ArenaFrame): void;
@@ -87,11 +95,20 @@ export interface Arena {
   dispose(): void;
 }
 
+/** The light on the stages, where it was worked out ahead of time (see ahead.ts). */
+export const arenaLight = new Map<number, Piece[] | null>();
+
 export function buildArena(core: RenderCore, stage: number, cast: Cast): Arena {
-  switch (((Math.floor(stage) % 4) + 4) % 4) {
+  useLight(arenaLight.get(stage) ?? null);
+  try { return raise(core, stage, cast); } finally { useLight(null); }
+}
+function raise(core: RenderCore, stage: number, cast: Cast): Arena {
+  switch (((Math.floor(stage) % STAGE_LIST.length) + STAGE_LIST.length) % STAGE_LIST.length) {
     case 1: return new Avenue(core, cast);
     case 2: return new Reactor(core, cast);
     case 3: return new Hall(core, cast);
+    case 4: return new NightLine(core, cast);
+    case 5: return new Docks(core, cast);
     default: return new Rooftops(core, cast);
   }
 }

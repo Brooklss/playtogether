@@ -4,6 +4,7 @@
  */
 
 import type { Binds } from './input/bindings';
+import { FIGHT_DEFAULTS, readFightSettings, type FightSettings } from './input/fightbinds';
 
 export type QualityName = 'low' | 'medium' | 'high' | 'ultra';
 export type QualitySetting = QualityName | 'auto';
@@ -29,6 +30,8 @@ export interface Settings {
   screenEffects: 'auto' | 'full' | 'reduced';
   /** Keys and gamepad buttons the player changed. */
   binds: Binds;
+  /** Crownbreakers: its own keys and pad buttons, rumble, and the easier ways to press things. */
+  fight: FightSettings;
   /** Optional TURN relay for networks that block direct P2P. */
   turnUrl: string;
   turnUsername: string;
@@ -62,6 +65,7 @@ const DEFAULT_SETTINGS: Settings = {
   touchControls: 'auto',
   screenEffects: 'auto',
   binds: {},
+  fight: FIGHT_DEFAULTS,
   turnUrl: import.meta.env?.VITE_TURN_URL ?? '',
   turnUsername: import.meta.env?.VITE_TURN_USERNAME ?? '',
   turnCredential: import.meta.env?.VITE_TURN_CREDENTIAL ?? '',
@@ -86,6 +90,22 @@ function writeJson(key: string, value: unknown) {
   } catch {
     /* private mode / quota: ignore */
   }
+}
+
+/**
+ * What a game keeps for itself between visits (records and the like). It comes
+ * back exactly as parsed, or null: the game checks what it gets.
+ */
+export function loadGameData(gameId: string, key: string): unknown {
+  try {
+    return JSON.parse(localStorage.getItem(`pt.game.${gameId}.${key}`) ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
+export function saveGameData(gameId: string, key: string, value: unknown) {
+  writeJson(`pt.game.${gameId}.${key}`, value);
 }
 
 export function randomId(len = 12): string {
@@ -128,6 +148,7 @@ export function saveProfile(p: Profile) {
 export function loadSettings(): Settings {
   const s = { ...DEFAULT_SETTINGS, ...readJson<Settings>(KEY_SETTINGS) };
   s.binds = s.binds && typeof s.binds === 'object' ? { ...s.binds } : {};
+  s.fight = readFightSettings(s.fight);
   return s;
 }
 

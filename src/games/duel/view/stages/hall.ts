@@ -26,7 +26,7 @@ export class Hall extends Base {
     rimDir: new THREE.Vector3(-0.85, -0.6, 0.7), rimColor: '#cfe0ff', rimIntensity: 10,
     edge: '#dbe6ff', edgeStrength: 0.05, background: '#030304',
     place: 'studio_small_08', grade: { turn: 0.3, sat: 0.4, sky: '#fff6ea', ground: '#14120f', contrast: 1.5, max: 30 }, envK: 0.13,
-    finish: finish({ warmth: 0.015 }), exposure: 1.1, pool: 3.8, dust: '#8d8880', spark: '#ffe2b8',
+    finish: finish({ warmth: 0.015, bloom: 0.2, shadows: [-0.004, 0.0, 0.014], highlights: [0.022, 0.008, -0.016] }), shaft: { p: [0, 7.5, -8], c: '#ffe6c0', k: 0.7 }, exposure: 1.25, pool: 3.8, dust: '#8d8880', spark: '#ffe2b8',
     intro: { from: [-5, 7.0, 8], at: [1.5, 4.2, -16] },
   };
   private parts = new Parts(PARTS);
@@ -40,7 +40,7 @@ export class Hall extends Base {
   constructor(core: RenderCore, cast: Cast) {
     super(core, cast);
     const { bin, u, low } = this, place = this.daylight();
-    this.fog('#090b10', 6.5, 0.085, '#0c0b11'); u.uHot.value.set('#ffffff');
+    this.fog('#12161e', 6.5, 0.07, '#151420'); u.uHot.value.set('#ffffff');
     this.shed = { y: 6, z: -3, sparks: 7, dust: C('#77726a'), spark: C('#ffd9a0') };
     const spot = (x: number, z: number, tx: number, tz: number, k: number, cone = 24, c = '#fff0dc'): Lamp => ({ p: [x, 7.2, z], to: [tx, 0, tz], cone, c, r: 7.5, k, size: 0.35, haze: 0.55 });
     const lamps: Lamp[] = [
@@ -48,6 +48,8 @@ export class Hall extends Base {
       spot(-3.4, 3.6, -1.9, -0.2, 2.6, 17, '#ffe2b8'), spot(3.4, 3.6, 1.9, -0.2, 2.6, 17, '#ffe2b8'), spot(0, -4.8, 0, 0.4, 0.9, 24, '#d8e4ff'), spot(-8.4, 2.5, -6.4, 0, 0.7, 15, '#ffe2b8'), spot(8.4, 2.5, 6.4, 0, 0.7, 15, '#ffe2b8'),
       { p: [-5.7, 4.6, -10], c: '#8fa8d8', r: 2, k: 0.4, haze: 0.4 }, { p: [5.7, 4.6, -10], c: '#8fa8d8', r: 2, k: 0.4, haze: 0.4 },
       { p: [0, 7.5, -8], to: [0, 4.2, -10.2], cone: 40, c: '#ffe6c0', r: 5, k: 1.6, haze: 0.25 },
+      // uplighters at the foot of the pillars
+      ...[-15.4, -9.6, 9.6, 15.4].map((x): Lamp => ({ p: [x + (x < 0 ? 0.45 : -0.45), 1.25, -6.85], c: '#ffc890', r: 1.5, k: 1.3, size: 0.15, haze: 0.2 })),
       { p: [-12.5, 0.6, -7.4], c: '#ffb060', r: 1.0, k: 0.5 }, { p: [12.5, 0.6, -7.4], c: '#ffb060', r: 1.0, k: 0.5 },
       { p: [-9, 6, -9], c: '#fff', r: 7, k: 0.6, b: true }, { p: [9, 6, -9], c: '#fff', r: 7, k: 0.6, b: true }, { p: [0, 9, -17], c: '#fff', r: 9, k: 0.6, b: true },
     ];
@@ -67,7 +69,7 @@ export class Hall extends Base {
     for (let i = -4; i <= 4; i++) { k.beam(black, [i * 5.4, 0, -22.8], [i * 5.4, 11.6, -22.8], 0.6); k.beam(black, [i * 5.4, 11.4, -22.8], [i * 3.2, 13.6, -6], 0.55); }
     for (let j = 0; j < 5; j++) k.beam(black, [-24, 11.6 + j * 0.42, -21 + j * 3.2], [24, 11.6 + j * 0.42, -21 + j * 3.2], 0.24);
     // four pillars, cast in rings, with a steel collar where the frames land
-    for (const x of [-15.4, -9.6, 9.6, 15.4]) { k.cyl(stone, x, 0, -7.8, 0.62, 0.62, 12.5, 24); for (const y of [2.4, 4.8, 7.2]) k.cyl(P('#4c4b49', 'concrete'), x, y, -7.8, 0.6, 0.6, 0.02, 24); k.cyl({ ...P('#c9a227', 'steel') }, x, 0, -7.8, 0.645, 0.645, 1.1, 24); k.cyl(black, x, 7.6, -7.8, 0.72, 0.72, 0.4, 24); }
+    for (const x of [-15.4, -9.6, 9.6, 15.4]) { k.cyl(stone, x, 0, -7.8, 0.62, 0.62, 12.5, 24); for (const y of [2.4, 4.8, 7.2]) k.cyl(P('#4c4b49', 'concrete'), x, y, -7.8, 0.6, 0.6, 0.02, 24); k.cyl({ ...P('#c9a227', 'steel') }, x, 0, -7.8, 0.645, 0.645, 1.1, 24); k.cyl(black, x, 7.6, -7.8, 0.72, 0.72, 0.4, 24); const X = x + (x < 0 ? 0.45 : -0.45); k.box(black, X, 1.03, -6.62, 0.3, 0.1, 0.16); k.box(P('#ffd9a8', 'plain', 3), X, 1.13, -6.63, 0.22, 0.02, 0.1); }
     // the rig: two girders on chains, cables looped along them, lamps and hoists
     const tr = { ...P('#8d9095', 'metal'), rough: 0.45 };
     k.truss(tr, -17, 17, 7.25, HEAD_Z, 0.42); k.truss(tr, -17, 17, 8.7, -11, 0.42);
@@ -82,6 +84,9 @@ export class Hall extends Base {
     for (const [x, w, h, z, r] of [[-10.6, 1.2, 0.8, -5.7, 0.1], [-9.7, 0.6, 0.55, -5.55, -0.2], [10.4, 1.4, 0.7, -5.7, -0.08]] as const) k.at(x, 0, z, 0, r, 0, () => { k.box({ ...P('#1a1b1f', 'plain'), rough: 0.5 }, 0, 0.1, 0, w, h, 0.6); k.sheer = true; for (const y of [0.1, 0.1 + h]) for (const e of [-0.3, 0.3]) k.bar(alu, [-w / 2, y, e], [w / 2, y, e], 0.02, 4); for (const X of [-w / 2, w / 2]) for (const e of [-0.3, 0.3]) k.bar(alu, [X, 0.1, e], [X, 0.1 + h, e], 0.02, 4); k.sheer = false; });
     k.cable(P('#0c0c0d', 'rubber'), [-9.4, 0.03, -5.4], [-3, 0.03, -5.7], -0.0, 0.025); k.cable(P('#0c0c0d', 'rubber'), [9.6, 0.03, -5.4], [4, 0.03, -5.9], -0.0, 0.025);
     for (const x of [-1.2, 1.2]) k.bar(tr, [x, 5.6, -10], [x * 0.5, 8.6, -11], 0.018, 4);
+    // Steps up through the stands with a rail beside them, and the rods the banners hang from.
+    for (const x of [-7.6, 7.6]) { for (let i = 0; i < 7; i++) { k.box(P('#4a4a48', 'concrete'), x, 0.45 + i * 0.42, -7.72 - i, 1.0, 0.21, 0.5); k.box(P('#b8963a', 'steel'), x, 0.655 + i * 0.42, -7.48 - i, 1.0, 0.012, 0.05); } k.bar(alu, [x, 1.35, -7.7], [x, 3.85, -13.7], 0.022, 6); for (let i = 0; i < 4; i++) k.bar(alu, [x, 0.45 + i * 0.84, -7.7 - i * 2], [x, 1.35 + i * 0.84, -7.7 - i * 2], 0.018, 5); }
+    for (const x of [-9.6, 9.6, -15.4, 15.4]) for (const y of [4.0, 7.4]) k.bar(brass, [x - 0.72, y, -7.1], [x + 0.72, y, -7.1], 0.026, 7);
     this.put(k.build(bake));
 
     // ---- everything that moves: the crown in two halves, and the moving heads
@@ -143,11 +148,11 @@ export class Hall extends Base {
       // scuffs: black rubber, and canvas worn pale where the feet are
       g.lineCap = 'round'; for (let i = 0; i < 420; i++) { const x = W * (0.5 + (r() + r() - 1) * 0.8), y = H * (0.56 + (r() + r() - 1) * 0.4), a = (r() - 0.5) * 1.4, L = 10 + r() * 70; g.strokeStyle = r() < 0.5 ? `rgba(5,5,6,${0.15 + r() * 0.4})` : `rgba(150,150,144,${0.05 + r() * 0.16})`; g.lineWidth = 1 + r() * 5; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + L * 0.5, y + a * L * 0.7, x + L, y + a * L * 0.4); g.stroke(); }
     }, false);
-    this.ground({ surf: 'concrete_floor_worn_001', size: 2.6, tint: '#3c3a37', rough: 0.6, wet: 0.12, puddles: 0, sheen: 0.4, print: { map: print, w: 19.4, d: 7.4, x: 0, z: -0.9, rough: 1.7 }, zFar: -6.6, mirrors: [
+    this.ground({ litter: { seed: 29, n: 420, clump: 0.7, edges: 0.9, area: [-12.5, 12.5, -6.4, 3.0], bits: [{ surf: 'painted_concrete', tint: '#d8d2c4', size: [0.015, 0.06], flat: 0.98, share: 5 }, { surf: 'painted_concrete', tint: '#c84a3a', size: [0.012, 0.05], flat: 0.98, share: 2 }, { surf: 'dirty_carpet', tint: '#2a2a2c', size: [0.02, 0.09], flat: 0.95, long: 3, share: 2 }, { surf: 'concrete_floor_worn_001', tint: '#6c6a66', size: [0.006, 0.02], flat: 0.3, share: 3 }] }, surf: 'concrete_floor_worn_001', size: 2.6, tint: '#3c3a37', rough: 0.6, wet: 0.12, puddles: 0, sheen: 0.4, print: { map: print, w: 19.4, d: 7.4, x: 0, z: -0.9, rough: 1.7 }, zFar: -6.6, mirrors: [
       { p: [-5.7, 4.7, -10.9], c: '#a8b4cc', r: 1.5, k: 0.25 }, { p: [5.7, 4.7, -10.9], c: '#a8b4cc', r: 1.5, k: 0.25 }, { p: [2.1, 6.4, -5.2], c: '#fff0dc', r: 0.18, k: 30 }, { p: [-6.3, 6.4, -5.2], c: '#fff0dc', r: 0.18, k: 30 },
     ] }, bake);
     // Haze that hangs between the boards and the people: they are there, but far away.
-    if (!low) this.put(haze(bin, u, [{ y: 0.6, z: -7.35, w: 44, h: 6.5, c: '#12151b', a: 0.5, v: 0.006 }]));
+    if (!low) this.put(haze(bin, u, [{ y: 0.6, z: -7.35, w: 44, h: 6.5, c: '#161b24', a: 0.4, v: 0.006 }]));
     this.drift({ n: 70, c: '#fff0d8', k: 0.35, box: [-8, 0, -5, 8, 6, 3], v: [0.06, -0.05, 0], swirl: 0.25, size: 0.016 });
     this.confetti = this.drift({ n: 420, c: '#fff', k: 0.6, box: [-11, 0, -8, 11, 8.5, 2.2], v: [0.15, -1.4, 0], swirl: 0.35, size: 0.085, flakes: ['#c8a050', '#d8d4cc', '#8a8c92'] }); this.confetti.amount = 0;
   }
@@ -170,8 +175,8 @@ export class Hall extends Base {
     const geo = bin.add(new THREE.BufferGeometry()); geo.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(bu, 2)); geo.setIndex(bi);
     const flags = this.put(new THREE.Mesh(geo, bin.add(new THREE.ShaderMaterial({
       uniforms: { ...u, map: { value: flag } }, side: THREE.DoubleSide,
-      vertexShader: 'uniform float uTime; uniform vec2 uFogK; varying vec2 vUv; varying float vS, vF; void main() { vUv = uv; vec3 p = position; float k = 1.0 - uv.y, w = p.x * 1.3 + p.y * 0.9; p.z += sin(uTime * 0.7 + w) * 0.07 * k; vS = 0.85 + 0.22 * cos(uTime * 0.7 + w + uv.x * 14.0) * (0.4 + k); vF = 1.0 - exp(-max(0.0, -p.z - uFogK.x) * uFogK.y); gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }',
-      fragmentShader: 'uniform sampler2D map; uniform vec3 uFog, uLampB; uniform float uDim, uMain; varying vec2 vUv; varying float vS, vF; void main() { vec3 t = texture2D(map, vUv, 2.0).rgb; gl_FragColor = vec4(mix(t * vS * (vec3(0.2, 0.2, 0.2) * uMain * (0.35 + 0.65 * vUv.y) + uLampB * 0.4), uFog, vF) * uDim, 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
+      vertexShader: 'uniform float uTime; uniform vec2 uFogK; varying vec2 vUv; varying float vS, vF; void main() { vUv = uv; vec3 p = position; float k = 1.0 - uv.y, w = p.x * 1.3 + p.y * 0.9; p.z += sin(uTime * 0.7 + w) * 0.07 * k; vS = uTime * 0.7 + w; vF = 1.0 - exp(-max(0.0, -p.z - uFogK.x) * uFogK.y); gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }',
+      fragmentShader: 'uniform sampler2D map; uniform vec3 uFog, uLampB; uniform float uDim, uMain; uniform sampler2D uNoise; varying vec2 vUv; varying float vS, vF; void main() { float k = 1.0 - vUv.y, x = vUv.x * 2.0, f = x * 21.0 + sin(vUv.y * 3.0 + vS) * 0.7; vec3 t = texture2D(map, vUv + vec2(cos(f) * 0.006 * (0.3 + k), 0.0), 1.0).rgb; float fold = 0.72 + (0.34 * sin(f) + 0.16 * sin(f * 2.3 + 1.0 + vS * 0.5)) * (0.35 + 0.65 * k); fold *= (0.75 + 0.5 * texture2D(uNoise, vec2(x * 0.7, vUv.y * 0.3)).r) * (0.55 + 0.45 * smoothstep(0.0, 0.03, vUv.y)); gl_FragColor = vec4(mix(t * fold * (vec3(0.62, 0.58, 0.52) * uMain * (0.25 + 0.75 * vUv.y) + uLampB * 0.4), uFog, vF) * uDim, 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
     }))));
     flags.frustumCulled = false;
   }
