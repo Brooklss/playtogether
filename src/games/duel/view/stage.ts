@@ -31,6 +31,7 @@ import { Fx, HIT, Trail } from './fx';
 import { Cables } from './cables';
 import { Ghosts } from './ghosts';
 import { Mood } from './mood';
+import { isMobile } from '../../../platform/render/quality';
 import { HeroLight } from './herolight';
 import { FloorMirror } from './mirror';
 import { RUNG, STRUCK } from './moments';
@@ -143,6 +144,8 @@ export class DuelView implements IDuelView {
   private camX = 0; private midY = 1.1; private view = 4.6; private eyeY = 0.95; private drift = 0;
   private trauma = 0;
   /** The lens: what is behind the two of them goes soft when there is something to look at and nothing to play. */
+  /** On a phone or tablet: no floor mirror and no background blur (a second drawing of the scene, and depth read back out of the picture). */
+  private phone = isMobile();
   private dof: DepthOfField; private hid: THREE.Object3D[] = []; private solid = new Set<THREE.Object3D>();
   /** Nothing moves (the pause menu is up): the hand that holds the camera is still too. Set by the shell. */
   still = false;
@@ -266,7 +269,7 @@ export class DuelView implements IDuelView {
     this.solid.add(this.dof.sheet).add(this.camera).add(this.arena.group).add(this.props.group).add(this.key.target).add(this.back.target);
     for (const m of this.models) this.solid.add(m.root).add(m.world);
     // Floors that shine show the stage in them (not on Low: it is a second drawing of everything).
-    if (core.preset.name !== 'low' && this.arena.floor && (this.arena.floor.userData.shine as number) > 0.1) this.mirror = new FloorMirror(core, this.arena.u, [this.arena.floor]);
+    if (core.preset.name !== 'low' && !this.phone && this.arena.floor && (this.arena.floor.userData.shine as number) > 0.1) this.mirror = new FloorMirror(core, this.arena.u, [this.arena.floor]);
     core.finish = look.finish;
     core.renderer.toneMappingExposure = look.exposure;
     core.setView(scene, this.camera);
@@ -393,6 +396,7 @@ export class DuelView implements IDuelView {
    */
   private lens(state: DuelState, dt: number) {
     const d = this.dof, p = state.phase, calm = this.core.reducedMotion;
+    if (this.phone) { d.k = 0; return; }
     let to = 0, rate = 3;
     if (this.shot) to = 0.8;
     // From the place to the two of them, as the camera comes down.

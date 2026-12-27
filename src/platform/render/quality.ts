@@ -75,9 +75,18 @@ export function gpuName(gl: WebGL2RenderingContext | null): string {
  * Guess a starting preset from the GPU name, CPU cores and device type.
  * Dynamic resolution then fine-tunes during play.
  */
+/**
+ * A phone or a tablet (an iPad calls itself a Mac, but has a touch screen). Their graphics chips get hot and
+ * slow down within minutes, and their browsers handle less: games leave out their dearest effects there,
+ * whatever the preset.
+ */
+export function isMobile(): boolean {
+  return typeof navigator !== 'undefined' && (/android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /mac/i.test(navigator.userAgent)));
+}
+
 export function detectQuality(gpu: string): QualityName {
   const g = gpu.toLowerCase();
-  const mobile = /android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /mac/i.test(navigator.userAgent));
+  const mobile = isMobile();
   const cores = navigator.hardwareConcurrency || 4;
   if (/swiftshader|llvmpipe|software|basic render/.test(g)) return 'low';
   if (mobile) return /apple gpu|adreno \(tm\) 7|mali-g7[1-9]|xclipse/.test(g) ? 'medium' : 'low';

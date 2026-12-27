@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three';
 import type { RenderCore } from '../../../platform/render/renderCore';
+import { isMobile } from '../../../platform/render/quality';
 import type { Bin } from './bin';
 import { MEAN, SCALES, SURFACES } from './realkit';
 import { rng } from './sprites';
@@ -57,7 +58,7 @@ function stone(bin: Bin): THREE.BufferGeometry {
 }
 
 export function scatter(core: RenderCore, bin: Bin, u: StageUniforms, floor: THREE.Mesh, o: ScatterLook): THREE.InstancedMesh {
-  const r = rng(o.seed), low = core.preset.name === 'low', want = Math.max(8, Math.round(o.n * core.preset.sceneryDensity / 0.7 * (low ? 0.6 : 1)));
+  const r = rng(o.seed), low = core.preset.name === 'low', want = Math.max(8, Math.round(o.n * core.preset.sceneryDensity / 0.7 * (low ? 0.6 : 1) * (isMobile() ? 0.5 : 1)));
   const [x0, x1, z0, z1] = o.area, total = o.bits.reduce((s, b) => s + b.share, 0), edges = o.edges ?? 0;
   // Heaps: a few middles, each with its reach.
   const heaps = Array.from({ length: 5 + Math.floor(r() * 5) }, () => [x0 + r() * (x1 - x0), z0 + r() * (z1 - z0), 0.8 + r() * 2.6]);
