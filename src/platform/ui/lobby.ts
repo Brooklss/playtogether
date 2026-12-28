@@ -108,7 +108,7 @@ export class LobbyScreen {
     if (!this.solo || key === this.slateKey) return;
     this.slateKey = key;
     this.slate.replaceChildren(h('div', { class: 'board' }, h('div', { class: 'board-screen' },
-      h('div', { class: 'board-pic cut' }, faceOff(game.id, a, b) ?? gamePicture(game)),
+      h('div', { class: 'board-pic cut' }, (a === null && b === null ? null : faceOff(game.id, a, b)) ?? gamePicture(game)),
       h('i', { class: 'led' }),
       h('div', { class: 'lower-third cut' }, h('div', { class: 'lt-top' }, h('span', { class: 'lt-tab' }, 'Up next')), h('div', { class: 'lt-title' }, h('h2', {}, game.name))),
     )));
@@ -150,7 +150,7 @@ export class LobbyScreen {
           class: `game-card small${g === game ? ' on' : ''}`, role: 'radio', 'aria-checked': String(g === game), disabled: !isHost && g !== game,
           onclick: () => { if (isHost && g !== game) ses.configure(g.id, defaultsFor(g)); },
         }, gamePicture(g, true), h('span', { class: 'game-card-text' }, h('b', {}, g.name))))),
-      h('div', { class: 'options' }, ...game.options.map((o) => optionControl(o, opts, isHost, (v) => ses.configure(game.id, { ...opts, [o.key]: v })))),
+      h('div', { class: 'options' }, ...game.options.map((o) => optionControl(o, opts, isHost, this.solo, (v) => ses.configure(game.id, { ...opts, [o.key]: v })))),
     );
 
     // Start
@@ -167,12 +167,12 @@ export function defaultsFor(game: GameModule): GameOptions {
   return o;
 }
 
-function optionControl(def: GameOptionDef, opts: GameOptions, editable: boolean, set: (v: string | number | boolean) => void) {
+function optionControl(def: GameOptionDef, opts: GameOptions, editable: boolean, solo: boolean, set: (v: string | number | boolean) => void) {
   const value = opts[def.key];
   let choices: [string, string][];
   let parse: (v: string) => string | number | boolean = (v) => v;
   if (def.type === 'select') {
-    choices = def.choices.map((c) => [String(c.value), c.label]);
+    choices = def.choices.filter((c) => solo || !c.solo).map((c) => [String(c.value), c.label]);
     const numeric = def.choices.every((c) => typeof c.value === 'number');
     if (numeric) parse = Number;
   } else if (def.type === 'number') {

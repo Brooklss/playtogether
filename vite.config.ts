@@ -1,10 +1,11 @@
 import { defineConfig } from 'vite';
+import { duelAhead } from './scripts/duelAhead.ts';
 import { oldPages } from './scripts/oldPages.ts';
 
 // base './' makes the build work from any sub-path (e.g. GitHub Pages /repo-name/).
 export default defineConfig({
   base: './',
-  plugins: [oldPages()],
+  plugins: [oldPages(), duelAhead()],
   build: {
     target: 'es2022',
     chunkSizeWarningLimit: 900,

@@ -20,6 +20,34 @@ export interface ThrowData {
   floor: boolean;
 }
 
+/**
+ * A grab at the end of a chain that goes on for as long as there are `slams` (Kiln's Fired Again): the rival is hauled in
+ * and brought down again and again, each time harder. Ticks count from the start of the move; `MoveData.chain`.
+ */
+export interface ChainData {
+  /** How far past the two bodies the chain reaches (m), and the ticks after the grab he stands open for if it catches nobody. */
+  reach: number;
+  whiff: number;
+  slams: Slam[];
+  /** With less than this share of his health left he does not leave out the slam marked `extra`. */
+  under: number;
+  /** Speed the last one sends them off with: away and up. */
+  out: { vx: number; vy: number };
+}
+export interface Slam {
+  at: number;
+  /** Damage, and what it is instead when the extra one is in the row. Rising either way. */
+  dmg: number;
+  low: number;
+  stop: number;
+  /** Where they come down, in metres ahead of him (negative = behind), and how high they go on the way. */
+  dx: number;
+  high: number;
+  /** Dragged there along the floor and only then hoisted. */
+  drag?: boolean;
+  extra?: boolean;
+}
+
 /** Smooth 0…1 as `p` runs from `a` to `b`. */
 const ease = (p: number, a: number, b: number) => {
   const k = p <= a ? 0 : p >= b ? 1 : (p - a) / (b - a);
@@ -66,4 +94,15 @@ export function throwPose(t: ThrowData, p: number, gap: number, h: number, start
       return { dx: gap * (half % 2 === 0 ? mix(1, -1, e) : mix(-1, 1, e)), y: 0.4 * ease(p, 0.2, 0.5) };
     }
   }
+}
+
+/** The rival's place on the chain at tick `t`; `from` is how far ahead of him they were caught, on tick `start`. */
+export function chainPose(c: ChainData, t: number, start: number, from: number): { dx: number; y: number } {
+  let k = 0;
+  while (k < c.slams.length - 1 && t > c.slams[k].at) k++;
+  const to = c.slams[k], was = k ? c.slams[k - 1] : null, x0 = was ? was.dx : from, t0 = was ? was.at + 4 : start;
+  const u = t <= t0 ? 0 : t >= to.at ? 1 : (t - t0) / (to.at - t0);
+  // Up at a haul, down like a stone.
+  const v = to.drag ? Math.max(0, (u - 0.55) / 0.45) : u, y = v < 0.6 ? ease(v, 0, 0.6) : 1 - ((v - 0.6) / 0.4) * ((v - 0.6) / 0.4);
+  return { dx: mix(x0, to.dx, to.drag ? ease(u, 0, 0.62) : ease(u, 0.15, 0.85)), y: to.high * y };
 }

@@ -2,6 +2,7 @@
 import { h } from './dom';
 import { saveSettings, type QualitySetting, type Settings } from '../storage';
 import { controlsEditor } from './controls';
+import { fightControls } from './fightcontrols';
 import type { Input } from '../input/input';
 import { checkNatTraversal } from '../net/onlineTransport';
 
@@ -39,7 +40,8 @@ export function openSettings(root: HTMLElement, d: SettingsDeps) {
   const commit = () => { saveSettings(s); d.onChange(); };
   const back = h('div', { class: 'modal-back' });
   const controls = controlsEditor(d.input, s.binds, commit);
-  const close = () => { controls.stop(); back.remove(); };
+  const fight = fightControls(d.input, s.fight, commit);
+  const close = () => { controls.stop(); fight.stop(); back.remove(); };
 
   const netResult = h('div', { class: 'note' });
   const turnUrl = h('input', { type: 'text', placeholder: 'turn:relay.example.com:443', value: s.turnUrl });
@@ -71,8 +73,11 @@ export function openSettings(root: HTMLElement, d: SettingsDeps) {
     setting('Effects', slider(s.sfxVolume, (v) => { s.sfxVolume = v; commit(); })),
     h('h3', {}, 'Controls'),
     setting('Touch buttons', seg<string>([['auto', 'Auto'], ['on', 'On'], ['off', 'Off']], s.touchControls, (v) => { s.touchControls = v as Settings['touchControls']; commit(); })),
+    h('h4', { class: 'game-keys' }, 'Turbo Trails'),
     controls.el,
-    h('div', { class: 'note' }, 'These are for Turbo Trails. Kindred Skies has its own keys, shown when you play.'),
+    h('div', { class: 'note' }, 'Kindred Skies has its own keys, shown when you play.'),
+    h('h4', { class: 'game-keys' }, 'Crownbreakers'),
+    fight.el,
     h('h3', {}, 'Network'),
     h('div', { class: 'row' },
       h('button', { class: 'small', onclick: async () => {

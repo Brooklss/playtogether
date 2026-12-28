@@ -4,11 +4,13 @@
  * controls, the countdown and the stage cards. It draws what `selectflow.ts`
  * tells it and reports what is tapped; it decides nothing.
  */
+import './select.css';
 import { h } from '../../../platform/ui/dom';
-import { inkOn } from '../../../platform/ui/broadcast';
-import { FIGHTERS, OUTFITS, STYLES } from '../config/fighters';
+import { inkOn, portrait } from '../../../platform/ui/broadcast';
+import { ROSTER as FIGHTERS, OUTFITS, STYLES } from '../config/fighters';
 import { STAGE_LIST } from '../config/stages';
 import { outfitColours } from './fighters';
+import { championMark, MARK_CSS } from './hudmark';
 
 const base = import.meta.env.BASE_URL;
 /** Pictures of the stages (made with scripts/duel-pictures.mjs); a stage without one shows a plain card. */
@@ -25,11 +27,15 @@ export interface SeatView {
   locked: boolean;
   /** Small text beside the name: what we are waiting for. */
   status: string;
+  /** This player has broken the crown with this hero (see ladder.ts). */
+  champion?: boolean;
+  /** Outfits that cannot be chosen yet, and how to earn them. */
+  lock?: string;
   /** Keys for this seat, shown under its card (two on one keyboard). */
   keys?: string;
 }
 
-export interface SelectButtons { move(d: number): void; outfit(d: number): void; confirm(): void; back(): void; tap(x: number, y: number): void; stage(i: number): void }
+export interface SelectButtons { pick(i: number): void; move(d: number): void; outfit(d: number): void; confirm(): void; back(): void; tap(x: number, y: number): void; stage(i: number): void }
 
 const CSS = `
 .ds { position:absolute; inset:0; overflow:hidden; pointer-events:none; font-family:var(--font); color:#fff; --pad:clamp(12px, 2.4vw, 40px); }
@@ -88,13 +94,14 @@ const CSS = `
 .ds-ctl .go { width:100%; }
 .ds-ctl.locked .go { filter:saturate(.35) brightness(.8); }
 .ds-hint { margin:0; text-align:center; font-size:13px; line-height:1.35; font-weight:600; color:#d3dae3; text-shadow:0 -1px 0 #000; }
+.ds-lock { margin:0; padding:4px 8px 5px; font-size:13px; line-height:1.25; font-weight:600; text-align:center; color:#d3dae3; background:rgba(9,12,28,.82); }
 .ds-arrows { display:none; }
 
 .ds-stages { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; gap:clamp(12px, 2.4vh, 22px); padding:74px var(--pad) max(18px, env(safe-area-inset-bottom)); pointer-events:auto; }
 .ds-row { display:grid; grid-template-columns:repeat(var(--n), minmax(0, 1fr)); gap:clamp(10px, 1.3vw, 20px); align-items:stretch; max-width:1560px; width:100%; margin:0 auto; }
 .ds-row button { display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; gap:0; padding:7px; border-radius:6px; text-align:left; color:#fff; background:var(--brushed) 0 0 / 256px, linear-gradient(180deg, #5b6470, #2b3038 6%, #1b1f25 94%, #0d0f12); box-shadow:var(--edge), 0 20px 40px -14px #000; transition:transform .16s cubic-bezier(.2,.8,.2,1); }
 .ds-row .pic { position:relative; height:clamp(130px, 33vh, 330px); overflow:hidden; background:radial-gradient(ellipse at 50% 90%, #3a4658, #0b0e14 70%); box-shadow:0 0 0 2px #000; }
-.ds-row img { width:100%; height:100%; object-fit:cover; display:block; filter:brightness(.5) saturate(.7); transition:filter .16s; }
+.ds-row img { width:100%; height:100%; object-fit:cover; display:block; filter:brightness(.68) saturate(.8); transition:filter .16s; }
 .ds-row b { padding:9px 6px 0; font-family:var(--display); font-size:clamp(22px, 2.1vw, 32px); line-height:1; font-weight:800; text-transform:uppercase; }
 .ds-row p { margin:6px 6px 6px; font-size:15px; line-height:1.35; font-weight:500; color:#d3dae3; white-space:normal; }
 .ds-row button.on { transform:translateY(-8px); box-shadow:0 0 0 3px var(--game), 0 0 34px -2px var(--game), 0 24px 44px -12px #000; }
@@ -103,9 +110,12 @@ const CSS = `
 .ds-stages .ds-hint { font-size:15px; }
 .ds-stages .go { align-self:center; }
 .ds.stagepick .ds-foot, .ds.stagepick .ds-tag { visibility:hidden; }
+/* Two rows of cards. */
+.ds-row.two { gap:clamp(8px, 1.6vh, 18px) clamp(10px, 1.3vw, 20px); max-width:1320px; } .ds-row.two .pic { height:clamp(84px, 20vh, 250px); } .ds-row.two button.on { transform:translateY(-3px); }
+@media (max-height:700px) { .ds-row.two p { display:none; } .ds-row.two b { padding-bottom:4px; } }
 
 @media (max-width:1180px) { .ds-facts dd { font-size:14.5px; line-height:20px; } .ds.duo .ds-facts dt, .ds.duo .ds-facts dd:not(.style) { display:none; } .ds.duo .ds-facts { grid-template-columns:minmax(0,1fr); } }
-@media (max-height:560px) { .ds-facts { padding:5px 14px 6px 18px; } .ds-facts dt { font-size:14px; line-height:18px; } .ds-facts dd { font-size:13px; line-height:18px; -webkit-line-clamp:1; } .ds-ctl { padding:8px; gap:7px; width:236px; } .ds-ctl .go { min-height:46px; font-size:21px; } .ds-hint { display:none; } .ds-row .pic { height:34vh; } .ds-row p { font-size:13px; } }
+@media (max-height:560px) { .ds-facts { padding:5px 14px 6px 18px; } .ds-facts dt { font-size:14px; line-height:18px; } .ds-facts dd { font-size:13px; line-height:18px; -webkit-line-clamp:1; } .ds-ctl { padding:8px; gap:7px; width:236px; } .ds-ctl .go { min-height:46px; font-size:21px; } .ds-hint { display:none; } .ds-lock { font-size:11.5px; line-height:1.2; padding:3px 6px; } .ds-row .pic { height:34vh; } .ds-row p { font-size:13px; } .ds-row.two { --n:6 !important; } .ds-row.two .pic { height:30vh; } .ds-row.two b { font-size:17px; } }
 @media (orientation:portrait) and (max-width:900px) {
   .ds-foot { flex-direction:column; align-items:stretch; gap:10px; }
   .ds-seat, .ds.duo .ds-seat { flex:none; max-width:none; }
@@ -117,10 +127,10 @@ const CSS = `
   .ds.touch .ds-head, .ds.touch .ds-clock { top:max(62px, calc(env(safe-area-inset-top) + 50px)); }
   .ds-arrows { position:absolute; left:8px; right:8px; bottom:var(--mid, 55%); display:flex; justify-content:space-between; }
   .ds-arrows button { width:52px; height:64px; padding:0; font-size:26px; opacity:.9; }
-  .ds-hint { display:none; }
+  .ds-hint { display:none; } .ds-lock { grid-column:1 / -1; order:3; padding:3px 8px; font-size:12.5px; }
   .ds-facts dd { -webkit-line-clamp:3; }
   .ds-stages { justify-content:flex-end; padding-top:120px; }
-  .ds-row { grid-template-columns:minmax(0,1fr); gap:9px; }
+  .ds-row, .ds-row.two { grid-template-columns:minmax(0,1fr); gap:9px; } .ds-row.two { gap:7px; } .ds-row.two .pic { min-height:0; height:clamp(66px, 10vh, 120px); } .ds-row.two p { align-self:start; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; padding:0; }
   .ds-row button { display:grid; grid-template-columns:40% minmax(0,1fr); padding:5px; }
   .ds-row .pic { height:100%; min-height:92px; grid-row:1 / 3; } .ds-row b { padding:6px 10px 0; } .ds-row p { margin:4px 10px 6px; font-size:14px; line-height:1.3; }
   .ds-row button.on { transform:none; }
@@ -135,10 +145,11 @@ const ink = (c: string) => (/^#[0-9a-f]{6}$/i.test(c) ? inkOn(c) : '#0b0d11');
 
 export class SelectScreen {
   readonly root: HTMLElement;
+  private roster = h('div', { class: 'ds-roster', role: 'group', 'aria-label': 'Fighters' });
   private seats: SeatEls[] = [];
   private clock = h('div', { class: 'ds-clock hidden' }); private clockN = h('b');
   private head = h('b'); private sub = h('span');
-  private chip = h('i', { class: 'ds-chip' }); private outfitName = h('b'); private hint = h('p', { class: 'ds-hint' });
+  private chip = h('i', { class: 'ds-chip' }); private outfitName = h('b'); private hint = h('p', { class: 'ds-hint' }); private lock = h('p', { class: 'ds-lock hidden' });
   private go: HTMLButtonElement; private ctl: HTMLElement; private foot: HTMLElement; private arrows: HTMLElement;
   private stages: HTMLElement | null = null; private cards: HTMLElement[] = [];
   private shown: Record<string, string> = {};
@@ -162,12 +173,18 @@ export class SelectScreen {
     this.go = btn('Confirm', 'Confirm', () => this.on.confirm(), 'big primary go');
     this.ctl = h('div', { class: 'ds-ctl' },
       h('div', { class: 'ds-step' }, btn('‹', 'Previous outfit', () => this.on.outfit(-1)), h('div', { class: 'ds-read' }, this.chip, h('div', {}, h('small', {}, 'Outfit'), this.outfitName)), btn('›', 'Next outfit', () => this.on.outfit(1))),
-      this.go, this.hint);
+      this.lock, this.go, this.hint);
     this.clock.append(this.clockN);
     this.arrows = h('div', { class: 'ds-arrows' }, btn('‹', 'Previous fighter', () => this.on.move(-1)), btn('›', 'Next fighter', () => this.on.move(1)));
     for (let i = 0; i < 2; i++) this.seats.push(this.seat(i));
+    FIGHTERS.forEach((fighter, i) => {
+      const button = btn('', fighter.name, () => this.on.pick(i));
+      button.title = fighter.name;
+      button.append(h('span', {}, portrait('duel', i)), h('b', {}, fighter.name));
+      this.roster.append(button);
+    });
     this.foot = h('div', { class: 'ds-foot' }, this.seats[0].el, this.ctl, this.seats[1].el);
-    this.root = h('div', { class: `ds off${touch ? ' touch' : ''}` }, h('style', {}, CSS), hit, h('div', { class: 'ds-head' }, this.head, this.sub), this.clock, this.seats[0].tag, this.seats[1].tag, this.foot, this.arrows);
+    this.root = h('div', { class: `ds off${touch ? ' touch' : ''}` }, h('style', {}, CSS + MARK_CSS), hit, h('div', { class: 'ds-head' }, this.head, this.sub), this.clock, this.seats[0].tag, this.seats[1].tag, this.roster, this.foot, this.arrows);
     parent.appendChild(this.root);
     addEventListener('resize', this.resized);
   }
@@ -211,6 +228,7 @@ export class SelectScreen {
       if (s.fighter !== v.fighter) {
         s.fighter = v.fighter;
         s.name.textContent = f?.name ?? 'To be revealed'; s.title.textContent = f?.title ?? '';
+        if (f && v.champion) s.name.append(championMark());
         if (f) {
           s.el.style.setProperty('--fc', f.palette.accent); s.el.style.setProperty('--ft', `color-mix(in srgb, ${f.palette.glow} 80%, #fff)`);
           s.facts.replaceChildren(h('dt', {}, 'Known for'), h('dd', {}, f.blurb), h('dt', {}, 'Style'), h('dd', { class: 'style' }, h('b', {}, `${STYLES[f.id].name}. `), STYLES[f.id].blurb), h('dt', {}, 'Crown Art'), h('dd', {}, h('b', {}, `${f.crownArt.name}. `), f.crownArt.blurb));
@@ -221,12 +239,21 @@ export class SelectScreen {
     });
     const v = views[mine], f = v && FIGHTERS[v.fighter];
     this.put('ctl', String(controls), () => { this.ctl.classList.toggle('hidden', !controls); this.arrows.classList.toggle('hidden', !controls); moved = true; });
+    if (moved) {
+      this.roster.classList.toggle('hidden', !controls);
+      Array.from(this.roster.children).forEach((card, i) => {
+        card.setAttribute('aria-pressed', String(i === v?.fighter));
+        card.classList.toggle('opponent', i === views[1 - mine]?.fighter);
+        (card as HTMLButtonElement).disabled = !!v?.locked;
+      });
+    }
     if (controls && v && f) {
       this.put('outfit', `${v.fighter}|${v.outfit}|${v.colour}`, () => {
         const c = outfitColours(f, v.outfit, v.colour, false);
         this.outfitName.textContent = OUTFITS[v.outfit]?.name ?? '';
         this.chip.setAttribute('style', `--c1:#${c.cloth.getHexString()};--c2:#${c.cloth2.getHexString()};--c3:#${c.trim.getHexString()}`);
       });
+      this.put('lock', v.locked ? '' : v.lock ?? '', (x) => { this.lock.textContent = x; this.lock.classList.toggle('hidden', !x); });
       this.put('go', String(v.locked), () => { this.ctl.classList.toggle('locked', v.locked); this.go.textContent = v.locked ? 'Change' : 'Confirm'; });
       this.put('hint', hint, (x) => { this.hint.textContent = x; });
     }
@@ -239,6 +266,8 @@ export class SelectScreen {
     at.forEach((p, i) => {
       if (!p) return;
       const x = Math.round(Math.max(50, Math.min(innerWidth - 50, p.x))), y = Math.round(Math.max(90, p.y));
+      // A hero outside the picture has no tag: at its edge it would point at somebody else.
+      this.put(`out${i}`, p.x < -40 || p.x > innerWidth + 40 ? 'hidden' : '', (v) => { this.seats[i].tag.style.visibility = v; });
       this.put(`tag${i}`, `translate(${x}px, ${y}px)`, (v) => { this.seats[i].tag.style.transform = v; });
     });
     this.put('low', String(both), () => this.seats[1].tag.classList.toggle('low', both));
@@ -263,7 +292,7 @@ export class SelectScreen {
       });
       // More than five: two rows.
       const n = STAGE_LIST.length, cols = n > 5 ? Math.ceil(n / 2) : n;
-      this.stages = h('div', { class: 'ds-stages' }, h('div', { class: 'ds-row', style: `--n:${cols}` }, ...this.cards), h('p', { class: 'ds-hint' }, hint));
+      this.stages = h('div', { class: 'ds-stages' }, h('div', { class: `ds-row${cols < n ? ' two' : ''}`, style: `--n:${cols}` }, ...this.cards), h('p', { class: 'ds-hint' }, hint));
       if (chooser) this.stages.append(h('button', { type: 'button', class: 'big primary go', tabIndex: -1, onclick: () => this.on.confirm() }, 'Fight here'));
       this.root.append(this.stages);
       this.onLayout();

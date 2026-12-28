@@ -10,17 +10,20 @@ import type { GameModule } from '../types';
 const base = import.meta.env.BASE_URL;
 
 /**
- * Games with a cut-out of every main look in `public/hero/<id>-<n>.webp`: for
- * each, how far down the picture the top of the head is (for portraits).
+ * Games with a cut-out of their main looks in `public/hero/<id>-<n>.webp`, and
+ * how many there are (scripts/duel-pictures.mjs keeps the number right). All
+ * are framed alike: the head in the middle, its top HEAD down the picture. A
+ * look without a picture yet appears as a dark figure.
  */
-const CUTOUTS: Record<string, number[]> = { duel: [0.125, 0.24, 0.127, 0.1, 0.227, 0.1, 0.2] };
+const CUTOUTS: Record<string, number> = { duel: 12 };
+export const HEAD = 0.15;
 
 /** Which main look a player picked, or -1 when the game decides. */
 export const mainLook = (g: GameModule, look: number | undefined) =>
   g.looks && look !== undefined && look >= 0 ? getPart(look, g.looks.groups, 0) : -1;
 
 export function cutoutSrc(gameId: string, n: number): string | null {
-  return n >= 0 && n < (CUTOUTS[gameId]?.length ?? 0) ? `${base}hero/${gameId}-${n}.webp` : null;
+  return n >= 0 && n < (CUTOUTS[gameId] ?? 0) ? `${base}hero/${gameId}-${n}.webp` : null;
 }
 
 const hasCutouts = (gameId: string) => gameId in CUTOUTS;
@@ -28,20 +31,24 @@ const hasCutouts = (gameId: string) => gameId in CUTOUTS;
 /** A look that makes a good opponent for `n` on a poster: a tall one, seen over the title. */
 export const rivalOf = (n: number) => (n === 0 ? 2 : n === 2 ? 5 : 0);
 
+/** A look's cut-out, or `stand`'s as a dark figure when `n` is not known (or has no picture yet). */
+function cutout(gameId: string, n: number | null, stand: number, cls: string): HTMLImageElement {
+  const known = n === null ? null : cutoutSrc(gameId, n);
+  const img = h('img', { class: `${cls}${known ? '' : ' unknown'}`, src: known ?? cutoutSrc(gameId, stand)!, alt: '', decoding: 'async', draggable: false, style: `--head:${HEAD}` });
+  img.addEventListener('error', () => { img.classList.add('unknown'); if (known) img.src = cutoutSrc(gameId, stand)!; }, { once: true });
+  return img;
+}
+
 /** Head and shoulders of a look; a dark figure for -1 (the game decides). Null without cut-outs. */
 export function portrait(gameId: string, n: number): HTMLImageElement | null {
-  const src = cutoutSrc(gameId, Math.max(0, n));
-  return src ? h('img', { class: `portrait${n < 0 ? ' unknown' : ''}`, src, alt: '', draggable: false, style: `--head:${CUTOUTS[gameId][Math.max(0, n)]}` }) : null;
+  // Always the picture taken of the real model (scripts/duel-pictures.mjs), never a painting of it.
+  return hasCutouts(gameId) ? cutout(gameId, n, 0, 'portrait') : null;
 }
 
 /** Two cut-outs facing each other. `null` in place of a number shows a dark figure: not known yet. */
 export function faceOff(gameId: string, a: number | null, b: number | null): HTMLElement | null {
   if (!hasCutouts(gameId)) return null;
-  const one = (n: number | null, side: 'a' | 'b') => h('img', {
-    class: `fo-${side}${n === null ? ' unknown' : ''}`, alt: '', decoding: 'async', draggable: false,
-    src: cutoutSrc(gameId, n ?? (side === 'a' ? 0 : 5))!,
-  });
-  return h('div', { class: 'faceoff', 'aria-hidden': 'true' }, one(a, 'a'), one(b, 'b'));
+  return h('div', { class: 'faceoff', 'aria-hidden': 'true' }, cutout(gameId, a, 0, 'fo-a'), cutout(gameId, b, 5, 'fo-b'));
 }
 
 /** Dark or white lettering, whichever reads better on `hex`. */
@@ -64,6 +71,7 @@ export const onAir = () => bout;
 /** Puts a game on air: its accent colour now lights every screen. */
 export function putOnAir(game: GameModule, a: number | null = null, b: number | null = null) {
   bout = { game, a, b };
+  document.documentElement.dataset.game = game.id;
   const accent = game.accent ?? '#ff8a1f', st = document.documentElement.style;
   st.setProperty('--game', accent);
   st.setProperty('--game-ink', inkOn(accent));

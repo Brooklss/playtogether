@@ -8,9 +8,9 @@ import { PLAYER_COLORS, saveProfile, type Profile } from '../storage';
 import type { GameModule } from '../types';
 import { normalizeRoomCode } from '../net/session';
 import { backdrop, gamePicture, logo } from './background';
-import { icon } from './icons';
+import { ICONS, icon } from './icons';
 import { fullscreenButton } from './fullscreen';
-import { extras, getPart, setPart } from './looks';
+import { extras, getPart, setMain } from './looks';
 import { faceOff, liveBug, mainLook, portrait, putOnAir, rivalOf } from './broadcast';
 
 export interface MenuActions {
@@ -18,6 +18,8 @@ export interface MenuActions {
   solo(gameId: string): void;
   /** Start the game's guided training (only for games that have one). */
   training(gameId: string): void;
+  /** Start one of the game's other ways to play alone (see `GameModule.soloEntries`). */
+  soloEntry(gameId: string, index: number): void;
   join(code: string): void;
   select(gameId: string): void;
   settings(): void;
@@ -50,7 +52,16 @@ export function renderMenu(root: HTMLElement, profile: Profile, games: GameModul
   // Only some games have a guided lesson; the button follows the selected game.
   const trainLabel = h('span', {});
   const trainBtn = h('button', { class: 'big training', onclick: () => a.training(game.id) }, icon('target'), trainLabel);
-  const drawTraining = () => { trainBtn.classList.toggle('hidden', !game.training); trainLabel.textContent = game.training?.label ?? 'Training'; };
+  const entries = h('div', { class: 'cta-more' }, trainBtn);
+  const drawTraining = () => {
+    entries.replaceChildren(...(game.soloEntries ?? []).map((e, i) => {
+      const p = e.progress?.();
+      return h('button', { class: `big entry${p ? ' far' : ''}`, title: p?.full, 'aria-label': p ? `${e.label}. ${p.full}` : undefined, onclick: () => a.soloEntry(game.id, i) }, icon(e.icon && e.icon in ICONS ? e.icon as keyof typeof ICONS : 'play'),
+        p ? h('span', { class: 'entry-text' }, e.label, h('small', {}, h('span', { class: 'wide' }, p.text), h('span', { class: 'tight' }, p.short))) : e.label);
+    }), trainBtn);
+    entries.classList.toggle('hidden', !game.training && !game.soloEntries?.length);
+    trainBtn.classList.toggle('hidden', !game.training); trainLabel.textContent = game.training?.label ?? 'Training';
+  };
   drawTraining();
   const looksField = h('div', { class: 'field looks-field' }, h('div', { class: 'looks-head' }, looksLabel, looksNote), looks);
   const drawLooks = () => {
@@ -64,10 +75,10 @@ export function renderMenu(root: HTMLElement, profile: Profile, games: GameModul
     looksLabel.textContent = def.label;
     looksNote.textContent = cur < 0 ? 'A different one every time' : `${main.choices[cur].blurb ?? ''}${fitted ? ` · ${fitted} custom ${fitted === 1 ? 'choice' : 'choices'}` : ''}`;
     looks.setAttribute('aria-label', def.label);
-    const pick = (i: number) => { profile.looks = { ...profile.looks, [game.id]: i < 0 ? -1 : setPart(look, groups, 0, i) }; saveProfile(profile); drawLooks(); drawBoard(false); };
+    const pick = (i: number) => { profile.looks = { ...profile.looks, [game.id]: i < 0 ? -1 : setMain(look, def, i) }; saveProfile(profile); drawLooks(); drawBoard(false); };
     const chip = (i: number, name: string, fresh?: boolean) => h('button', {
       class: `look${i === cur ? ' on' : ''}`, role: 'radio', 'aria-checked': String(i === cur), onclick: () => pick(i),
-    }, name, fresh ? h('span', { class: 'look-new' }, 'New') : null);
+    }, game.id === 'duel' && i >= 0 ? h('span', { class: 'crown-thumb' }, portrait(game.id, i)) : null, name, fresh ? h('span', { class: 'look-new' }, 'New') : null);
     looks.replaceChildren(chip(-1, 'Auto'), ...main.choices.map((c, i) => chip(i, c.name, c.fresh)),
       ...(groups.length > 1 ? [h('button', { class: 'look garage-open', onclick: () => a.garage(game.id) }, icon('gear'), def.screen ?? 'Customise')] : []));
     // On phones the tags are one sliding line: keep the picked one in sight.
@@ -150,7 +161,7 @@ export function renderMenu(root: HTMLElement, profile: Profile, games: GameModul
           h('div', { class: 'cta' },
             h('button', { class: 'primary big', onclick: () => a.create(game.id) }, icon('users'), 'Play with friends'),
             h('button', { class: 'big', onclick: () => a.solo(game.id) }, icon('play'), 'Play solo'),
-            trainBtn,
+            entries,
           ),
           h('div', { class: 'join-row' },
             h('span', {}, 'Got a code?'),
@@ -178,7 +189,8 @@ export function renderMenu(root: HTMLElement, profile: Profile, games: GameModul
   function drawBoard(cut: boolean) {
     const n = mainLook(game, profile.looks?.[game.id]);
     putOnAir(game, n < 0 ? null : n);
-    const pair = faceOff(game.id, Math.max(0, n), rivalOf(Math.max(0, n)));
+    // Preview the two featured fighters until a player picks their own.
+    const pair = n < 0 ? (game.id === 'duel' ? faceOff('duel', 5, 6) : null) : faceOff(game.id, n, rivalOf(n));
     picture.replaceChildren(pair ?? gamePicture(game));
     picture.classList.toggle('with-pair', !!pair);
     photo.replaceChildren(portrait(game.id, n) ?? gamePicture(game, true));

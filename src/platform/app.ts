@@ -17,6 +17,7 @@ import type { Transport } from './net/transport';
 import { MemoryTransport } from './net/memoryTransport';
 import { BroadcastTransport } from './net/broadcastTransport';
 import { OnlineTransport } from './net/onlineTransport';
+import { LanTransport, lanInfo } from './net/lanTransport';
 import { renderMenu } from './ui/menu';
 import { renderGarage } from './ui/garage';
 import { LobbyScreen, defaultsFor } from './ui/lobby';
@@ -166,9 +167,15 @@ export class App {
     document.getElementById('boot')?.remove();
     tidyAddress();
     const code = normalizeRoomCode(new URLSearchParams(location.search).get('room') ?? '');
+    const preview = import.meta.env.DEV && new URLSearchParams(location.search).get('crownbreakers');
+    if (preview) this.lastGameId = 'duel';
     const back = takeResume();
     if (back?.updated) this.toast('PlayTogether was updated, so the page refreshed itself.');
     if (code.length === 6) void this.enterRoom('join', code, this.lastGameId, back);
+    else if (preview === 'fight') void this.enterRoom('solo', soloCode(), 'duel', null, { alone: 'cpu' });
+    else if (preview === 'practice') void this.enterRoom('solo', soloCode(), 'duel', null, { alone: 'practice' });
+    else if (preview === 'models') this.showGarage('duel');
+    else if (preview === 'menu') this.showMenu();
     else if (back?.room?.solo) void this.enterRoom('solo', soloCode(), back.room.gameId, back);
     else this.showMenu();
   }
@@ -191,7 +198,8 @@ export class App {
     this.setScreen(renderMenu(this.ui, this.profile, this.games, this.lastGameId, {
       create: (id) => void this.enterRoom('create', makeRoomCode(), id),
       solo: (id) => void this.enterRoom('solo', soloCode(), id),
-      training: (id) => void this.enterRoom('solo', soloCode(), id, null, true),
+      training: (id) => void this.enterRoom('solo', soloCode(), id, null, this.games.find((g) => g.id === id)?.training?.options),
+      soloEntry: (id, i) => void this.enterRoom('solo', soloCode(), id, null, this.games.find((g) => g.id === id)?.soloEntries?.[i]?.options),
       join: (code) => void this.enterRoom('join', code, this.lastGameId),
       select: (id) => { this.lastGameId = id; },
       settings: () => this.openSettings(),
@@ -253,12 +261,14 @@ export class App {
   private makeTransport(solo: boolean): Transport {
     if (solo) return new MemoryTransport();
     if (this.netParam() === 'local') return new BroadcastTransport();
+    // Served by `npm run lan`: everybody is on the same Wi-Fi, so the computer that serves the page carries the messages too.
+    if (lanInfo()) return new LanTransport();
     return new OnlineTransport({ turn: { url: this.settings.turnUrl, username: this.settings.turnUsername, credential: this.settings.turnCredential } });
   }
 
   // ------------------------------------------------------------------ rooms
 
-  private async enterRoom(mode: 'create' | 'join' | 'solo', code: string, gameId: string, back: Resume | null = null, training = false) {
+  private async enterRoom(mode: 'create' | 'join' | 'solo', code: string, gameId: string, back: Resume | null = null, entry: GameOptions | null = null) {
     this.solo = mode === 'solo';
     // Coming back to a room we opened ourselves (page refresh): same settings,
     // and no need to wait long for another host.
@@ -290,7 +300,7 @@ export class App {
           this.toast('Nobody is here yet. Your friends will join you automatically.');
         }
       } else {
-        await session.create(code, game.id, mine?.options ?? { ...defaultsFor(game), ...(training ? game.training?.options : null) });
+        await session.create(code, game.id, mine?.options ?? { ...defaultsFor(game), ...entry });
       }
     } catch (e) {
       if (session !== this.session) return; // cancelled
@@ -312,8 +322,8 @@ export class App {
     if (session.state.phase === 'ingame') {
       if (back?.start) session.startWithMe();
       void this.startGame();
-    } else if (training && game.training) {
-      // Straight into the lesson: the lobby is where they come back to afterwards.
+    } else if (entry) {
+      // Straight into the lesson (or whatever the home page's button was for): the lobby is where they come back to afterwards.
       session.startWithMe();
     } else {
       this.loading.hide();
@@ -601,6 +611,29 @@ export class App {
     this.tick(now, true);
   };
 
+  /**
+   * Stepping for a game that draws the newest step as it is (`GameModule.steadySteps`).
+   * A 60 Hz screen never calls us exactly FIXED_DT apart, so whole steps of saved-up time give
+   * one frame no step and the next two, every few seconds: a stutter such a game cannot hide.
+   * When a frame is close to a whole number of steps long (60 Hz, 30 Hz), take exactly that many
+   * and let the leftover drift by up to half a step early or a whole step late before correcting.
+   * At any other rate (75, 90, 120, 144 Hz) the plain rule is already as even as it can be.
+   */
+  private steadySteps(game: GameInstance, dt: number) {
+    const ratio = dt / FIXED_DT, whole = Math.round(ratio);
+    let steps: number;
+    if (whole >= 1 && Math.abs(ratio - whole) < 0.12) {
+      steps = whole;
+      const left = this.acc - steps * FIXED_DT;
+      if (left >= FIXED_DT) steps += Math.floor(left / FIXED_DT);
+      else if (left < -0.5 * FIXED_DT) steps--;
+    } else steps = Math.max(0, Math.floor(this.acc / FIXED_DT));
+    const slow = steps > 8;
+    if (slow) steps = 8;
+    for (let i = 0; i < steps; i++) game.update(FIXED_DT);
+    this.acc = slow ? 0 : this.acc - steps * FIXED_DT; // too slow: drop time instead of spiralling
+  }
+
   /** One loop iteration. `draw` is false for background ticks (tab hidden). */
   private tick(now: number, draw: boolean) {
     const began = performance.now();
@@ -613,18 +646,16 @@ export class App {
       // Read Esc directly: input.consume() returns false while the menu disables input.
       if (this.input.enabled ? this.input.consume('pause') : this.consumePauseWhileDisabled()) this.togglePause();
       this.acc += dt;
-      // A 60 Hz screen never calls us exactly FIXED_DT apart. Stepping only on whole steps of
-      // saved-up time then gives one frame no step and the next two, every few seconds: a stutter.
-      // So take the steps this frame's length rounds to, and let the leftover drift by up to
-      // half a step early or a whole step late before correcting it. Real time is still followed.
-      let steps = Math.round(dt / FIXED_DT);
-      const left = this.acc - steps * FIXED_DT;
-      if (left >= FIXED_DT) steps += Math.floor(left / FIXED_DT);
-      else if (left < -0.5 * FIXED_DT) steps--;
-      const slow = steps > 8;
-      if (slow) steps = 8;
-      for (let i = 0; i < steps; i++) game.update(FIXED_DT);
-      this.acc = slow ? 0 : this.acc - steps * FIXED_DT; // too slow: drop time instead of spiralling
+      if (this.gameModule?.steadySteps) this.steadySteps(game, dt);
+      else {
+        let steps = 0;
+        while (this.acc >= FIXED_DT && steps < 8) {
+          game.update(FIXED_DT);
+          this.acc -= FIXED_DT;
+          steps++;
+        }
+        if (steps === 8) this.acc = 0; // too slow: drop time instead of spiralling
+      }
       // Host: broadcast snapshots at the game's state rate.
       const s = this.session;
       const rate = this.gameModule?.stateRate ?? 0;

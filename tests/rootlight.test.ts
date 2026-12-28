@@ -56,7 +56,7 @@ function play(id: string, delay: (i: number) => number, lose: (i: number) => boo
   // Keys belong to the frame they were recorded for, not to a time.
   const key = (r: Rollback, side: 0 | 1) => keys[r.frame + 1]?.[side] ?? 0;
   for (; now < keys.length * 2 && Math.min(a.sure, b.sure, a.frame, b.frame) < keys.length + 20; now++) {
-    for (let i = line.length - 1; i >= 0; i--) if (line[i].at <= now) { const m = line.splice(i, 1)[0]; (m.to ? b : a).receive(m.data, 100); }
+    for (let i = line.length - 1; i >= 0; i--) if (line[i].at <= now) { const m = line.splice(i, 1)[0]; (m.to ? b : a).receive(m.data); }
     for (const e of a.update(key(a, 0))) seen[0].push(e.type);
     if (now >= 9) for (const e of b.update(key(b, 1))) seen[1].push(e.type); // starts later
   }
@@ -134,7 +134,7 @@ describe('Rootlight online', () => {
   it('sends free aim to the other computer unchanged', () => {
     const wa = new World(LEVELS[0]), wb = new World(LEVELS[0]), aim = AIM | (201 << AIM_AT);
     let bad = 0;
-    const a: Rollback = new Rollback(wa, 0, 1, (d) => b.receive(d, 0)), b: Rollback = new Rollback(wb, 1, 1, (d) => a.receive(d, 0));
+    const a: Rollback = new Rollback(wa, 0, 1, (d) => b.receive(d)), b: Rollback = new Rollback(wb, 1, 1, (d) => a.receive(d));
     a.onMismatch = b.onMismatch = () => { bad++; };
     for (let i = 0; i < 200; i++) { a.update(i % 60 < 30 ? R | ATTACK | aim : 0); b.update(i % 50 < 9 ? L | ATTACK | aim : 0); }
     for (let i = 0; i < 20; i++) { a.update(0); b.update(0); }
@@ -164,7 +164,7 @@ describe('Rootlight online', () => {
   it('notices when the two worlds are not the same', () => {
     const wa = new World(LEVELS[0]), wb = new World(LEVELS[0]);
     let bad = 0;
-    const a: Rollback = new Rollback(wa, 0, 1, (d) => b.receive(d, 0)), b: Rollback = new Rollback(wb, 1, 1, (d) => a.receive(d, 0));
+    const a: Rollback = new Rollback(wa, 0, 1, (d) => b.receive(d)), b: Rollback = new Rollback(wb, 1, 1, (d) => a.receive(d));
     a.onMismatch = b.onMismatch = () => { bad++; };
     wb.burr.x += 0.001;
     for (let i = 0; i < 300; i++) { a.update(0); b.update(0); }

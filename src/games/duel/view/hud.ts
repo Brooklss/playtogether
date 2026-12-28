@@ -8,11 +8,12 @@
  * and opacity only (see hudfx.ts).
  */
 import { h } from '../../../platform/ui/dom';
-import { FIGHTERS, STYLES } from '../config/fighters';
-import { CARDS_CSS, FightStats, resultCard, resultIn, taleCard, taleIn, TitleCard, type MoveTable, type ResultInfo } from './hudcards';
+import { ROSTER as FIGHTERS, STYLES } from '../config/fighters';
+import { CARDS_CSS, FightStats, resultCard, resultIn, taleCard, taleIn, TitleCard, type MoveTable, type ResultInfo, type TaleExtra } from './hudcards';
 import { face } from './hudface';
 import { play, pop, screenSize, wipeIn } from './hudfx';
 import { key as keyCap, KEY_CSS } from './hudkeys';
+import { INPUTLOG_CSS } from './inputlog';
 import { Led } from './hudled';
 import { HudPlus, PLUS_CSS } from './hudplus';
 import { HUD_CSS } from './hudstyle';
@@ -20,7 +21,7 @@ import { PRACTICE_CSS } from './practice';
 import { MAX_METER, TICK_RATE, type DuelEvent, type DuelState, type MoveDef, type MoveSlot } from '../sim/types';
 
 /** Who plays one side, for the name plates. */
-export interface SideInfo {
+export interface SideInfo extends TaleExtra {
   fighter: number;
   /** Shown in the small coloured tag: 'You', 'P2', 'CPU' or a player's name. */
   tag: string;
@@ -124,6 +125,7 @@ export class DuelHud {
   private btns: HTMLElement;
   private fighters: [number, number] = [0, 0];
   private names: [string, string] = ['', ''];
+  private extra: [TaleExtra, TaleExtra] = [{}, {}];
   private tables: [MoveTable, MoveTable] = [null, null];
   private roundsToWin = 2;
   private phase = '';
@@ -134,7 +136,8 @@ export class DuelHud {
 
   constructor(parent: HTMLElement, onMovesButton: () => void) {
     const top = h('div', { class: 'dl-top' });
-    this.root = h('div', { class: 'dl-hud' }, h('style', {}, HUD_CSS + KEY_CSS + CARDS_CSS + PLUS_CSS + PRACTICE_CSS), this.rec, top);
+    this.root = h('div', { class: 'dl-hud' }, h('style', {}, HUD_CSS + KEY_CSS + CARDS_CSS + PLUS_CSS + PRACTICE_CSS + INPUTLOG_CSS), this.rec, top,
+      h('div', { class: 'dl-rotate', 'aria-hidden': 'true' }, h('i', {}), 'Turn your phone sideways'));
     this.plus = new HudPlus(this.root, (side, text, dim) => this.callout(side, text, dim));
     const mkSide = (i: 0 | 1) => {
       const p = `p${i + 1}`;
@@ -175,6 +178,7 @@ export class DuelHud {
     this.roundsToWin = roundsToWin;
     this.fighters = [sides[0].fighter, sides[1].fighter];
     this.names = [sides[0].winnerName, sides[1].winnerName];
+    this.extra = sides;
     sides.forEach((s, i) => {
       const ui = this.sides[i], f = FIGHTERS[s.fighter];
       ui.face.replaceChildren(face(s.fighter));
@@ -311,18 +315,18 @@ export class DuelHud {
   private hush(ui: SideUi) { ui.callLeft = 0; ui.next = null; ui.call.classList.remove('is-up'); }
 
   /** A title card. `sub` is an optional line under it. */
-  announce(big: string, sub = '', color = '#fff', ms = 1400) {
+  announce(big: string, sub = '', color = '#fff', ms = 1400, as?: 'low' | 'champ') {
     if (this.endless) { if (big === 'Round 1') { big = 'Training'; sub = 'Take all the time you need'; } else if (big === 'Fight!') return; }
     else if (big === 'Round 1') {
       this.dropTale();
-      this.tale = taleCard(this.fighters, this.tables);
+      this.tale = taleCard(this.fighters, this.tables, this.extra);
       this.root.appendChild(this.tale);
       this.root.classList.add('taping');
       taleIn(this.tale);
     }
     // One message at a time: the card takes over from whatever was being called.
     if (big !== 'Clash!') for (const ui of this.sides) this.hush(ui);
-    this.title.show(big, sub, color, ms);
+    this.title.show(big, sub, color, ms, as);
   }
 
   clearAnnounce() {
@@ -348,7 +352,9 @@ export class DuelHud {
           h('td', { class: 'k' }, ...chips(r.how)),
           h('td', { class: 'd' }, damage ? String(damage) : ''));
       };
-      const part = (secs: [string, Row[]][]) => h('div', {}, ...secs.flatMap(([title, rows]) => [h('h4', {}, title), h('table', {}, h('tbody', {}, ...rows.map(row)))]));
+      // What only some heroes can do, under the powers.
+      const own: Row[] = f.wallKick ? [{ slots: [], name: 'Wall kick', how: 'Up + Away', note: 'In the air against the edge of the stage: pushes off it, once per jump.' }] : [];
+      const part = (secs: [string, Row[]][]) => h('div', {}, ...secs.flatMap(([title, rows]) => [h('h4', {}, title), h('table', {}, h('tbody', {}, ...(title === 'Powers' ? [...rows, ...own] : rows).map(row)))]));
       const key = (name: string, k: string) => h('span', {}, h('span', { class: `chip ${name.toLowerCase()}` }, name), ...(k === name ? [] : touch ? [k] : k.split(/ \/ | /).map((x) => keyCap('', x))));
       const touch = c.keys.light === 'Light';
       return h('div', {},
@@ -368,6 +374,9 @@ export class DuelHud {
   toggleMoves(open = !this.movesPinned) {
     this.movesPinned = open;
   }
+
+  /** The key that shows the list, for whatever is being played with ('' = none to name). */
+  movesKey(label: string) { this.put('mkey', label, (v) => this.btns.querySelector('.dl-key')?.replaceWith(...(v ? [keyCap('', v)] : [h('span', { class: 'dl-key', style: 'display:none' })]))); }
 
   /** Called every frame: open while Tab is held or while pinned. */
   setMovesOpen(held: boolean) {
@@ -406,6 +415,7 @@ export class DuelHud {
   showMatchEnd(o: ResultInfo) {
     this.hidePanel();
     this.hideHint();
+    this.title.stop();
     for (const ui of this.sides) { ui.comboTimer = 0; this.hush(ui); }
     this.panel = resultCard(o, this.stats, this.names, this.fighters);
     this.root.appendChild(this.panel);

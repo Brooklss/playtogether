@@ -1,0 +1,116 @@
+.ds {
+  --gold: #ffda34;
+  --night: #101331;
+  --rail: clamp(76px, 12.5vh, 146px);
+  --base: max(12px, env(safe-area-inset-bottom));
+  --cut: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+}
+.ds.ds::before {
+  height: 54%;
+  background: linear-gradient(0deg, #060824 0%, #0a1031e6 25%, transparent 90%);
+}
+.ds .ds-head, .ds .ds-name, .ds .ds-who { transform: skew(-8deg); }
+.ds .ds-head { box-shadow: 4px 5px 0 #080b22; }
+.ds .ds-head b { background: var(--gold); color: var(--night); box-shadow: none; padding: 0 18px; }
+.ds .ds-head span, .ds .ds-who span { background: var(--night); }
+.ds .ds-tag i { box-shadow: 3px 3px 0 #080b22; border-radius: 0; }
+.ds .ds-foot { gap: 2vw; bottom: var(--base); }
+.ds .ds-roster:not(.hidden) ~ .ds-foot { bottom: calc(var(--rail) + var(--base) + 16px); }
+.ds .ds-seat { max-width: 53vw; }
+.ds .ds-who { margin-left: 10px; }
+.ds .ds-who b { background: var(--l); }
+.ds .ds-who span::before { background: var(--gold); border-radius: 0; }
+.ds .ds-name, .ds .ds-seat.right .ds-name {
+  background: none; box-shadow: none; color: white; padding: 0 10px 8px;
+  text-shadow: 3px 4px 0 #080b22, 0 0 14px #080b22;
+}
+.ds .ds-name b { font-size: clamp(36px,min(6vw,8vh),94px); line-height: 1.04; }
+.ds .ds-name span { color: var(--ft); }
+.ds .ds-facts {
+  padding: 8px 14px; background: linear-gradient(100deg,#0a0d29fa,#151934de);
+  border-left: 4px solid var(--fc); gap: 2px 14px; box-shadow: none;
+}
+.ds .ds-facts dd, .ds .ds-facts dt { line-height: 1.2; }
+.ds .ds-ctl, .ds.duo .ds-ctl { background: none; box-shadow: none; padding: 0; gap: 7px; }
+.ds .ds-read { background: #111637; border: 1px solid #6979a8; box-shadow: none; }
+.ds .ds-step button, .ds .ds-arrows button { background: #233065; color: white; box-shadow: none; border: 1px solid #6175a5; }
+.ds .ds-step button:hover, .ds .ds-arrows button:hover { background: #3b509e; }
+.ds button.primary.go {
+  border: none; border-radius: 0; background: var(--gold); color: #09102d; text-shadow: none;
+  clip-path: var(--cut); box-shadow: none; font-style: italic;
+}
+.ds button.primary.go:hover { background: #fff494; }
+.ds .ds-hint { color: #edf2ff; }
+.ds-roster {
+  position: absolute; left: 50%; transform: translateX(-50%) skew(-6deg);
+  width: min(92%, calc(10 * var(--rail))); bottom: var(--base); height: var(--rail);
+  display: grid; grid-template-columns: repeat(11,minmax(0,1fr)); gap: clamp(3px,.65vw,10px);
+}
+.ds .ds-roster button {
+  display: block; position: relative; padding: 0; min-width: 0; min-height: 0; height: 100%;
+  border: 2px solid #566293; border-radius: 0; box-shadow: 3px 4px 0 #04071b; background: #090e29;
+  transition: transform .15s ease, border-color .15s ease; overflow: hidden;
+}
+.ds-roster span { position: absolute; inset: 0; overflow: hidden; }
+.ds-roster b {
+  position: absolute; bottom: 0; left: 0; right: 0; color: white; padding: 10px 0 3px;
+  background: linear-gradient(transparent,#050821ee 48%); font: 700 min(1vw,1.65vh)/1 var(--display);
+  text-transform: uppercase; letter-spacing: .02em; text-shadow: 0 1px 2px #000;
+}
+.ds .ds-roster button.opponent { border-color: #63e5ff; }
+.ds .ds-roster button:hover { border-color: white; transform: translateY(-4px); }
+.ds .ds-roster button[aria-pressed=true] {
+  border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold), 0 0 20px #ffd62970;
+  transform: translateY(-7px); z-index: 1;
+}
+.ds-roster button[aria-pressed=true] b { color: var(--gold); }
+.ds .ds-row button {
+  background: #141b41; box-shadow: 0 0 0 2px #546596; border-radius: 0; padding: 4px;
+}
+.ds .ds-row img { filter: saturate(1.25); }
+.ds .ds-row button.on { background: var(--gold); color: #09102d; box-shadow: 0 0 0 2px var(--gold), 5px 7px 0 #090d29; }
+.ds .ds-row button.on p { color: #101331; }
+.ds .ds-row b { font-style: italic; }
+.ds .ds-stages { background: linear-gradient(120deg,#070c24ce,#2423597a); }
+.ds.stagepick .ds-head, .ds.stagepick .ds-clock { z-index: 2; }
+
+@media (max-width: 1100px), (max-height: 780px) {
+  .ds .ds-facts dt:first-child, .ds .ds-facts dd:nth-child(2) { display: none; }
+  .ds.duo .ds-name span { display: none; }
+}
+@media (orientation: portrait) and (max-width:900px) {
+  .ds { --rail: clamp(110px,19vh,200px); }
+  .ds .ds-roster { grid-template-columns: repeat(6,minmax(0,1fr)); grid-template-rows: repeat(2,1fr); transform: translateX(-50%); gap: 5px; }
+  .ds .ds-roster button[aria-pressed=true] { transform: none; }
+  .ds-roster b { font-size: min(2.5vw,1.5vh); }
+  .ds .ds-seat { max-width: none; }
+  .ds .ds-foot { align-items: stretch; }
+  .ds .ds-ctl, .ds.duo .ds-ctl { display: grid; grid-template-columns: 1.55fr 1fr; width: 100%; }
+  .ds .ds-ctl.hidden { display: none; }
+  .ds .ds-ctl .go { font-size: 20px; min-height: 44px; }
+  .ds .ds-name b, .ds.duo .ds-name b { font-size: min(10vw,5vh); }
+  .ds .ds-facts dt, .ds .ds-facts dd:not(.style) { display: none; }
+  .ds .ds-facts { grid-template-columns: 1fr; }
+  .ds .ds-read { padding: 0 5px; gap: 5px; }
+  .ds .ds-read b { font-size: 16px; }
+  .ds .ds-step { gap: 3px; }
+  .ds .ds-chip { width: 12px; }
+  .ds .ds-name span { font-size: 4vw; }
+  .ds .ds-row.two .pic { height: min(9vh,110px); }
+  .ds .ds-stages { gap: 10px; padding-top: 110px; }
+}
+@media (max-height: 580px) {
+  .ds { --rail: 13vh; --base: max(6px,env(safe-area-inset-bottom)); }
+  .ds .ds-roster:not(.hidden) ~ .ds-foot { bottom: calc(var(--rail) + var(--base) + 10px); }
+  .ds .ds-roster button[aria-pressed=true] { transform: translateY(-3px); }
+  .ds .ds-facts, .ds .ds-name span, .ds .ds-roster b, .ds .ds-hint { display: none; }
+  .ds .ds-name b, .ds.duo .ds-name b { font-size: min(5vw,9vh); }
+  .ds .ds-who { font-size: 14px; line-height: 21px; }
+  .ds .ds-keys { margin: 0; font-size: 11px; }
+  .ds .ds-ctl, .ds.duo .ds-ctl { width: 205px; gap: 4px; }
+  .ds .ds-step button, .ds .ds-ctl .go { height: 36px; min-height: 36px; }
+  .ds .ds-head, .ds .ds-head b, .ds .ds-head span { height: 30px; line-height: 30px; font-size: 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ds .ds-roster button { transition: none; }
+}

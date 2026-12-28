@@ -17,7 +17,7 @@ import type { FighterState } from '../sim/types';
 import type { AnimInfo, Reaction } from './poses';
 import { flip } from './clips';
 import { Footwork } from './clipsteps';
-import { P, PART, POSE_N, Part, type Dims, type Pose } from './rig';
+import { P, PART, POSE_N, Part, likeness, type Dims, type Pose } from './rig';
 
 const TAU = Math.PI * 2;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -104,10 +104,12 @@ export class Motion {
       this.react.tip = st === 'launched' && this.lastY > 0.25 && this.react.lying ? clamp(-this.cur[P.tumble], 0, 1.3) : 0;
     }
     if (hurt && this.hitAge < 0.12) this.react.heavy = Math.max(this.react.heavy, st === 'hit' ? clamp((Math.abs(fwd) - 3.2) / 3.5, 0, 1) : 1);
-    if (hurt && this.hitAge === 0 && st !== 'thrown') this.strike = st === 'wallBounce' ? 0 : 0.82; // (off a wall the body is already flying: it bends, it does not jump)
+    if (hurt && this.hitAge === 0 && st !== 'thrown') this.strike = st === 'wallBounce' ? 0 : st === 'launched' && this.react.lying ? 0.2 : 0.82; // (off a wall the body is already flying: it bends, it does not jump)
     // Parried, or the guard broken: the arms are already flying as the moment hangs.
     if (changed && st === 'stagger') { this.strike = 0.6; this.recoilX.kick(-3); this.head.kick(-4); this.whip.kick(5); }
     if (changed && st === 'parry') this.strike = 0.85;
+    // Beaten, and struck again: the body is thrown into the blow as the moment hangs.
+    if (st === 'dazed' && frozen && this.frozenFor === 0 && fs.stateTicks > 2) { this.strike = 0.8; this.squash.kick(-0.5); this.whip.kick(5); }
     if (hurt && this.hitAge === 0) {
       const p = 1 + (st === 'hit' ? 0 : 0.6), s = this.react.side, low = this.react.reel === 'body' || this.react.reel === 'crumple';
       this.head.kick(low ? 5 * p : -8 * p, 20); this.recoilX.kick(low ? 3 * p : -3.6 * p);
@@ -138,6 +140,14 @@ export class Motion {
     if (this.turn > 0) this.turn = Math.max(0, this.turn - dt / 0.2);
   }
 
+  /** A blow landed at this height of the body (0 = the soles, 1 = the crown), this hard (1 = a heavy one): the part that was hit gives first. */
+  struck(at: number, k: number) {
+    if (this.react.lying) { this.recoilY.kick(this.react.side * 3 * k); this.recoilX.kick((at > 0.6 ? -2.5 : 2.5) * k); return; }
+    if (at > 0.78) { this.head.kick(-5 * k, 20); this.recoilX.kick(-1.4 * k); }
+    else if (at > 0.42) { this.recoilX.kick(2.8 * k); this.head.kick(2.4 * k, 20); }
+    else { this.squash.kick(-0.7 * k); this.lean.kick(1.5 * k); }
+  }
+
   /** Move towards `goal` for `dt` seconds and write this frame's pose. `x` is where along the stage the hero is drawn. */
   step(goal: Pose, info: AnimInfo, fs: FighterState, dt: number, frozen: boolean, x = fs.x) {
     const { cur, vel, pose } = this;
@@ -151,7 +161,8 @@ export class Motion {
     const h = frozen ? dt * Math.max(0.03, 0.55 - this.frozenFor * 9) : dt;
     if (h > 0) {
       const attack = fs.state === 'attack';
-      for (const c of [P.tumble, P.yaw, P.spP, P.spW] as const) cur[c] -= TAU * Math.round((cur[c] - goal[c]) / TAU);
+      for (const c of [P.tumble, P.yaw, P.roll, P.spP, P.spW] as const) cur[c] -= TAU * Math.round((cur[c] - goal[c]) / TAU);
+      likeness(cur, goal, vel);
       for (let i = 0; i < POSE_N; i++) {
         const w = info.legs && ((PART[i] & Part.Legs) || i === P.py) ? info.legs : info.rate * (attack ? 0.75 + 0.25 * FOLLOW[i] : FOLLOW[i]);
         const e = Math.exp(-w * h), x = cur[i] - goal[i], q = (vel[i] + w * x) * h;

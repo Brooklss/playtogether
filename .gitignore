@@ -6,3 +6,9 @@ dist
 public/decoders
 public/assets/racing
 assets-src/duel/download
+public/duel/ahead
+
+# The original downloads the fight stages are dressed from (64 MB): scripts/fetch-duel-scans.mjs fetches them again.
+assets-src/duel/scans
+# Videos filmed with scripts/duel-record.mjs and duel-film.mjs.
+recordings

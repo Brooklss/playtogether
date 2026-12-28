@@ -63,26 +63,34 @@ export function useClips(index: Index, frames: Int16Array) {
 const baked = new Map<string, ClipSet>();
 /** All clips worked out for a body with these measurements (shared by everybody who has them), or null if there are none. */
 export function clipsFor(d: Dims): ClipSet | null {
-  if (!source) return null;
-  const key = keyOf(d);
+  const key = bodyKey(d);
   let set = baked.get(key);
   if (!set) {
+    if (!source) return null;
     const work = bake(source.index, source.frames, d);
     let step = work.next(); while (!step.done) step = work.next();
     set = step.value; baked.set(key, set);
   }
   return set;
 }
-const keyOf = (d: Dims) => `${d.L1.toFixed(4)}|${d.L2.toFixed(4)}|${d.hipW.toFixed(4)}|${d.hipY.toFixed(4)}`;
+/** Bodies with the same key move alike. */
+export const bodyKey = (d: Dims) => `${d.L1.toFixed(4)}|${d.L2.toFixed(4)}|${d.hipW.toFixed(4)}|${d.hipY.toFixed(4)}`;
+
+/** Take clips that were worked out before (ahead.ts). False if there are none for this body. */
+export function takeClips(d: Dims, sets: ReadonlyMap<string, ClipSet> | null): boolean {
+  const key = bodyKey(d), set = sets?.get(key);
+  if (set) baked.set(key, set);
+  return baked.has(key);
+}
 
 /** Do that work ahead of time, a few milliseconds at once, so that no frame waits for it (about 100 ms per body in all). */
 export async function warmClips(d: Dims): Promise<void> {
-  if (!source || baked.has(keyOf(d))) return;
+  if (!source || baked.has(bodyKey(d))) return;
   const work = bake(source.index, source.frames, d);
   let since = performance.now();
   for (;;) {
     const step = work.next();
-    if (step.done) { baked.set(keyOf(d), step.value); return; }
+    if (step.done) { baked.set(bodyKey(d), step.value); return; }
     if (performance.now() - since > 7) { await new Promise((r) => setTimeout(r)); since = performance.now(); }
   }
 }

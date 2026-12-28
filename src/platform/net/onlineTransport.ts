@@ -97,6 +97,10 @@ interface Link {
   lastSeen: number;
   /** Relay index → when we last heard this peer there. */
   wires: Map<number, number>;
+  /** Relay index → round trip to this peer there, and when it was measured. */
+  wireRtt: Map<number, { ms: number; at: number }>;
+  /** Relay in use (kept while it is about as fast as the fastest). */
+  wire: number;
   // reliable stream
   outSeq: number;
   unacked: Map<number, { msg: Uint8Array; frame: Uint8Array; at: number; tries: number }>;
@@ -402,7 +406,10 @@ export class OnlineTransport implements Transport {
             this.updateGroup();
           }
         } else if (body[0] === 0) {
-          l.rttRelay = l.rttRelay ? l.rttRelay * 0.7 + ms * 0.3 : ms;
+          const was = l.wireRtt.get(wire)?.ms;
+          const smooth = was ? was * 0.7 + ms * 0.3 : ms;
+          l.wireRtt.set(wire, { ms: smooth, at: now });
+          if (this.wiresFor(l)[0] === wire) l.rttRelay = smooth;
         }
         break;
       }
@@ -421,7 +428,7 @@ export class OnlineTransport implements Transport {
 
   private makeLink(id: string): Link {
     const l: Link = {
-      id, local: rand32(), remote: 0, greeted: 0, lastSeen: performance.now(), wires: new Map(),
+      id, local: rand32(), remote: 0, greeted: 0, lastSeen: performance.now(), wires: new Map(), wireRtt: new Map(), wire: -1,
       outSeq: 1, unacked: new Map(), inNext: 1, inBuf: new Map(),
       lastFast: new Map(), pendingFast: new Map(), fastSentAt: 0,
       rttDirect: 0, rttRelay: 0, lastPing: 0,
@@ -449,7 +456,16 @@ export class OnlineTransport implements Transport {
     const now = performance.now();
     const open = this.openWires();
     const good = open.filter((i) => now - (l.wires.get(i) ?? -1e9) < 16000);
-    return good.length ? good : open;
+    const list = good.length ? good : open;
+    // Fastest first; one that stopped answering goes to the back. Relays not measured yet keep their order.
+    const cost = (i: number) => {
+      const r = l.wireRtt.get(i);
+      return !r ? 5000 : now - r.at < 6000 ? r.ms : 10000;
+    };
+    list.sort((a, b) => cost(a) - cost(b));
+    // Don't hop between two that are about equally fast.
+    if (list.length && list[0] !== l.wire && !(list.includes(l.wire) && cost(l.wire) <= cost(list[0]) * 1.25 + 15)) l.wire = list[0];
+    return [l.wire, ...list.filter((i) => i !== l.wire)].filter((i) => list.includes(i));
   }
 
   private async hello(wires = this.openWires()) {
@@ -584,8 +600,8 @@ export class OnlineTransport implements Transport {
         const f = this.frame(K.PING, t);
         this.sendRaw(l, f, -1);
         if (!direct) {
-          const w = this.wiresFor(l);
-          if (w.length) this.sendRaw(l, f, w[0]);
+          // Ask over every relay, so that we find out which is the fastest.
+          for (const i of this.wiresFor(l)) this.sendRaw(l, f, i);
         }
       }
       const rtt = direct ? l.rttDirect : l.rttRelay;

@@ -1,7 +1,7 @@
 /**
- * Thunderhead's storm-vane forms: the keys of every strike he throws with the
- * polearm, and the ones that run on the simulation's clock (the vault of Storm
- * Leap, the kick off the planted shaft, the two summonings).
+ * Thunderhead's storm-hammer forms: the keys of every strike he throws with the
+ * polearm, and the ones that run on the simulation's clock (the glow of the storm,
+ * the shaft shaking under Call Down, where the butt stands in Storm Leap).
  *
  * The shaft lies through the right fist (`spP` pitch, `spW` yaw towards his
  * left, `slide` how far it is pushed through); the left hand follows it at
@@ -11,13 +11,13 @@
  */
 import type { MoveSlot } from '../sim/types';
 import type { AnimInfo } from './poses';
-import { P, lerpPose, type Pose, type PoseSpec } from './rig';
+import { P, type Pose, type PoseSpec } from './rig';
 
 export type StormKey = 'butt' | 'buttLow' | 'arc' | 'arcback' | 'scoop' | 'crossram' | 'vaultkick' | 'polevault' | 'shaftArc' | 'shaftChop' | 'chopAir' | 'sweep' | 'airkick' | 'summon' | 'crown';
 /** Load, impact, carry-through; `on` says which body it is laid over. */
 export interface StormSpec { on: 'stand' | 'crouch' | 'air'; a: PoseSpec; h: PoseSpec; f: PoseSpec }
 
-/** Vane held diagonally across the body, weight low, the head up in front. */
+/** Hammer held diagonally across the body, weight low, the head up in front. */
 export const STORM_STANCE: PoseSpec & { fl: [number, number]; fr: [number, number] } = {
   py: -0.15, pelY: -0.62, chY: -0.12, spX: 0.16, chX: 0.04, tLz: 0.14, tRz: 0.16,
   aLx: 1.15, aLz: 0.2, aLy: 0.1, eL: 0.8, aRx: -0.15, aRz: 0.42, aRy: 0.05, eR: 0.85,
@@ -89,12 +89,12 @@ export function stormKeys(py: number, cy: number, lead: number, rear: number): R
       a: { ...flat, tLx: 1.5, kL: 2.1, tRx: 1.0, kR: 2.0, spX: 0.24, chY: -0.2, aRx: 0.5, aRz: 0.45, eR: 1.1, spP: 1.2, spW: 0.2, grL: 1, grD: 0.5 },
       h: { ...flat, spX: -0.32, pelX: -0.1, chY: 0.3, tLx: 0.98, kL: 0.05, fL: -0.1, tRx: 1.3, kR: 2.2, aRx: 0.1, aRz: 0.7, eR: 0.9, spP: 1.75, spW: 0.3, grL: 1, grD: 0.45 },
       f: { ...flat, spX: -0.26, pelX: -0.1, chY: 0.3, tLx: 0.9, kL: 0.2, fL: 0, tRx: 1.3, kR: 2.2, aRx: 0.1, aRz: 0.7, eR: 0.95, spP: 1.8, spW: 0.3, grL: 1, grD: 0.45 } },
-    // Call Down: a dip, then the vane driven up at the sky at the full length of both arms, and held there ringing.
+    // Call Down. Wind up, send the head forward, then open the palm for the catch.
     summon: { on: 'stand',
-      a: { ...flat, px: -0.04, py: py - 0.14, pelY: -0.45, chY: -0.1, spX: 0.3, hdX: -0.2, aRx: 0.5, aRz: 0.4, eR: 1.5, spP: 1.25, spW: 0.1, slide: -0.1, grL: 1, grD: 0.42 },
-      h: { ...flat, px: 0.06, py: 0.02, pelY: -0.3, chY: 0.05, spX: -0.2, chX: -0.16, hdX: -0.45, aRx: 2.6, aRz: 0.24, eR: 0.35, spP: 1.5, spW: 0, slide: 0.1, grL: 1, grD: 0.3, fl: [lead - 0.04, 0], fr: [rear + 0.12, 0.08] },
-      f: { ...flat, px: 0.06, py: 0.0, pelY: -0.3, chY: 0.08, spX: -0.22, chX: -0.16, hdX: -0.45, aRx: 2.7, aRz: 0.24, eR: 0.25, spP: 1.46, spW: 0, slide: 0.12, grL: 1, grD: 0.3, fl: [lead - 0.04, 0], fr: [rear + 0.12, 0.07] } },
-    // The Herd Arrives: the vane whirled flat overhead (the turning is `herd`), then its butt driven into the floor.
+      a: { ...flat, px: -0.08, py: py - 0.06, pelY: -0.55, chY: -0.36, spX: -0.16, aRx: 2.65, aRz: 0.64, eR: 1.05, spP: 2.42, spW: 0.07, slide: -0.05, grL: 0, aLx: 1.3, aLz: 0.45, eL: 0.5 },
+      h: { ...flat, px: 0.12, py, pelY: 0.14, chY: 0.48, spX: 0.28, hdX: -0.21, aRx: 1.72, aRz: 0.22, eR: 0.13, spP: 0.58, spW: 0.07, slide: 0, grL: 0, aLx: -0.2, aLz: 0.62, eL: 1, fl: [lead + 0.14, 0] },
+      f: { ...flat, px: 0.08, py, pelY: 0.11, chY: 0.32, spX: 0.22, hdX: -0.12, aRx: 1.42, aRz: 0.26, eR: 0.35, spP: 0.49, spW: 0.12, slide: 0, grL: 0, aLx: 0.14, aLz: 0.58, eL: 1 } },
+    // The Herd Arrives: the hammer whirled flat overhead (the turning is `herd`), then its butt driven into the floor.
     crown: { on: 'stand',
       a: { ...flat, px: 0, py: 0.0, pelY: -0.1, chY: 0, spX: -0.16, chX: -0.12, hdX: -0.35, aRx: 2.75, aRz: 0.3, eR: 0.3, spP: 0.08, spW: 0, slide: -0.15, grL: 0, aLx: 1.6, aLz: 1.1, eL: 0.5, aLt: 0.6, fl: [0.26, 0], fr: [-0.26, 0] },
       h: { ...flat, px: 0.04, py: py - 0.2, pelY: 0, chY: 0.05, spX: 0.16, chX: 0.06, hdX: -0.2, aRx: 0.8, aRz: 0.3, eR: 1.05, spP: 1.55, spW: 0, slide: -0.1, grL: 1, grD: 0.28, fl: [lead, 0], fr: [rear, 0] },
@@ -102,59 +102,31 @@ export function stormKeys(py: number, cy: number, lead: number, rear: number): R
   };
 }
 
-const TAU = Math.PI * 2;
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const ease = (t: number) => { const u = clamp01(t); return u * u * (3 - 2 * u); };
-
-/** The way up of Storm Leap: running it down, set in the floor, hanging off it, and round over the top of it. */
-export interface VaultPoses { set: PoseSpec; hang: PoseSpec; over: PoseSpec }
-export const vaultPoses = (py: number, lead: number, rear: number): VaultPoses => ({
-  set: { px: 0.16, py: py - 0.12, pelY: -0.35, chY: 0, spX: 0.42, aRx: 1.35, aRz: 0.2, eR: 0.8, spP: 2.2, spW: 0, slide: -0.5, grL: 1, grD: 0.26, fl: [lead + 0.2, 0], fr: [rear - 0.04, 0.05] },
-  hang: { px: 0, py: 0, tumble: -0.35, pelY: -0.2, chY: 0, spX: 0.05, hdX: 0.2, aRx: 1.5, aRz: 0.25, eR: 0.75, spP: 1.8, spW: 0, slide: -0.6, grL: 1, grD: 0.22, fl: undefined, fr: undefined, tLx: 1.7, tLz: 0.08, kL: 1.5, fL: 0.3, tRx: 0.5, tRz: 0.08, kR: 1.2, fR: 0.6 },
-  over: { px: 0, py: 0.05, tumble: 0.95, pelY: -0.5, chY: 0.1, spX: 0.15, hdX: -0.5, aRx: 0.75, aRz: 0.35, eR: 0.35, spP: 2.2, spW: 0, slide: -0.75, grL: 1, grD: 0.2, fl: undefined, fr: undefined, tLx: 1.2, tLz: 0.35, kL: 1.3, fL: 0.5, tRx: 0.35, tRz: 0.45, kR: 0.7, fR: 0.8 },
-});
 
 /** Ticks of Storm Leap at which the shaft is set in the floor, and leaves it (sim/moves.ts: `lift`). */
 const SET = 8, FREE = 22;
 /** Metres in front of him at which the butt goes in. */
 const PLANT = 0.85;
 
-/** Storm Leap up to the moment the vane is swung back for the blow. `fwd` is his speed forwards. */
-export function vault(out: Pose, v: { set: Pose; hang: Pose; over: Pose }, from: Pose, load: Pose, t: number, fwd: number, info: AnimInfo) {
-  if (t > 28) return;
-  if (t < SET) lerpPose(out, from, v.set, ease(t / (SET - 1)));
-  else if (t < 14) lerpPose(out, v.set, v.hang, ease((t - SET) / 5));
-  else if (t < FREE) lerpPose(out, v.hang, v.over, ease((t - 14) / 7));
-  else lerpPose(out, v.over, load, ease((t - FREE) / 6));
-  const w = ease((t - 4) / 4) * (1 - ease((t - FREE) / 2));
-  info.plantW = w; info.plantZ = PLANT - Math.max(0, fwd) * Math.max(0, t - SET) / 60;
-  info.look = t < 12 || t > 24 ? 0.7 : 0.35; info.rate = 60; info.planted = t < SET;
+/** Storm Leap: the butt stands where it went in while he goes up and past it. `fwd` is his speed forwards. */
+export function vault(t: number, fwd: number, info: AnimInfo) {
+  info.plantW = ease((t - 4) / 4) * (1 - ease((t - FREE) / 2)); info.plantZ = PLANT - Math.max(0, fwd) * Math.max(0, t - SET) / 60;
 }
 
 /** What is added to the plain keys on the simulation's clock. `y` = ticks since the move could first hit. */
-export function storm(out: Pose, anim: string, slot: MoveSlot, tick: number, s: number, act: number, info: AnimInfo, time: number) {
+export function storm(out: Pose, anim: string, slot: MoveSlot, tick: number, s: number, act: number, info: AnimInfo) {
   switch (anim) {
-    case 'vaultkick': {
-      // The butt goes in as he drops, and stays there until his feet are back under him.
-      const len = s + act;
-      info.plantW = ease((tick - s * 0.35) / 6) * (1 - ease((tick - len - 5) / 6)); info.plantZ = 0.62;
-      info.look = 0.6;
-      break;
-    }
     case 'summon': {
-      const on = ease((tick - s + 5) / 5) * (1 - ease((tick - s - act - 8) / 8));
-      out[P.spW] += on * 0.07 * Math.sin(time * 38); out[P.spP] += on * 0.035 * Math.sin(time * 47); out[P.aRx] += on * 0.03 * Math.sin(time * 41);
-      info.lookX = -0.55 * on; info.glow = 1.1 * on;
+      const on = ease((tick - s + 5) / 5) * (1 - ease((tick - s - act - 10) / 7));
+      info.glow = 1.1 * on;
+      info.thrown = tick >= s && tick < s + 19;
+      if (info.thrown) out[P.grL] = 0;
       break;
     }
     case 'crown': {
-      if (tick < s - 5) {
-        // two whole turns overhead, from hand to hand
-        const u = clamp01((tick - 3) / (s - 8));
-        out[P.spW] = -2 * TAU * u * (0.4 + 0.6 * u); out[P.spP] = out[P.spP] * (1 - ease(tick / 5)) + 0.1 * Math.sin(u * 14);
-      } else out[P.spW] = 0;
-      info.plantW = ease((tick - s + 4) / 3) * (1 - ease((tick - s - act - 6) / 7)); info.plantZ = 0.42;
-      info.lookX = -0.5; info.glow = 0.8 + 0.8 * ease((tick - s + 6) / 6);
+      info.glow = 0.8 + 0.8 * ease((tick - s + 6) / 6);
       break;
     }
     case 'arcback': info.glow = slot === 'light3' ? 1.1 * ease((tick - s + 4) / 4) * (1 - ease((tick - s - act) / 8)) : 0; break;

@@ -1,11 +1,12 @@
 /**
- * Afterimages: a hero's body as it stood a moment ago, drawn as a thin shell
- * of light that fades. Used when somebody slips through an attack.
+ * Afterimages: a hero's body as it stood a moment ago, a smear of light that
+ * fades like movement in a long exposure. Used when somebody slips through an attack.
  *
  * Each ghost shares the hero's geometry and keeps its own frozen copy of the
  * bones, so taking one only copies numbers. All are made up front.
  */
 import * as THREE from 'three';
+import { LOOKS, type PowerKey } from './powers';
 
 const LIFE = 0.34;
 
@@ -21,7 +22,7 @@ export class Ghosts {
   private wait = 0;
 
   /** `meshes`: everything the hero is drawn with; only the skinned body and clothes leave an image. */
-  constructor(meshes: THREE.Mesh[], colour: THREE.Color, count: number) {
+  constructor(meshes: THREE.Mesh[], colour: THREE.Color, count: number, key: PowerKey = 'helia') {
     this.src = meshes.filter((m): m is THREE.SkinnedMesh => (m as THREE.SkinnedMesh).isSkinnedMesh && m.geometry.getAttribute('position').count > 600).slice(0, 3);
     this.skel = [...new Set(this.src.map((m) => m.skeleton))];
     if (!this.src.length) return;
@@ -33,9 +34,9 @@ export class Ghosts {
         return k;
       });
       const mat = new THREE.ShaderMaterial({
-        uniforms: { uC: { value: colour.clone() }, uK: { value: 0 } },
+        uniforms: { uC: { value: colour.clone() }, uC2: { value: new THREE.Color(LOOKS[key].second) }, uG: { value: new THREE.Vector3(...LOOKS[key].ghost) }, uK: { value: 0 } },
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-        vertexShader: `varying vec3 vN, vV;
+        vertexShader: `varying vec3 vN, vV; varying vec2 vW;
           #include <common>
           #include <skinning_pars_vertex>
           void main() {
@@ -45,18 +46,20 @@ export class Ghosts {
             #include <begin_vertex>
             #include <skinning_vertex>
             #include <project_vertex>
-            vN = normalMatrix * objectNormal; vV = -mvPosition.xyz;
+            vN = normalMatrix * objectNormal; vV = -mvPosition.xyz; vW = (modelMatrix * vec4(transformed, 1.0)).xy;
           }`,
-        fragmentShader: `uniform vec3 uC; uniform float uK; varying vec3 vN, vV;
+        fragmentShader: `uniform vec3 uC, uC2, uG; uniform float uK; varying vec3 vN, vV; varying vec2 vW;
           void main() {
             float f = 1.0 - abs(dot(normalize(vN), normalize(vV)));
-            gl_FragColor = vec4(uC * (0.10 + 1.5 * f * f) * uK, 1.0);
+            // broken up into bands, checks or slabs in the hero's own way, the gaps in their second colour
+            float b = smoothstep(-0.25, 0.25, (uG.x != 0.0 ? cos(vW.x * uG.x) : 1.0) * (uG.y > 0.0 ? cos(vW.y * uG.y) : 1.0)); if (uG.y < 0.0) b = smoothstep(-0.25, 0.25, cos(vW.x * uG.x + vW.y * uG.y));
+            gl_FragColor = vec4(mix(uC, mix(uC2 * 0.16, uC, b), uG.z) * (0.10 + 1.5 * f * f) * uK, 1.0);
             #include <tonemapping_fragment>
             #include <colorspace_fragment>
           }`,
       });
       const parts = this.src.map((m) => {
-        const g = new THREE.SkinnedMesh(m.geometry, mat);
+        const g = new THREE.SkinnedMesh(m.geometry, mat); g.boundingSphere = (m as THREE.SkinnedMesh).boundingSphere?.clone() ?? null;
         g.bind(skeletons[this.skel.indexOf(m.skeleton)], m.bindMatrix);
         g.bindMode = m.bindMode;
         g.matrixAutoUpdate = false; g.frustumCulled = false; g.visible = false; g.renderOrder = 5;
@@ -90,7 +93,7 @@ export class Ghosts {
       if (g.life <= 0) continue;
       g.life -= dt;
       const k = Math.max(0, g.life / LIFE);
-      g.mat.uniforms.uK.value = k * k * 1.3;
+      g.mat.uniforms.uK.value = k * k * 0.3;
       if (g.life <= 0) for (const p of g.parts) p.visible = false;
     }
   }

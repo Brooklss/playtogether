@@ -7,7 +7,7 @@
  */
 import { h } from '../../../platform/ui/dom';
 import { inkOn } from '../../../platform/ui/broadcast';
-import { FIGHTERS } from '../config/fighters';
+import { ROSTER as FIGHTERS } from '../config/fighters';
 import { STAGE_LIST } from '../config/stages';
 import { stagePicture } from './select';
 

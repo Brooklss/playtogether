@@ -33,6 +33,8 @@ export interface LookGroup {
   key: string;
   label: string;
   bits: number;
+  /** Optional extra high bit for growing a group without shifting existing saved choices. */
+  extensionBit?: number;
   choices: { name: string; blurb?: string; fresh?: boolean; swatch?: string; /** Bars shown in the garage, value 0..1. */ stats?: { label: string; value: number; text: string }[] }[];
 }
 
@@ -46,7 +48,7 @@ export type LookPreviewFactory = (ctx: { render: RenderCore; assets: AssetLoader
 
 /** A lobby option the host can change (e.g. number of bots, laps). */
 export type GameOptionDef =
-  | { key: string; label: string; type: 'select'; choices: { value: string; label: string }[]; default: string }
+  | { key: string; label: string; type: 'select'; choices: { value: string; label: string; /** Only offered when playing solo, never in a room others can join. */ solo?: boolean }[]; default: string }
   | { key: string; label: string; type: 'number'; min: number; max: number; step?: number; default: number }
   | { key: string; label: string; type: 'toggle'; default: boolean };
 
@@ -78,6 +80,8 @@ export interface GameModule {
     note?: string;
     /** Hint over the live preview (default 'Drag to turn'). */
     hint?: string;
+    /** Why this player cannot pick a choice yet (how to earn it), or null. Only asked where they choose: whatever a look holds is always shown. */
+    locked?(look: number, group: number, choice: number): string | null;
   };
   /** Optional live picture of a look for the garage; loaded on demand. */
   preview?: () => Promise<LookPreviewFactory>;
@@ -90,6 +94,14 @@ export interface GameModule {
    * match alone with these options on top of the defaults, without stopping in the lobby.
    */
   training?: { label?: string; options: GameOptions };
+  /** More ways to play alone that deserve a button of their own on the home page. They start like `training`. */
+  soloEntries?: { label: string; icon?: string; options: GameOptions; /** How far the player has got: for the button, for a small one, and in full. */ progress?(): { text: string; short: string; full: string } }[];
+  /**
+   * Set by a game that draws its newest simulation step as it is and ignores the `alpha` given
+   * to `render`: the platform then steps it evenly on 60 Hz screens (see `App.steadySteps`).
+   * Games that blend between steps with `alpha` leave it unset.
+   */
+  steadySteps?: boolean;
   /** How often (Hz) the host broadcasts `serializeState()`; 0 = game handles sync itself. */
   stateRate: number;
   load(): Promise<GameFactory>;

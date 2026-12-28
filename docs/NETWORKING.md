@@ -23,6 +23,8 @@ A client downloads roughly **12–20 KB/s**. A full 8-player room costs the host
 
 * **Client prediction:** your own car reacts immediately on screen. When the host's snapshot arrives, your browser replays unacknowledged inputs and smoothly blends away any small difference. Press **F3** to see average prediction error and connection path (`direct` or `relay`).
 * **Adaptive interpolation:** rival cars are drawn slightly in the past (100–320 ms, adapting automatically to packet jitter) between snapshots so they glide smoothly even over uneven mobile connections.
+* **Kindred Skies:** everyone moves their own hero; what you do to the world (freeze, levers, plates, cracked floors, shards) counts at once on your screen and the host confirms it (`src/games/skies/net/sync.ts`). Snapshots carry their time, so late packets don't shake platforms or the boss.
+* **Fastest relay:** while two players are on the relays, the fastest relay for that pair is measured and used.
 * **Background tabs:** browsers throttle timers and pause `requestAnimationFrame` in hidden tabs. A tiny Web Worker ticker (`src/platform/net/steadyTimer.ts` and `src/platform/app.ts`) keeps both simulation and networking alive if the host switches tabs.
 
 ## Cheating
@@ -67,5 +69,6 @@ Because traffic falls back to encrypted HTTPS/WSS MQTT relays automatically, **p
 * `src/platform/net/memoryTransport.ts`: solo play and automated tests.
 * `src/platform/net/session.ts`: room lifecycle, lobby sync, chat, host migration, reconnect, and split-host merging.
 * `src/games/racing/net/protocol.ts`: Turbo Trails binary input & snapshot codec.
+* `src/games/duel/net/protocol.ts`, `src/games/duel/net/sync.ts`: Crownbreakers' packets, and how host and guest stay together (prediction, events told exactly once, decisions that wait for the host). Tested over simulated bad lines in `tests/duel-online.test.ts`, which also runs whole rooms with people coming and going (`tests/duel/peers.ts`).
 
 To swap to another transport (e.g. your own WebSocket server), implement `Transport` and return it from `makeTransport()` in `src/platform/app.ts`.

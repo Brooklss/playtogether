@@ -19,7 +19,7 @@ import { Emitter, type Transport, type TransportError } from './transport';
 import type { GameOptions, PlayerInfo } from '../types';
 import type { Profile } from '../storage';
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 export interface LobbyState {
   hostId: string;

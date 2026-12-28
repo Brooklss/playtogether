@@ -1,8 +1,9 @@
 /** Everything about inviting friends: link, share sheet, WhatsApp, QR code. */
 import { copyText, h } from './dom';
+import { lanInfo } from '../net/lanTransport';
 
 export function inviteLink(code: string): string {
-  const url = new URL(location.href);
+  const url = new URL(lanInfo()?.url ?? location.href);
   url.search = '';
   url.hash = '';
   url.searchParams.set('room', code);

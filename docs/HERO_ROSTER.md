@@ -2,7 +2,7 @@
 
 Ten heroes for the city of Halden, one per classic power archetype. Each has its own name, silhouette, colours and signature gear, so none can be mistaken for a hero from another publisher. The archetype (what they *do*) is shared with the whole genre; the look and the kit are ours.
 
-Three of the ten, Helia, Ramjack and Thunderhead, are already playable in Crownbreakers. The other seven are new.
+Four of the ten, Highwire, Helia, Ramjack and Thunderhead, are already playable in Crownbreakers. The other six are new.
 
 How to read each entry:
 
@@ -15,25 +15,25 @@ Guard line used in every prompt:
 
 ---
 
-## 1. Skein, "The High Wire"
+## 1. Highwire, "The Steeplejack" (already playable)
 
-*Archetype: agile acrobat who swings and wall-runs.*
+*Archetype: agile acrobat who swings and wall-runs.* (First drafted as Skein.)
 
 **Look prompt**
-> Lean gymnast build, original superhero acrobat. Matte teal jumpsuit with sand-coloured side panels and quilted padding at knees and forearms. Open-face fabric hood with amber wraparound goggles. A braided steel-cable harness crosses the chest and hips, with two brass spool reels mounted on the hips and cable guides running down the forearms. Soft split-toe climbing shoes. A long sand-coloured sash trails from the waist. Materials: brushed cotton twill, braided cable, brass, rubber soles. Palette: teal, sand, brass, amber. original character design, no logos, no text, no emblems from existing franchises, full body, neutral A-pose, plain grey background
+> Wiry gymnast build, original superhero rigger. Cropped mustard duck-canvas work jacket worn open over a black vest, sleeves pushed up over rolled canvas cuffs, brown leather shoulder patches. Charcoal climbing breeches with a mustard stripe down the thigh and leather knee pads. A black climbing harness with orange piping, leg loops and steel snap links; on each hip a steel cable drum wound with signal-orange cable. An off-white canvas kerchief knotted over the hair, one long copper braid. Bare face. Forearms taped, hands white with chalk. Brown lace-up boots with orange laces. Carries a forged steel hook on a steel cable. Materials: canvas duck, leather, webbing, galvanised steel. Palette: mustard, charcoal, off-white, signal orange. original character design, no logos, no text, no emblems from existing franchises, full body, neutral A-pose, plain grey background
 
 **Movement and traversal**
-- **Reel swing**: fires a cable from a hip reel to any surface within 40 m and swings as a pendulum. Releasing at the bottom of the arc keeps the most speed.
-- **Zip**: hold to winch straight to the anchor point (12 m/s).
-- **Wall-run**: up to 3 s on any wall, then a kick-off that restores one swing.
+- **Swing**: throws a hook on a steel cable to any edge within 40 m and swings as a pendulum. Letting go at the bottom of the arc keeps the most speed.
+- **Reel in**: the drums winch her straight to the hook (12 m/s).
+- **Wall kick**: a short run along any wall, then a kick-off that restores one swing.
 - Momentum carries between swings; the speed cap rises with each clean release (up to +35%).
 
 **Abilities**
 | Slot | Name | What it does | Numbers | VFX |
 |---|---|---|---|---|
-| Primary | Reel Kick | Three-hit kick string; the third hit uses a short cable pull to close 4 m | 35 / 35 / 60 physical | Teal motion arcs, cable snap flash |
-| Secondary | Snare Line | Line that drags one enemy to you and stuns for 1 s | 40 physical, 8 s cooldown, 14 m range | Taut glowing cable, brass spark at the hook |
-| Ultimate | Lattice Drop | Strings six cables across a 10 m area, then drops through them; enemies inside are bound for 3 s | 220 physical, 90 s cooldown | Cables flash teal one by one, dust ring on landing |
+| Primary | Bar Swing | Hangs from a line and drives both boots out; pressed again, a backflip kick that lifts the target | 35 / 60 physical | Orange cable from above, dust |
+| Secondary | Anchor | A hooked line that catches one enemy; she reels herself in and lands with both boots, or reels a light one out of the air | 60 physical, 8 s cooldown, 14 m range | Taut cable, sparks off the hook |
+| Ultimate | Cat's Cradle | Cables from every side pin the target, and she swings through three times | 220 physical, 90 s cooldown | Six cables snap tight one by one, dust ring on landing |
 
 **Stats**: Speed 9 · Strength 4 · Defense 3 · Range 5 · Complexity 8
 
@@ -251,7 +251,7 @@ Guard line used in every prompt:
 
 | # | Hero | Role | Speed | Strength | Defense | Range | Complexity |
 |---|---|---|---|---|---|---|---|
-| 1 | Skein | Acrobat | 9 | 4 | 3 | 5 | 8 |
+| 1 | Highwire | Acrobat | 9 | 4 | 3 | 5 | 8 |
 | 2 | Helia | Flying powerhouse | 7 | 8 | 6 | 9 | 5 |
 | 3 | Ramjack | Powered suit | 4 | 8 | 8 | 7 | 4 |
 | 4 | Pavise | Shield soldier | 5 | 6 | 10 | 3 | 6 |
@@ -264,4 +264,4 @@ Guard line used in every prompt:
 
 ## Using this with Crownbreakers
 
-Crownbreakers is a one-on-one fighter on a single stage, so the traversal notes above describe an open-city game. In the fighter, each hero's traversal becomes their movement gimmick: Skein's swing becomes a cross-stage line dash, Quickstep's top gear becomes a dash that grows with distance run, Vitrine's panes become air steps, and so on. Each new hero needs a costume, a move set, animations and a computer opponent, which is about the same work as one of the current seven.
+Crownbreakers is a one-on-one fighter on a single stage, so the traversal notes above describe an open-city game. In the fighter, each hero's traversal becomes their movement gimmick: Highwire's swing becomes a cross-stage line dash, Quickstep's top gear becomes a dash that grows with distance run, Vitrine's panes become air steps, and so on. Each new hero needs a costume, a move set, animations and a computer opponent, which is about the same work as one of the current seven.

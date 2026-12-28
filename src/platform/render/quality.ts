@@ -75,15 +75,25 @@ export function gpuName(gl: WebGL2RenderingContext | null): string {
  * Guess a starting preset from the GPU name, CPU cores and device type.
  * Dynamic resolution then fine-tunes during play.
  */
+/**
+ * A phone or a tablet (an iPad calls itself a Mac, but has a touch screen). Their graphics chips get hot and
+ * slow down within minutes, and their browsers handle less: games leave out their dearest effects there,
+ * whatever the preset.
+ */
+export function isMobile(): boolean {
+  return typeof navigator !== 'undefined' && (/android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /mac/i.test(navigator.userAgent)));
+}
+
 export function detectQuality(gpu: string): QualityName {
   const g = gpu.toLowerCase();
-  const mobile = /android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /mac/i.test(navigator.userAgent));
+  const mobile = isMobile();
   const cores = navigator.hardwareConcurrency || 4;
   if (/swiftshader|llvmpipe|software|basic render/.test(g)) return 'low';
   if (mobile) return /apple gpu|adreno \(tm\) 7|mali-g7[1-9]|xclipse/.test(g) ? 'medium' : 'low';
   if (/rtx|radeon rx [5-9]|rx [67]\d{3}|arc a7|apple m[2-9]/.test(g)) return cores >= 8 ? 'ultra' : 'high';
   if (/gtx 1[0-9]{3}|gtx 9[6-8]0|radeon rx|apple m1|radeon pro/.test(g)) return 'high';
-  if (/iris xe|iris\(r\) xe|radeon\(tm\) graphics|radeon graphics|vega|arc/.test(g)) return 'medium';
+  // (the small laptop cards, a GeForce MX or a GTX 1050 and below, are nearer a built-in chip than a desktop card)
+  if (/iris xe|iris\(r\) xe|radeon\(tm\) graphics|radeon graphics|vega|arc|geforce mx|\bmx ?\d{3}\b|gt ?\d{3,4}m?\b/.test(g)) return 'medium';
   if (/intel|uhd|hd graphics|mali|adreno|powervr/.test(g)) return 'low';
   return cores >= 8 ? 'high' : 'medium';
 }

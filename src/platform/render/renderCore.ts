@@ -11,9 +11,9 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
-import { PRESETS, detectQuality, gpuName, lowerQuality, type QualityPreset } from './quality';
+import { PRESETS, detectQuality, gpuName, isMobile, lowerQuality, type QualityPreset } from './quality';
 import { SpeedBlurShader } from './speedBlurShader';
-import { FilmKit, FilmPipeline, type FinishLook, type MovingBody } from './film';
+import { FilmKit, FilmPipeline, LENS_SHEET, type FinishLook, type MovingBody } from './film';
 import { StatsOverlay } from './stats';
 import type { QualityName, Settings } from '../storage';
 
@@ -96,7 +96,11 @@ export class RenderCore {
     const probe = document.createElement('canvas').getContext('webgl2');
     this.gpu = gpuName(probe);
     probe?.getExtension('WEBGL_lose_context')?.loseContext();
-    if (!settings.autoDetected) settings.autoDetected = detectQuality(this.gpu);
+    // (also once for settings saved before the chip was remembered: they may have been made on the slower one)
+    // (the number is the detection's own: raise it when the rules change, and everyone is looked at again once)
+    const seen = `2 ${this.gpu}`;
+    if (!settings.autoDetected || settings.autoDetectedFor !== seen) settings.autoDetected = detectQuality(this.gpu);
+    settings.autoDetectedFor = seen;
     this.preset = PRESETS[this.resolveQualityName()];
 
     this.renderer = new THREE.WebGLRenderer({
@@ -260,7 +264,7 @@ export class RenderCore {
     const p = this.preset, film = this.film;
     this.film = null;
     // Without the film pass (Low) the picture goes straight to the screen.
-    this.renderer.toneMapping = this.finish?.paint ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    this.renderer.toneMapping = this.finish?.paint ? THREE.NoToneMapping : this.finish?.curve === 'soft' ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
     // (A game that is already running keeps it: without it every shader would have to be made anew, a freeze in the middle of play.)
     const running = !!film && this.filmed === this.scene;
     if (this.finish && this.scene && this.camera && !this.split && (p.name !== 'low' || running)) {
@@ -309,13 +313,22 @@ export class RenderCore {
   pixelHeight = 1;
   private readonly sized = new THREE.Vector2();
 
+  /**
+   * On phones and tablets, draw with up to this many pixels to the point even where the preset allows fewer
+   * (null: as the preset says). For a game whose picture is small and cheap enough; dynamic resolution still
+   * lowers it when frames are slow. Call `resize()` after changing it.
+   */
+  phoneSharpness: number | null = null;
+
   resize() {
     const w = Math.max(1, innerWidth);
     const h = Math.max(1, innerHeight);
     // The film pass draws into an image of its own, so dynamic resolution can
     // change just that: the canvas keeps its size, which is far quicker and
     // sharper. Only for looks that ask for it (`steady`).
-    const inner = !!this.film?.look.steady, full = Math.min(devicePixelRatio || 1, this.preset.maxPixelRatio);
+    // A phone's screen has two or three pixels to the point: a picture drawn at one looks soft beside the sharp buttons over it.
+    const most = this.phoneSharpness && isMobile() ? Math.max(this.preset.maxPixelRatio, this.phoneSharpness) : this.preset.maxPixelRatio;
+    const inner = !!this.film?.look.steady, full = Math.min(devicePixelRatio || 1, most);
     const dpr = inner ? full : full * this.scale;
     if (this.renderer.getPixelRatio() !== dpr || this.sized.x !== w || this.sized.y !== h) {
       this.sized.set(w, h);
@@ -382,7 +395,7 @@ export class RenderCore {
   async warm(scene: THREE.Scene, camera: THREE.PerspectiveCamera, slice = 10) {
     const r = this.renderer, pause = () => new Promise<void>((ok) => setTimeout(ok, 3));
     await pause();
-    await Promise.all([this.film?.compile(r), this.compile(scene, camera)]);
+    await Promise.all([this.film?.compile(r, !!scene.getObjectByName(LENS_SHEET)), this.compile(scene, camera)]);
     // Effects at rest have nothing to draw: one of each will do.
     const all: THREE.Object3D[] = [], lights: THREE.Light[] = [];
     scene.updateMatrixWorld();

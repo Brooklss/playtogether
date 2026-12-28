@@ -114,7 +114,7 @@ export function buildHelds(S: PoseSpec, d: Dims): Helds {
   const draped = mk({ spX: 0.55, chX: 0.35, hdX: 0.4, ...legs(0.75, 0.6, 0.6, 0.9), aLx: 1.9, aLz: 0.3, eL: 0.4, aRx: 1.8, aRz: 0.35, eR: 0.5 });
   const flung = mk({ spX: -0.2, chX: -0.1, hdX: -0.3, ...legs(0.7, 0.8, 0.2, 0.5), aLx: 1.6, aLz: 0.9, eL: 0.4, aRx: 1.4, aRz: 1.0, eR: 0.4 });
   const stiff = mk({ spX: 0.06, chX: 0.0, hdX: 0.3, ...legs(0.2, 0.5, -0.15, 0.6), aLx: 0.7, aLz: 1.0, eL: 0.5, aRx: 0.6, aRz: 1.1, eR: 0.5 });
-  const bowed = mk({ spX: 0.55, chX: 0.3, hdX: 0.35, pelX: 0.15, ...legs(0.75, 0.95, 0.45, 0.85), fL: 0.05, fR: 0.15, aLx: 0.95, aLz: 0.45, eL: 0.9, aRx: 0.8, aRz: 0.5, eR: 0.9 });
+  const bowed = mk({ spX: 0.42, chX: 0.2, hdX: 0.3, pelX: 0.1, ...legs(0.75, 0.95, 0.45, 0.85), fL: 0.05, fR: 0.15, aLx: 0.95, aLz: 0.45, eL: 0.9, aRx: 0.8, aRz: 0.5, eR: 0.9 });
   const towed = mk({ spX: -0.12, chX: -0.1, hdX: -0.35, ...legs(0.15, 0.35, -0.3, 0.6), aLx: 2.3, aLz: 0.6, eL: 0.4, aRx: 2.95, aRz: 0.05, eR: 0.05 });
   // yanked off balance by the arm, before it all leaves the floor
   const led = mk({ spX: 0.3, chX: 0.1, hdX: 0.1, ...legs(0.5, 0.5, -0.4, 0.4), fL: 0.1, fR: 0.4, aLx: 0.5, aLz: 1.0, eL: 0.5, aRx: 1.85, aRz: 0.1, eR: 0.08 });
@@ -125,7 +125,7 @@ export function buildHelds(S: PoseSpec, d: Dims): Helds {
     toss: { on: [k(0, stand, 0, caught), k(0.24, stand, 0.35, caught), k(0.56, 1.38, 1.75, draped), k(1, 1.25, 3.5, flung)] },
     suplex: { on: [k(0, stand, 0, caught), k(0.24, stand + 0.05, 0.05, caught), k(0.6, 1.72, 1.15, stiff), k(0.85, 1.25, 2.3, stiff), k(1, 0.66, 2.95, stiff)] },
     shoulder: { on: [k(0, stand, 0, caught), k(0.22, stand, 0.4, caught), k(0.42, 1.72, 1.6, draped), k(0.8, 1.7, 1.6, draped), k(1, 1.35, 3.0, flung)] },
-    knees: { on: [k(0, stand, 0.05, caught), k(0.15, stand - 0.04, 0.12, bowed), k(0.92, stand - 0.04, 0.12, bowed), k(1, stand, -0.35, flung)] },
+    knees: { on: [k(0, stand, 0.05, caught), k(0.15, stand - 0.05, 0.3, bowed), k(0.92, stand - 0.05, 0.26, bowed), k(1, stand, -0.35, flung)] },
     spin: { on: [k(0, stand, 0, caught), k(0.22, stand - 0.04, 0.2, led), k(0.55, 1.12, 1.15, towed), k(1, 1.3, 1.3, towed)] },
   };
 }
@@ -138,20 +138,31 @@ export function holdPose(out: Pose, h: Hold, p: number, after: number, stance: P
     for (let i = 0; i < POSE_N; i++) out[i] = x[i] + (y[i] - x[i]) * u;
     return;
   }
-  const K = h.by; let n = 1;
-  while (n < K.length - 1 && p > K[n].p) n++;
-  const A = K[n - 1], B = K[n], v = clamp01((p - A.p) / (B.p - A.p)), last = n === K.length - 1, u = last ? v * v : ease(v);
-  for (let i = 0; i < POSE_N; i++) out[i] = A.pose[i] + (B.pose[i] - A.pose[i]) * u;
+  const K = h.by, n = reach(K, p);
+  for (let i = 0; i < POSE_N; i++) out[i] = along(K[n - 2]?.p, K[n - 2]?.pose[i] ?? 0, K[n - 1].p, K[n - 1].pose[i], K[n].p, K[n].pose[i], K[n + 1]?.p, K[n + 1]?.pose[i] ?? 0, p);
+}
+
+/** Index of the key that ends the stretch `p` is in. */
+function reach(K: readonly { p: number }[], p: number) { let n = 1; while (n < K.length - 1 && p > K[n].p) n++; return n; }
+/**
+ * One value on its way through the keys, between the second and the third of
+ * the four given: it does not stop at a key it only passes through, turns back
+ * softly at one where it turns back, and goes into the last at full speed.
+ */
+function along(p0: number | undefined, a0: number, p1: number, a1: number, p2: number, a2: number, p3: number | undefined, a3: number, p: number) {
+  const h = p2 - p1, u = clamp01((p - p1) / h), s = (a2 - a1) / h, u2 = u * u, u3 = u2 * u;
+  let m1 = 0, m2 = s * 1.7;
+  if (p0 !== undefined) { const b = (a1 - a0) / (p1 - p0); m1 = b * s > 0 ? (2 * b * s) / (b + s) : 0; }
+  if (p3 !== undefined) { const b = (a3 - a2) / (p3 - p2); m2 = b * s > 0 ? (2 * b * s) / (b + s) : 0; }
+  return a1 * (2 * u3 - 3 * u2 + 1) + m1 * h * (u3 - 2 * u2 + u) + a2 * (3 * u2 - 2 * u3) + m2 * h * (u3 - u2);
 }
 
 /** Hand-off between the held body's pose and where the model should draw it. */
 export const heldAt = { h: 0, tip: 0 };
 export function heldPose(out: Pose, h: Held, p: number) {
-  const K = h.on; let n = 1;
-  while (n < K.length - 1 && p > K[n].p) n++;
-  const A = K[n - 1], B = K[n], v = clamp01((p - A.p) / (B.p - A.p)), last = n === K.length - 1, u = last ? v * v : ease(v);
-  for (let i = 0; i < POSE_N; i++) out[i] = A.pose[i] + (B.pose[i] - A.pose[i]) * u;
-  heldAt.h = A.h + (B.h - A.h) * u; heldAt.tip = A.tip + (B.tip - A.tip) * u;
+  const K = h.on, n = reach(K, p), z = K[n - 2], A = K[n - 1], B = K[n], y = K[n + 1];
+  for (let i = 0; i < POSE_N; i++) out[i] = along(z?.p, z?.pose[i] ?? 0, A.p, A.pose[i], B.p, B.pose[i], y?.p, y?.pose[i] ?? 0, p);
+  heldAt.h = along(z?.p, z?.h ?? 0, A.p, A.h, B.p, B.h, y?.p, y?.h ?? 0, p); heldAt.tip = along(z?.p, z?.tip ?? 0, A.p, A.tip, B.p, B.tip, y?.p, y?.tip ?? 0, p);
   out[P.tumble] = heldAt.tip;
 }
 

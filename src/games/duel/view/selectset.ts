@@ -1,8 +1,9 @@
 /**
  * The set behind the fighter select and the versus introduction: every hero of
- * the roster in a line-up on a dark polished floor, in front of a wall of light
- * tubes. The chosen ones step forward into a follow spot; for the versus shots
- * the two of them are stood face to face.
+ * the roster in a line-up on the polished concrete of the tunnel under Crown
+ * Hall, in front of its painted wall and the lamps along it. The chosen ones
+ * step forward into a follow spot; for the versus shots the two of them are
+ * stood face to face.
  *
  * Made for modest graphics chips:
  *  - heroes are built once, one per frame (`addHero`), and stay for the session;
@@ -14,10 +15,11 @@
  */
 import * as THREE from 'three';
 import type { RenderCore } from '../../../platform/render/renderCore';
-import { FIGHTERS, type FighterId } from '../config/fighters';
+import { ROSTER as FIGHTERS, moveKey, type FighterId, type MoveKey } from '../config/fighters';
 import { MOVES } from '../sim/moves';
 import type { FighterState, MoveDef, MoveSlot } from '../sim/types';
 import { Bin } from './bin';
+import { MEAN, floorPair, placeLight } from './realkit';
 import { FighterModel, makeRim, outfitColours, type Colours, type Rim } from './fighters';
 
 const FOV = 27, TAN = Math.tan((FOV / 2) * Math.PI / 180);
@@ -33,7 +35,7 @@ const GREY = new THREE.Color('#7f93ad');
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 const ease = (t: number) => { const u = clamp(t, 0, 1); return u * u * (3 - 2 * u); };
-const moveOf = (id: FighterId, slot: MoveSlot) => (MOVES as Record<string, Record<string, MoveDef> | undefined>)[id]?.[slot];
+const moveOf = (id: MoveKey, slot: MoveSlot) => (MOVES as Record<string, Record<string, MoveDef> | undefined>)[id]?.[slot];
 
 type Act = { state: 'taunt' | 'win'; ticks: number } | { state: 'attack'; slot: MoveSlot; chain: boolean };
 
@@ -73,6 +75,7 @@ class Mirror {
       if (skinned) {
         // Bones already hold world positions, so the mirror is all that is left to apply.
         const k = new THREE.SkinnedMesh(s.geometry, s.material);
+        k.boundingSphere = s.boundingSphere?.clone() ?? null;
         k.bind(s.skeleton, s.bindMatrix);
         k.bindMode = THREE.DetachedBindMode;
         k.updateMatrixWorld = function () { this.bindMatrixInverse.identity(); };
@@ -121,7 +124,7 @@ class Hero {
 
   constructor(core: RenderCore, readonly fighter: number, outfit: number, colour: string, alt: boolean, facing: 1 | -1) {
     this.rim = makeRim();
-    this.rim.color.value.set('#93b4e6'); this.rim.strength.value = 0.35;
+    this.rim.color.value.set('#dfe8f6'); this.rim.strength.value = 0.04;
     this.model = new FighterModel(core, fighter, outfit, colour, alt, this.rim, false);
     this.id = this.model.id;
     this.outfit = outfit; this.colour = colour;
@@ -187,7 +190,7 @@ class Hero {
       if (!a) return;
       this.ticks = 0; fs.stateTicks = 0;
       if (a.state === 'attack') {
-        this.def = moveOf(this.id, a.slot);
+        this.def = moveOf(moveKey(this.model.info), a.slot);
         if (!this.def) { this.acts.shift(); return; }
         fs.state = 'attack'; fs.move = a.slot;
       } else fs.state = a.state as FighterState['state'];
@@ -200,7 +203,7 @@ class Hero {
     if (!def) { this.acts.shift(); this.calm(); return; }
     const next = this.acts[1];
     if (a.chain && next?.state === 'attack' && this.ticks >= (def.hitTicks?.[def.hitTicks.length - 1] ?? def.startup) + 5) {
-      this.acts.shift(); this.ticks = 0; fs.stateTicks = 0; fs.move = next.slot; this.def = moveOf(this.id, next.slot);
+      this.acts.shift(); this.ticks = 0; fs.stateTicks = 0; fs.move = next.slot; this.def = moveOf(moveKey(this.model.info), next.slot);
     } else if (this.ticks > def.startup + def.active + def.recovery + 6) { this.acts.shift(); this.calm(); }
   }
 
@@ -231,30 +234,34 @@ export class SelectSet {
   private seats: (Spot | null)[] = [null, null];
   private time = 0; private turn = 0;
   private shot: Shot = 'line'; private shotT = 0; private apart = 0.56;
+  /** The seat that moved last: the one to follow when both do not fit in the picture (a phone held upright). */
+  private eye = 0;
   private cam = { x: 0, dist: 9, y: 1.05, fresh: true };
   /** Share of the picture covered by graphics: from the bottom, and from the top. */
   cover = { bottom: 0.3, top: 0.08 };
   /** Lights down while cards are over the picture (0…1). */
   dim = 0; private dimNow = 0;
-  readonly finish = { saturation: 1.06, contrast: 1.07, warmth: 0.02, vignette: 0.5, grain: 0.012, motionBlur: 0, bloom: 0.55, steady: true };
+  readonly finish = { saturation: 1.12, contrast: 1.32, warmth: 0.02, vignette: 0.5, grain: 0.03, motionBlur: 0, bloom: 0.16, steady: true, curve: 'soft' as const, smallGlow: true };
   private v = new THREE.Vector3(); private m4 = new THREE.Matrix4(); private c = new THREE.Color();
 
   constructor(private core: RenderCore) {
     const { scene } = this;
     scene.background = new THREE.Color('#05070b');
-    const env = core.skyEnvironment('#161c2a', '#46506a', '#08090c', ['#ffffff', '#9fc2ff']);
+    // Light captured in a real studio, as in the hall itself.
+    const env = placeLight(core, 'studio_small_08', { turn: 0.3, sat: 0.4, sky: '#fff6ea', ground: '#14120f', contrast: 1.5, max: 30 }).env;
     scene.environment = env;
-    if (env) scene.environmentIntensity = 0.32;
+    if (env) scene.environmentIntensity = 0.2;
     const boost = env ? 1 : 1.3;
-    this.hemi = new THREE.HemisphereLight(0x9db2d8, 0x1d1712, 0.55 * boost);
+    this.hemi = new THREE.HemisphereLight(0xd6e4ff, 0x48234e, 0.16 * boost);
     // From the front, soft: enough to know everybody by. The spots do the rest.
-    this.key = new THREE.DirectionalLight(0xdfe8ff, 0.62 * boost); this.key.position.set(2, 5, 8);
-    this.back = new THREE.DirectionalLight(0x9fc0ff, 1.9 * boost); this.back.position.set(-3, 5, -7);
+    this.key = new THREE.DirectionalLight(0xfff0dc, 1.15 * boost); this.key.position.set(-5, 6, 6);
+    this.back = new THREE.DirectionalLight(0x75caff, 3.0 * boost); this.back.position.set(-3, 5, -7);
     scene.add(this.hemi, this.key, this.back);
     this.spots = [this.lamp(-1), this.lamp(1)];
 
+    const tiles = (n: Parameters<typeof floorPair>[0]) => { const t = floorPair(n); return { uMapA: { value: t.a }, uMapB: { value: t.b } }; };
     this.wall = this.bin.add(new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 }, uA: { value: new THREE.Vector4(0, 0, 0, 0) }, uB: { value: new THREE.Vector4(0, 0, 0, 0) }, uCa: { value: new THREE.Color() }, uCb: { value: new THREE.Color() }, uDim: { value: 1 }, uWide: { value: 1.25 } },
+      uniforms: { uTime: { value: 0 }, uA: { value: new THREE.Vector4(0, 0, 0, 0) }, uB: { value: new THREE.Vector4(0, 0, 0, 0) }, uCa: { value: new THREE.Color() }, uCb: { value: new THREE.Color() }, uDim: { value: 1 }, uWide: { value: 1.25 }, ...tiles('painted_concrete') },
       vertexShader: 'varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: WALL,
     }));
@@ -262,7 +269,7 @@ export class SelectSet {
     wall.position.z = WALL_Z;
     this.floor = this.bin.add(new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
-      uniforms: { uA: { value: new THREE.Vector4() }, uB: { value: new THREE.Vector4() }, uCa: { value: new THREE.Color() }, uCb: { value: new THREE.Color() }, uDim: { value: 1 } },
+      uniforms: { uA: { value: new THREE.Vector4() }, uB: { value: new THREE.Vector4() }, uCa: { value: new THREE.Color() }, uCb: { value: new THREE.Color() }, uDim: { value: 1 }, ...tiles('concrete_floor_worn_001') },
       vertexShader: 'varying vec3 vW; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
       fragmentShader: FLOOR,
     }));
@@ -354,6 +361,7 @@ export class SelectSet {
     const h = this.heroes[s.fighter];
     if (!h) return;
     const fresh = !was || was.fighter !== s.fighter;
+    if (fresh) this.eye = seat;
     if (h.dress(s.outfit, s.colour) && !fresh) h.model.flare(0.6);
     if (fresh && h.want === 0) { h.want = 1; if (!quiet) h.play({ state: 'taunt', ticks: TAUNT_TICKS }); }
     if (s.locked && (fresh || !was?.locked) && !quiet) {
@@ -418,7 +426,7 @@ export class SelectSet {
     const p = this.pair;
     if (!p || s === 'line') return;
     // Long weapons need more room between the two, or they end up in the other one's face.
-    const long = p.some((h) => h.model.info.costume.weapon === 'spear' || h.model.info.costume.weapon === 'vane');
+    const long = p.some((h) => h.model.info.costume.weapon === 'spear' || h.model.info.costume.weapon === 'hammer');
     this.apart = long ? 0.78 : 0.56;
     const x = s === 'both' ? this.apart : 1.5;
     p.forEach((h, i) => { h.pivot.position.set(i ? x : -x, 0, 0); h.model.snap(); });
@@ -456,8 +464,8 @@ export class SelectSet {
       const lit = on ? 1 : 0;
       h.lit += (lit - h.lit) * Math.min(1, dt * 7);
       const s = on && line ? this.seats[seat] : null;
-      h.rim.strength.value = (line ? 0.3 + 0.35 * h.lit : 0.95) * (1 - 0.6 * this.dimNow);
-      this.c.set(s ? s.light : '#93b4e6').lerp(GREY, s ? 0.4 : 0);
+      h.rim.strength.value = (0.09 + h.lit * 0.32) * (1 - 0.6 * this.dimNow);
+      this.c.copy(h.model.colours.glow).lerp(GREY, s ? 0.08 : 0.5);
       if (!line) this.c.copy(h.model.colours.glow).lerp(GREY, 0.3);
       h.rim.color.value.lerp(this.c, Math.min(1, dt * 7));
       h.mirror.sync(rich || h.lit > 0.05);
@@ -470,10 +478,10 @@ export class SelectSet {
   private lights(dt: number, line: boolean) {
     const k = 1 - 0.72 * this.dimNow, fast = Math.min(1, dt * 9);
     this.wall.uniforms.uTime.value = this.time;
-    this.wall.uniforms.uWide.value = line ? 1.25 : this.shot === 'both' ? 2.2 : 4.5;
+    this.wall.uniforms.uWide.value = line ? 1.03 : this.shot === 'both' ? 2.2 : 4.5;
     this.wall.uniforms.uDim.value = this.floor.uniforms.uDim.value = k;
     this.scene.environmentIntensity = (line ? 0.32 : 0.42) * k;
-    this.hemi.intensity = (line ? 0.55 : 0.5) * k; this.key.intensity = (line ? 0.62 : 1.5) * k; this.back.intensity = (line ? 1.9 : 2.6) * k;
+    this.hemi.intensity = (line ? 0.89 : 0.74) * k; this.key.intensity = (line ? 1.44 : 1.7) * k; this.back.intensity = (line ? 2.95 : 3.2) * k;
     this.spots.forEach((l, i) => {
       const s = this.seats[i], twin = i === 1 && line && this.seats[0]?.fighter === s?.fighter;
       const h = this.pair ? this.pair[i] : s ? this.heroes[s.fighter] : null, on = !!h && !twin;
@@ -488,7 +496,7 @@ export class SelectSet {
       const cone = this.cones[i], amt = l.intensity / 118;
       const mat = cone.material as THREE.ShaderMaterial;
       cone.visible = amt > 0.02 && line;
-      (mat.uniforms.uC.value as THREE.Color).set('#cfe0ff').multiplyScalar(0.05 * amt);
+      (mat.uniforms.uC.value as THREE.Color).set('#ffeeda').multiplyScalar(0.028 * amt);
       const len = 6.6; cone.position.copy(l.position);
       this.v.copy(l.target.position); this.v.y = 0; cone.quaternion.setFromUnitVectors(DOWN, this.v.sub(l.position).normalize()); cone.scale.set(1.05, len * 1.06, 1.05);
       const u = i ? 'uB' : 'uA', cu = i ? 'uCb' : 'uCa';
@@ -527,13 +535,17 @@ export class SelectSet {
       for (const s of this.seats) { const h = s && this.heroes[s.fighter]; if (h) { sum += h.hx; c++; } }
       const spread = this.seats[0] && this.seats[1] ? Math.abs((this.heroes[this.seats[0].fighter]?.hx ?? 0) - (this.heroes[this.seats[1].fighter]?.hx ?? 0)) : 0;
       const mid = c ? sum / c : 0, room = Math.max(0, all / 2 - (view * aspect) / 2);
-      const tx = fits || spread > view * aspect * 0.5 ? mid * (spread ? 0.6 : 0.16) : clamp(mid, -room - 0.35, room + 0.35);
+      const apart = spread > 0 && (spread + 1.3) / aspect > view * 1.6, near = this.seats[this.eye];
+      // A solo pick has a portrait button for every fighter, so the camera can
+      // follow that fighter while the rest of the line stays in the background.
+      const solo = c === 1;
+      const tx = solo ? mid : apart && near ? this.heroes[near.fighter]?.hx ?? mid : fits || spread > view * aspect * 0.5 ? mid * (spread ? 0.6 : 0.16) : clamp(mid, -room - 0.35, room + 0.35);
       // Two of them far apart, both a step closer to the camera: far enough back for both to be in the picture.
-      const td = Math.max(dist, spread ? Math.min((spread + 1.9) / aspect, view * 1.6) / 2 / TAN + STEP : 0);
-      const k = this.cam.fresh ? 1 : 1 - Math.exp(-dt * 4.5);
+      const td = solo ? Math.max(2.38 / free, 1.65 / aspect) / 2 / TAN + STEP - 0.35 : Math.max(dist, spread && !apart ? Math.min((spread + 1.9) / aspect, view * 1.6) / 2 / TAN + STEP : 0);
+      const k = this.cam.fresh || calm ? 1 : 1 - Math.exp(-dt * (solo ? 7 : 4.5));
       this.cam.x += (tx - this.cam.x) * k; this.cam.dist += (td - this.cam.dist) * k; this.cam.fresh = false;
       const sway = calm ? 0 : Math.sin(this.time * 0.23) * 0.12;
-      cam.position.set(this.cam.x * 1.25 + sway, 1.42, this.cam.dist + 0.35);
+      cam.position.set(this.cam.x * (solo ? 1.04 : 1.25) + sway, 1.42, this.cam.dist + 0.35);
       cam.lookAt(this.cam.x, 1.02, 0);
       shift = this.cover.bottom - this.cover.top;
     } else {
@@ -572,59 +584,55 @@ export class SelectSet {
 
 const DOWN = new THREE.Vector3(0, -1, 0), WHITE = new THREE.Color('#ffffff');
 
-/** Light tubes from floor to ceiling. Below the floor the same picture again, upside down: what the floor mirrors. */
+/** The tunnel's wall: concrete painted to shoulder height, a steel dado rail, conduit, a lamp in a cage over every bay. Below the floor the same again, upside down: what the floor mirrors. */
 const WALL = /* glsl */ `
-varying vec2 vP; uniform float uTime, uDim, uWide; uniform vec4 uA, uB; uniform vec3 uCa, uCb;
-float hash(float n) { return fract(sin(n * 91.7) * 43758.5); }
+varying vec2 vP; uniform sampler2D uMapA, uMapB; uniform float uTime, uDim, uWide; uniform vec4 uA, uB; uniform vec3 uCa, uCb;
 void main() {
-  float y = abs(vP.y), x = vP.x;
-  // Bays of tubes with a dark pillar between them.
-  float bay = 2.35, bx = mod(x + bay * 0.5, bay) - bay * 0.5, id = floor((x + bay * 0.5) / bay);
-  float pillar = smoothstep(0.86, 0.9, abs(bx));
-  float t = bx / 0.29, i = floor(t + 0.5), f = abs(t - i) * 0.29, px = fwidth(x);
-  float tube = (1.0 - smoothstep(0.012, 0.02 + px, f)), halo = exp(-f * 15.0) * 0.3;
-  float lo = 0.42 + 0.35 * hash(i + id * 7.0), hi = 3.1 + 0.9 * hash(i * 3.1 + id);
-  float len = smoothstep(lo, lo + 0.03, y) * (1.0 - smoothstep(hi, hi + 0.03, y));
-  float level = 0.05 + 0.035 * sin(uTime * 0.7 + id * 1.3 + i * 0.5);
-  vec3 c = vec3(0.45, 0.62, 1.0) * level;
-  // The bays behind whoever is in the light come up in that hero's colour.
-  float a = uA.z * exp(-pow((x - uA.x * 1.35) / uWide, 2.0)), b = uB.z * exp(-pow((x - uB.x * 1.35) / uWide, 2.0));
-  c += uCa * a * 1.15 + uCb * b * 1.15;
-  vec3 col = c * (tube * 1.5 + halo) * len * (1.0 - pillar);
-  // Panels between the tubes, and haze near the floor.
-  float seam = smoothstep(0.0, 0.012 + px, abs(mod(y, 1.15) - 0.575));
-  col += vec3(0.010, 0.013, 0.020) * (0.55 + 0.45 * seam) * (1.0 - 0.6 * pillar) * (1.2 - 0.16 * y);
-  col += (vec3(0.012, 0.018, 0.032) + (uCa * a + uCb * b) * 0.05) * exp(-y * 0.75);
-  col *= uDim * (1.0 - smoothstep(5.0, 11.0, abs(x)) * 0.7);
+  float y = abs(vP.y), x = vP.x, px = fwidth(x);
+  vec2 uv = vec2(x, y) / 2.8; vec4 A = texture2D(uMapA, uv), Q = texture2D(uMapB, uv); vec3 tex = A.rgb * ${(1 / MEAN).toFixed(3)};
+  // Indigo stage paint with cobalt stripes up to the rail.
+  float low = smoothstep(1.52, 1.50, y); vec3 a = tex * mix(vec3(0.08, 0.11, 0.32), vec3(0.04, 0.18, 0.52), low);
+  float rail = smoothstep(0.045, 0.04, abs(y - 1.54)), pipe = smoothstep(0.035, 0.03, abs(y - 2.72)) + smoothstep(0.022, 0.018, abs(y - 2.60));
+  float bay = 3.2, bx = mod(x + bay * 0.5, bay) - bay * 0.5, id = floor((x + bay * 0.5) / bay), joint = smoothstep(0.012 + px, 0.004, abs(abs(bx) - bay * 0.5));
+  a = mix(a, vec3(0.22, 0.225, 0.23), rail); a = mix(a, vec3(0.16) * (1.3 - 14.0 * abs(fract((y - 2.6) / 0.12) - 0.5) * 0.06), min(1.0, pipe)); a *= 1.0 - 0.75 * joint;
+  a *= 1.0 - 0.45 * smoothstep(0.0, 0.05, 1.54 - y) * smoothstep(0.16, 0.05, 1.54 - y) * (1.0 - rail);
+  // Cool, steady overhead lighting.
+  float on = 1.0;
+  vec2 d = vec2(bx, y - 3.05); float r2 = dot(d, d); float n = (Q.x + Q.y - 1.0) * 1.2;
+  float lit = on * (0.16 + 0.84 * smoothstep(0.35, -0.6, d.y)) * 0.62 / (0.22 + r2) * (1.0 + n);
+  vec3 col = a * (vec3(0.58, 0.8, 1.15) * lit + vec3(0.24));
+  col += vec3(1.0, 0.88, 0.7) * on * (4.0 * smoothstep(0.065, 0.05, length(d * vec2(0.55, 1.0))) + 0.05 * exp(-r2 * 5.0));
+  col = mix(col, vec3(0.01), smoothstep(0.012, 0.006, abs(length(d * vec2(0.55, 1.0)) - 0.085)));
+  // Whoever is in the light throws a little of their colour on the wall behind them.
+  float p = uA.z * exp(-pow((x - uA.x * 1.35) / uWide, 2.0)), b = uB.z * exp(-pow((x - uB.x * 1.35) / uWide, 2.0)), up = exp(-pow((y - 1.0) * 0.55, 2.0));
+  vec3 aura = (uCa * p + uCb * b) * up;
+  float stripe = smoothstep(0.28, 0.31, fract(0.48*x - 0.21*y));
+  float dots = 1.0 - smoothstep(0.19, 0.27, length(fract(vP*14.0) - 0.5));
+  col += (a + vec3(0.32)) * aura * (0.75 + stripe * 0.25);
+  col += vec3(0.016,0.025,0.09) * stripe;
+  col *= 1.0 - dots * 0.16 * (1.0 - smoothstep(0.01,0.026,px));
+  col *= A.a * uDim * (1.0 - smoothstep(5.0, 11.0, abs(x)) * 0.75) * smoothstep(0.0, 0.25, y + 0.12);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
 
-/** Large dark tiles, polished: their alpha decides how much of what is underneath (the mirror image) shows. */
+/** Ground and polished concrete: its alpha decides how much of what is underneath (the mirror image) shows. */
 const FLOOR = /* glsl */ `
-varying vec3 vW; uniform vec4 uA, uB; uniform vec3 uCa, uCb; uniform float uDim;
-float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5); }
-float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
-float pool(vec4 s) { vec2 d = (vW.xz - s.xy) / vec2(1.0, 1.25); float r = length(d); return s.z * (1.0 - smoothstep(0.72, 1.12, r)) * (1.0 - 0.35 * r); }
+varying vec3 vW; uniform sampler2D uMapA, uMapB; uniform vec4 uA, uB; uniform vec3 uCa, uCb; uniform float uDim;
+float pool(vec4 s) { vec2 d = (vW.xz - s.xy) / vec2(1.0, 1.25); float r = length(d); return s.z * (1.0 - smoothstep(0.62, 1.2, r)) * (1.0 - 0.3 * r); }
 void main() {
-  vec3 e = normalize(cameraPosition - vW);
-  float fres = pow(1.0 - clamp(e.y, 0.0, 1.0), 3.0), px = length(fwidth(vW.xz));
-  vec2 cell = vec2(1.6, 1.6), g = abs(fract(vW.xz / cell + 0.5) - 0.5) * cell;
-  float joint = 1.0 - smoothstep(0.006, 0.006 + px, min(g.x, g.y));
-  float stone = 0.75 + 0.5 * noise(vW.xz * 2.3) * noise(vW.xz * 9.0), tile = 0.85 + 0.3 * hash(floor(vW.xz / cell + 0.5));
-  float smear = noise(vec2(vW.x * 3.0, vW.z * 14.0));
-  vec3 base = vec3(0.020, 0.023, 0.030) * stone * tile;
-  float a = pool(uA), b = pool(uB);
-  vec3 light = vec3(0.95, 0.92, 0.86) * (a + b) + uCa * a * 0.35 + uCb * b * 0.35;
-  vec3 col = base * (1.0 + light * 9.0) + light * 0.035;
-  // The brass line the heroes stand behind.
-  float line = 1.0 - smoothstep(0.018, 0.018 + px, abs(vW.z - 0.62));
-  col = mix(col, vec3(0.20, 0.14, 0.05) * (0.5 + 2.6 * (a + b)), line * 0.8);
-  col *= 1.0 - joint * 0.7;
-  col *= uDim;
-  float mirror = (0.08 + 0.42 * fres) * (0.72 + 0.28 * smear) * (1.0 - joint);
-  gl_FragColor = vec4(col, 1.0 - clamp(mirror, 0.0, 0.7));
+  vec3 e = normalize(cameraPosition - vW); vec2 uv = vec2(vW.x, -vW.z) / 2.6; vec4 A = texture2D(uMapA, uv), Q = texture2D(uMapB, uv);
+  float fres = pow(1.0 - clamp(e.y, 0.0, 1.0), 4.0), px = length(fwidth(vW.xz)), stain = texture2D(uMapA, uv * 0.23 + 0.3).g * ${(1 / MEAN).toFixed(3)};
+  vec2 cell = vec2(3.2, 3.2), g = abs(fract(vW.xz / cell) - 0.5) * cell; float joint = 1.0 - smoothstep(0.006, 0.006 + px, min(g.x, g.y));
+  vec3 base = A.rgb * ${(1 / MEAN).toFixed(3)} * vec3(0.115, 0.112, 0.106) * (0.55 + 0.45 * stain * stain);
+  float a = pool(uA), b = pool(uB), wall = exp(-abs(vW.z + 5.2) * 0.55);
+  vec3 col = base * (vec3(0.13, 0.17, 0.37) + vec3(1.0, 0.86, 0.66) * wall * 0.5 + vec3(1.0, 0.95, 0.86) * (a + b) * 1.25 + (uCa * a + uCb * b) * 0.55);
+  // A worn yellow line, the one they are told to stand behind.
+  float line = 1.0 - smoothstep(0.045, 0.045 + px, abs(vW.z - 0.62)); col = mix(col, col * vec3(3.4, 2.3, 0.7) + 0.002, line * 0.75 * smoothstep(0.22, 0.32, A.g));
+  col *= (1.0 - joint * 0.75) * A.a * uDim;
+  float rough = Q.z * (0.8 + 0.4 * stain), mirror = (0.03 + 0.5 * fres) * smoothstep(0.95, 0.35, rough) * (1.0 - joint);
+  gl_FragColor = vec4(col, 1.0 - clamp(mirror, 0.0, 0.6));
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
