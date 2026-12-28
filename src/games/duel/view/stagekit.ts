@@ -513,7 +513,14 @@ export function floor(core: RenderCore, bin: Bin, u: StageUniforms, f: FloorLook
         a *= 1.0 - 0.5 * wet; rough = mix(rough, 0.07, pud) * (1.0 - 0.45 * uG.x);
         vec3 V = normalize(cameraPosition - vP);
         // Water lies flat over the stones; a little wind moves it.
-        vec2 bump = (Q.xy * 2.0 - 1.0) * (1.0 - 0.94 * pud) * (1.0 - 0.5 * uG.x); vec3 N = normalize(vec3(bump.x, 1.0, -bump.y)), R = reflect(-V, N); R.y = abs(R.y);
+        // The grain of the real surface, twice: as photographed, and again finer, the way stone looks from standing height.
+        // It is what breaks a lamp's image in the wet into a long ragged streak; a smooth floor mirrors it like glass.
+        vec2 grain = Q.xy * 2.0 - 1.0;
+        #ifndef LOW
+        vec4 fine = texture2D(uMapB, uv * 3.3 + 0.37); grain = grain * 1.5 + (fine.xy * 2.0 - 1.0) * 0.8; rough = clamp(rough * (0.82 + 0.36 * fine.z), 0.05, 1.0);
+        a *= 0.86 + 0.28 * texture2D(uMapA, uv * 3.3 + 0.37).g / max(0.08, dot(A.rgb, vec3(0.3333)) + 0.25);
+        #endif
+        vec2 bump = grain * (1.0 - 0.94 * pud) * (1.0 - 0.35 * uG.x); vec3 N = normalize(vec3(bump.x, 1.0, -bump.y)), R = reflect(-V, N); R.y = abs(R.y);
         vec2 bq = (vP.xz - uBeam.xy) / uBeam.z; float beam = uBeam.w * smoothstep(1.0, 0.6, length(bq));
         // The heroes stand in the main light: their shadow, sharp at the feet and soft farther off.
         float key = 1.0, near = 1.0 - 0.88 * touch.r;

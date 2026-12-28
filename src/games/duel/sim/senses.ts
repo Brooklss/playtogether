@@ -9,8 +9,8 @@
  * ordinary rules (a walk goes on, a jump comes down, a strike runs its course).
  * What the rival has decided since then is not in it.
  */
-import { ROSTER as FIGHTERS, type FighterId } from '../config/fighters';
-import { MOVE_DATA, moveLength } from './moves';
+import { ROSTER as FIGHTERS, moveKey, type MoveKey } from '../config/fighters';
+import { MOVE_DATA, missed } from './moves';
 import { STAGE_HALF, type DuelState, type FighterState, type FighterStateName, type MoveSlot, type ProjectileKind, type StageProp } from './types';
 
 /** Longest delay there can be, and the length of the memory. */
@@ -32,6 +32,8 @@ export interface Picture {
   recharge0: number; recharge1: number;
   /** Itself, for reading what its own strike did: the strike, how far along it was, the hits it had scored. */
   myMove: MoveSlot | null; myT: number; myCombo: number; myX: number;
+  /** The hazards at the left and the right end: ticks until they are ready again. */
+  end0: number; end1: number;
   shots: SeenShot[];
   props: SeenProp[];
 }
@@ -42,11 +44,12 @@ export const newEyes = (): Eyes => ({ ring: [], first: 0, last: -9, seen: -1 });
 /** Half the width of a body, by build (as in duel.ts), and how fast each falls when launched. */
 const WIDTH: Record<string, number> = { heavy: 0.45, light: 0.32, tall: 0.36, medium: 0.36, machine: 0.48 };
 export const halfWidth = (f: { fighter: number }) => WIDTH[FIGHTERS[f.fighter].build];
-export const idOf = (f: { fighter: number }): FighterId => FIGHTERS[f.fighter].id;
+/** Whose moves they have, and whose habits. */
+export const idOf = (f: { fighter: number }): MoveKey => moveKey(FIGHTERS[f.fighter]);
 
 const blank = (): Picture => ({
   tick: 0, hitstop: 0, timer: 0, x: 0, y: 0, vx: 0, vy: 0, facing: 1, state: 'idle', move: null, t: 0, health: 1, meter: 0, holding: -1, combo: 0, recharge0: 0, recharge1: 0,
-  myMove: null, myT: 0, myCombo: 0, myX: 0, shots: [], props: [],
+  myMove: null, myT: 0, myCombo: 0, myX: 0, end0: 0, end1: 0, shots: [], props: [],
 });
 
 /** Write this moment into `o` (the pictures are used over and over: this runs every tick). */
@@ -56,6 +59,7 @@ function draw(o: Picture, state: DuelState, me: 0 | 1): Picture {
   o.x = r.x; o.y = r.y; o.vx = r.vx; o.vy = r.vy; o.facing = r.facing; o.state = r.state; o.move = r.move; o.t = r.stateTicks;
   o.health = r.health / r.maxHealth; o.meter = r.meter; o.holding = r.holding; o.combo = r.combo; o.recharge0 = r.recharge[0]; o.recharge1 = r.recharge[1];
   o.myMove = f.move; o.myT = f.stateTicks; o.myCombo = f.combo; o.myX = f.x;
+  o.end0 = state.ends[0]; o.end1 = state.ends[1];
   o.shots.length = 0;
   for (const p of state.projectiles) o.shots.push({ owner: p.owner, kind: p.kind, x: p.x, y: p.y, vx: p.vx, vy: p.vy, ticks: p.ticks, size: p.size });
   o.props.length = state.props.length;
@@ -90,12 +94,12 @@ export interface Rival {
 const G = 46;
 const FREE: FighterStateName[] = ['idle', 'walk', 'crouch'];
 
-export function guess(p: Picture, now: number, f: FighterState, rival: FighterId): Rival {
+export function guess(p: Picture, now: number, f: FighterState, rival: MoveKey): Rival {
   const lag = Math.max(0, now - p.tick - p.hitstop), s = lag / 60;
   const r: Rival = { x: p.x, y: p.y, vx: p.vx, vy: p.y > 0 ? p.vy - G * s : 0, state: p.state, move: p.move, t: p.t + lag, lag };
   const air = p.y > 0 || p.state === 'launched' || p.state === 'wallBounce';
   if (p.state === 'attack' && p.move) {
-    const m = MOVE_DATA[rival][p.move], end = moveLength(m);
+    const m = MOVE_DATA[rival][p.move], end = missed(m).end;
     const drive = m.drive;
     if (drive) r.x += p.facing * drive.vx * Math.max(0, Math.min(drive.to, r.t) - Math.max(drive.from, p.t)) / 60;
     else if (m.teleport !== undefined && p.t < m.teleport && r.t >= m.teleport) r.x = f.x + (Math.sign(f.x - p.x) || 1) * 1.1;
@@ -111,6 +115,7 @@ export function guess(p: Picture, now: number, f: FighterState, rival: FighterId
     }
   } else if (FREE.includes(p.state)) r.x += p.vx * s;
   else if (p.state === 'dash' || p.state === 'backdash') r.x += p.vx * Math.min(lag, Math.max(0, 16 - p.t)) / 60 * 0.6;
+  else if (p.state === 'down' && p.t >= 28) { /* still there after the usual time: they were floored for good, and it shows when they stir */ }
   else if (p.state === 'down' && r.t >= 28) { r.state = r.t < 38 ? 'getup' : 'idle'; r.t = r.t < 38 ? r.t - 28 : 0; }
   else if (p.state === 'getup' && r.t >= 10) { r.state = 'idle'; r.t = 0; }
   else if (p.state === 'dodge' && r.t >= 22) { r.state = 'idle'; r.t = 0; }

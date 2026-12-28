@@ -29,6 +29,8 @@ export interface SeatView {
   status: string;
   /** This player has broken the crown with this hero (see ladder.ts). */
   champion?: boolean;
+  /** Outfits that cannot be chosen yet, and how to earn them. */
+  lock?: string;
   /** Keys for this seat, shown under its card (two on one keyboard). */
   keys?: string;
 }
@@ -92,6 +94,7 @@ const CSS = `
 .ds-ctl .go { width:100%; }
 .ds-ctl.locked .go { filter:saturate(.35) brightness(.8); }
 .ds-hint { margin:0; text-align:center; font-size:13px; line-height:1.35; font-weight:600; color:#d3dae3; text-shadow:0 -1px 0 #000; }
+.ds-lock { margin:0; padding:4px 8px 5px; font-size:13px; line-height:1.25; font-weight:600; text-align:center; color:#d3dae3; background:rgba(9,12,28,.82); }
 .ds-arrows { display:none; }
 
 .ds-stages { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; gap:clamp(12px, 2.4vh, 22px); padding:74px var(--pad) max(18px, env(safe-area-inset-bottom)); pointer-events:auto; }
@@ -112,7 +115,7 @@ const CSS = `
 @media (max-height:700px) { .ds-row.two p { display:none; } .ds-row.two b { padding-bottom:4px; } }
 
 @media (max-width:1180px) { .ds-facts dd { font-size:14.5px; line-height:20px; } .ds.duo .ds-facts dt, .ds.duo .ds-facts dd:not(.style) { display:none; } .ds.duo .ds-facts { grid-template-columns:minmax(0,1fr); } }
-@media (max-height:560px) { .ds-facts { padding:5px 14px 6px 18px; } .ds-facts dt { font-size:14px; line-height:18px; } .ds-facts dd { font-size:13px; line-height:18px; -webkit-line-clamp:1; } .ds-ctl { padding:8px; gap:7px; width:236px; } .ds-ctl .go { min-height:46px; font-size:21px; } .ds-hint { display:none; } .ds-row .pic { height:34vh; } .ds-row p { font-size:13px; } .ds-row.two { --n:6 !important; } .ds-row.two .pic { height:30vh; } .ds-row.two b { font-size:17px; } }
+@media (max-height:560px) { .ds-facts { padding:5px 14px 6px 18px; } .ds-facts dt { font-size:14px; line-height:18px; } .ds-facts dd { font-size:13px; line-height:18px; -webkit-line-clamp:1; } .ds-ctl { padding:8px; gap:7px; width:236px; } .ds-ctl .go { min-height:46px; font-size:21px; } .ds-hint { display:none; } .ds-lock { font-size:11.5px; line-height:1.2; padding:3px 6px; } .ds-row .pic { height:34vh; } .ds-row p { font-size:13px; } .ds-row.two { --n:6 !important; } .ds-row.two .pic { height:30vh; } .ds-row.two b { font-size:17px; } }
 @media (orientation:portrait) and (max-width:900px) {
   .ds-foot { flex-direction:column; align-items:stretch; gap:10px; }
   .ds-seat, .ds.duo .ds-seat { flex:none; max-width:none; }
@@ -124,7 +127,7 @@ const CSS = `
   .ds.touch .ds-head, .ds.touch .ds-clock { top:max(62px, calc(env(safe-area-inset-top) + 50px)); }
   .ds-arrows { position:absolute; left:8px; right:8px; bottom:var(--mid, 55%); display:flex; justify-content:space-between; }
   .ds-arrows button { width:52px; height:64px; padding:0; font-size:26px; opacity:.9; }
-  .ds-hint { display:none; }
+  .ds-hint { display:none; } .ds-lock { grid-column:1 / -1; order:3; padding:3px 8px; font-size:12.5px; }
   .ds-facts dd { -webkit-line-clamp:3; }
   .ds-stages { justify-content:flex-end; padding-top:120px; }
   .ds-row, .ds-row.two { grid-template-columns:minmax(0,1fr); gap:9px; } .ds-row.two { gap:7px; } .ds-row.two .pic { min-height:0; height:clamp(66px, 10vh, 120px); } .ds-row.two p { align-self:start; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; padding:0; }
@@ -146,7 +149,7 @@ export class SelectScreen {
   private seats: SeatEls[] = [];
   private clock = h('div', { class: 'ds-clock hidden' }); private clockN = h('b');
   private head = h('b'); private sub = h('span');
-  private chip = h('i', { class: 'ds-chip' }); private outfitName = h('b'); private hint = h('p', { class: 'ds-hint' });
+  private chip = h('i', { class: 'ds-chip' }); private outfitName = h('b'); private hint = h('p', { class: 'ds-hint' }); private lock = h('p', { class: 'ds-lock hidden' });
   private go: HTMLButtonElement; private ctl: HTMLElement; private foot: HTMLElement; private arrows: HTMLElement;
   private stages: HTMLElement | null = null; private cards: HTMLElement[] = [];
   private shown: Record<string, string> = {};
@@ -170,7 +173,7 @@ export class SelectScreen {
     this.go = btn('Confirm', 'Confirm', () => this.on.confirm(), 'big primary go');
     this.ctl = h('div', { class: 'ds-ctl' },
       h('div', { class: 'ds-step' }, btn('‹', 'Previous outfit', () => this.on.outfit(-1)), h('div', { class: 'ds-read' }, this.chip, h('div', {}, h('small', {}, 'Outfit'), this.outfitName)), btn('›', 'Next outfit', () => this.on.outfit(1))),
-      this.go, this.hint);
+      this.lock, this.go, this.hint);
     this.clock.append(this.clockN);
     this.arrows = h('div', { class: 'ds-arrows' }, btn('‹', 'Previous fighter', () => this.on.move(-1)), btn('›', 'Next fighter', () => this.on.move(1)));
     for (let i = 0; i < 2; i++) this.seats.push(this.seat(i));
@@ -250,6 +253,7 @@ export class SelectScreen {
         this.outfitName.textContent = OUTFITS[v.outfit]?.name ?? '';
         this.chip.setAttribute('style', `--c1:#${c.cloth.getHexString()};--c2:#${c.cloth2.getHexString()};--c3:#${c.trim.getHexString()}`);
       });
+      this.put('lock', v.locked ? '' : v.lock ?? '', (x) => { this.lock.textContent = x; this.lock.classList.toggle('hidden', !x); });
       this.put('go', String(v.locked), () => { this.ctl.classList.toggle('locked', v.locked); this.go.textContent = v.locked ? 'Change' : 'Confirm'; });
       this.put('hint', hint, (x) => { this.hint.textContent = x; });
     }

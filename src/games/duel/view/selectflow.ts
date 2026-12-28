@@ -16,7 +16,7 @@ import type { SelectSet } from './selectset';
 import type { Act, MenuInput } from './menuinput';
 
 export { MenuInput } from './menuinput';
-import { RECORD_KEY, isChampion, readRecord } from '../ladder';
+import { RECORD_KEY, isChampion, nextOutfit, outfitLock, outfitOpen, readRecord } from '../ladder';
 import { loadGameData } from '../../../platform/storage';
 
 export type SeatWho = 'local' | 'local2' | 'remote' | 'cpu' | 'none';
@@ -61,7 +61,7 @@ export class SelectFlow {
   step: Step = 'fighter';
   stage: number;
   private note: string;
-  /** What this player has won in the Crown Circuit: a mark beside the name, nothing more. */
+  /** What this player has won in the Crown Circuit: a mark beside the name, and the outfits that can be chosen on this device. */
   private record = readRecord(loadGameData('duel', RECORD_KEY));
   private stageFixed: boolean;
   private cpuFighter: number;
@@ -145,8 +145,7 @@ export class SelectFlow {
     if (s.locked) return;
     if (a === 'ok') { s.locked = true; sfx.sfx('duelReady', 0.7); this.changed(); return; }
     if (a === 'left' || a === 'right') { const n = FIGHTERS.length; this.choose(seat, (s.fighter + (a === 'left' ? n - 1 : 1)) % n); return; }
-    const n = OUTFITS.length;
-    s.outfit = (s.outfit + (a === 'up' ? n - 1 : 1)) % n;
+    s.outfit = nextOutfit(this.record, s.fighter, s.outfit, a === 'up' ? -1 : 1);
     sfx.sfx('duelSwishS', 0.35, 1.4);
     this.changed();
   }
@@ -154,6 +153,8 @@ export class SelectFlow {
   private choose(seat: 0 | 1, fighter: number) {
     if (this.seats[seat].fighter === fighter) return;
     this.seats[seat].fighter = fighter;
+    // (one hero's crown opens nothing for another)
+    if (!outfitOpen(this.record, fighter, this.seats[seat].outfit)) this.seats[seat].outfit = 0;
     this.ctx.audio.sfx('duelReadyTick', 0.55, seat ? 0.84 : 1);
     this.changed();
   }
@@ -364,6 +365,9 @@ export class SelectFlow {
   }
   private copy(p: { x: number; y: number } | null) { return p ? { x: p.x, y: p.y } : null; }
 
+  /** Which outfits this hero still has to earn, and how. */
+  private lockOf(s: Seat) { return OUTFITS.map((_, o) => (o === s.outfit ? null : outfitLock(this.record, s.fighter, o))).filter(Boolean).join('. '); }
+
   private redraw() {
     const { couch } = this, self = this.ctx.net.self(), solo = this.seats[1 - this.mine].who === 'cpu' || this.seats[1 - this.mine].who === 'none';
     const views = this.seats.map((s, i): SeatView | null => {
@@ -372,7 +376,7 @@ export class SelectFlow {
       const who = s.who === 'cpu' ? 'Computer' : couch ? `Player ${i + 1}` : s.who === 'local' ? self.name || 'You' : this.person(i)?.name ?? 'Rival';
       const status = s.locked ? 'Locked in' : s.who === 'cpu' ? 'Who will it be?' : 'Choosing';
       const n = this.names(i === this.mine ? 0 : 1);
-      return { who, light: this.light(i), fighter: s.fighter, outfit: s.outfit, colour: this.colour(i), locked: s.locked, status, champion: s.who === 'local' && isChampion(this.record, s.fighter), keys: couch ? (s.locked ? `${n.back}: change` : `${n.move}: fighter, ${n.outfit}: outfit, ${n.ok}: confirm`) : undefined };
+      return { who, light: this.light(i), fighter: s.fighter, outfit: s.outfit, colour: this.colour(i), locked: s.locked, status, champion: s.who === 'local' && isChampion(this.record, s.fighter), lock: s.who === 'local' || s.who === 'local2' ? this.lockOf(s) : '', keys: couch ? (s.locked ? `${n.back}: change` : `${n.move}: fighter, ${n.outfit}: outfit, ${n.ok}: confirm`) : undefined };
     }) as [SeatView | null, SeatView | null];
     const hand = this.handOf(), choosing = this.step === 'fighter', me = this.names(0);
     this.screen.title(this.step === 'stage' ? 'Choose the stage' : 'Choose your fighter', this.step === 'stage' ? (this.host ? '' : `${this.person(1 - this.mine)?.name ?? 'The host'} is choosing`) : this.step === 'reveal' ? 'Your rival' : this.online ? '' : this.note);

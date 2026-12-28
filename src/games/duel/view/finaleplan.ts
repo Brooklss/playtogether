@@ -8,14 +8,14 @@
  * online and in the replay. The poses that are nobody's ordinary move are in
  * finishers.ts, under the names used here.
  */
-import type { FighterId, FighterInfo } from '../config/fighters';
+import { moveKey, type FighterInfo, type MoveKey } from '../config/fighters';
 import type { MoveSlot } from '../sim/types';
 import { MOVES } from '../sim/moves';
 import type { Cut } from './sever';
 
 /** Everybody on the roster has a sequence of their own; guests share the ticks of the hero whose moves they use. */
-export type FinaleKey = FighterId | 'strait' | 'quip' | 'raze' | 'kiln';
-export const finaleKey = (i: FighterInfo): FinaleKey => i.variant ?? i.id;
+export type FinaleKey = MoveKey;
+export const finaleKey = (i: FighterInfo): FinaleKey => moveKey(i);
 
 /** One stretch of the hero's part: an ordinary move, or poses made for this (`keys`: a name in finishers.ts). */
 export interface Act {
@@ -210,13 +210,13 @@ const PLANS: Record<FinaleKey, FinalePlan> = {
 export const finalePlan = (key: FinaleKey): FinalePlan => PLANS[key];
 
 /** The ticks a hero's blows land on. */
-export const finaleHits = (id: FighterId): number[] => MOVES[id].finisher.hitTicks!;
+export const finaleHits = (id: MoveKey): number[] => MOVES[id].finisher.hitTicks!;
 
 /** What the hero is doing on tick `t`. */
 export function actAt(p: FinalePlan, t: number): number { let n = 0; while (n < p.acts.length - 1 && t >= p.acts[n + 1].t) n++; return n; }
 
 /** An ordinary move inside the sequence runs on its own clock: its tick on tick `t`. It is hurried (or drawn out) up to the blow and goes at its own pace after it. */
-export function slotTick(id: FighterId, a: Act, hits: number[], t: number): number {
+export function slotTick(id: MoveKey, a: Act, hits: number[], t: number): number {
   const m = MOVES[id][a.slot!], s = Math.max(1, m.hitTicks?.[0] ?? m.startup), h = a.k !== undefined ? hits[a.k] : a.h ?? a.t + s;
   return t < h ? s * Math.max(0, t - a.t) / Math.max(1, h - a.t) : s + t - h;
 }

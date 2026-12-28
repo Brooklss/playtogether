@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { DuelSim, hurtSpan } from '../src/games/duel/sim/duel';
-import { CAST, castAt, castFar, MOVES, MOVE_DATA, PROJ, STORM } from '../src/games/duel/sim/moves';
+import { CAST, castAt, castFar, CUTS, MOVES, MOVE_DATA, PROJ, STORM } from '../src/games/duel/sim/moves';
 import { BLAST, GRAB, HAZARD, PROP_RETURN, STAGE_PROPS, THROW_FAST, THROW_LOB } from '../src/games/duel/sim/props';
+import { END_HAZARDS, END_ID, END_REST, END_SPEED, endOf } from '../src/games/duel/sim/ends';
 import { cpuInput, newCpuMemory } from '../src/games/duel/sim/ai';
 import { beginner, computer, meanRound, playAll, playMatch, useTable, winTable, MECHANICS, type Batch, type Hands } from '../src/games/duel/sim/bench';
 import { SKILLS } from '../src/games/duel/sim/persona';
-import { FIGHTERS, FIGHTER_GROUPS, OUTFITS, packPick, ROSTER, unpackPick, type FighterId } from '../src/games/duel/config/fighters';
+import { FIGHTERS, FIGHTER_GROUPS, moveKey, OUTFITS, packPick, ROSTER, unpackPick, type FighterId } from '../src/games/duel/config/fighters';
 import { STAGE_LIST } from '../src/games/duel/config/stages';
 import {
   MAX_GAP, MAX_METER, MOVE_SLOTS, NO_INPUT, STAGE_HALF, packInput,
@@ -35,6 +36,9 @@ function place(sim: DuelSim, gap: number) {
   const [a, b] = sim.state.fighters as [FighterState, FighterState];
   a.x = -gap / 2; b.x = gap / 2; a.facing = 1; b.facing = -1;
 }
+
+/** Bare walls: the hazards at both ends have gone off and are not back for as long as a test lasts. */
+function bare(sim: DuelSim) { sim.state.ends = [1e6, 1e6]; return sim; }
 
 /** Step `n` ticks with fixed inputs (or a function of the tick); collect the events. */
 function run(sim: DuelSim, n: number, i0: FighterInput | ((t: number) => FighterInput) = NO_INPUT, i1: FighterInput | ((t: number) => FighterInput) = NO_INPUT) {
@@ -835,7 +839,7 @@ describe('Ramjack', () => {
     expect(most).toBe(1);
     expect(hits(ev, 0).length).toBe(1);
 
-    const s2 = fight('ramjack', 'helia');
+    const s2 = bare(fight('ramjack', 'helia'));
     s2.state.fighters[0].x = 5.6; s2.state.fighters[1].x = 6.8;
     const e2 = run(s2, 90, tap({ special: true, x: 1 }));
     expect(hits(e2, 0).length).toBe(4);
@@ -1153,7 +1157,7 @@ describe('Highwire', () => {
 
   it("Cat's Cradle: three swings through a held rival, one from each side in turn; guarded or missed, only the hook", () => {
     for (const [gap, at] of [[1.4, 0], [6, 0], [3, 7.5], [3, -7.5]] as const) {
-      const sim = fight('highwire', 'ironroot');
+      const sim = bare(fight('highwire', 'ironroot'));
       place(sim, gap);
       const [a, b] = sim.state.fighters;
       a.x = Math.max(-STAGE_HALF, Math.min(STAGE_HALF, a.x + at)); b.x = Math.max(-STAGE_HALF, Math.min(STAGE_HALF, b.x + at));
@@ -1197,6 +1201,328 @@ describe('Highwire', () => {
     expect(her.x).toBeGreaterThan(-STAGE_HALF + 2);
     expect(go('zephyra').jumps).toBe(1);
   });
+});
+
+describe('guests', () => {
+  const [STRAIT, QUIP, RAZE, KILN] = [8, 9, 10, 11];
+  const guests = ROSTER.slice(8), of1 = (n: number) => MOVE_DATA[moveKey(ROSTER[n])];
+  const dealt = (ev: DuelEvent[], by: 0 | 1 = 0) => hits(ev, by).reduce((n, h) => n + h.damage, 0);
+
+  it('each has two powers and a Crown Art of their own, named the same everywhere, within the range of the eight', () => {
+    const range = (v: (id: FighterId) => number) => { const all = FIGHTERS.map((f) => v(f.id)); return [Math.min(...all), Math.max(...all)]; };
+    const [d0, d1] = range((id) => MOVES[id].crownArt.damage), taken = new Set(FIGHTERS.flatMap((f) => MOVE_SLOTS.map((slot) => MOVES[f.id][slot].name)));
+    for (const f of guests) {
+      const set = MOVES[moveKey(f)];
+      for (const slot of MOVE_SLOTS) {
+        const m = set[slot], data = MOVE_DATA[moveKey(f)][slot];
+        expect(ANIMS, `${f.name} ${slot}`).toContain(m.anim);
+        expect(m.name.length).toBeGreaterThan(2);
+        for (const v of [m.startup, m.active, m.recovery]) { expect(Number.isInteger(v)).toBe(true); expect(v).toBeGreaterThan(0); }
+        if (m.hitTicks) expect(m.hitTicks.length === (data.chain?.slams ?? data.hits).length || !!m.throwStyle || slot === 'finisher', `${f.name} ${slot}`).toBe(true);
+      }
+      for (const slot of ['special1', 'special2', 'crownArt'] as const) {
+        expect(set[slot].name).toBe(f[slot].name);
+        expect(set[slot].name).not.toBe(MOVES[f.id][slot].name);
+      }
+      for (const slot of ['special1', 'special2'] as const) { expect(set[slot].recharge).toBeGreaterThanOrEqual(100); expect(set[slot].recharge).toBeLessThanOrEqual(210); if (!MOVE_DATA[moveKey(f)][slot].feint) { expect(set[slot].damage).toBeGreaterThanOrEqual(48); expect(set[slot].damage).toBeLessThanOrEqual(100); } }
+      expect(set.crownArt.damage).toBeGreaterThanOrEqual(d0 - 15); expect(set.crownArt.damage).toBeLessThanOrEqual(d1);
+      expect(set.crownArt.damage).toBeLessThanOrEqual(240);
+      // The finisher keeps the ticks of the sequence that is drawn for it.
+      expect(set.finisher.hitTicks).toEqual(MOVES[f.id].finisher.hitTicks);
+    }
+    const names = guests.flatMap((f) => MOVE_SLOTS.map((slot) => MOVES[moveKey(f)][slot].name));
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.filter((n) => taken.has(n))).toEqual([]);
+  });
+
+  it('Closing Argument, Tough Crowd and Every Facet land whole on a standing rival, near and far as they reach, and are stopped by a guard', () => {
+    for (const [n, gaps] of [[STRAIT, [1, 2, 3]], [QUIP, [1.5, 4, 7]], [RAZE, [1, 2, 3.5]]] as const) for (const gap of gaps) for (const at of [0, 8.9]) for (const guard of [false, true]) {
+      const sim = bare(fight(n, 'foldwalker')), [a, b] = sim.state.fighters, tag = `${ROSTER[n].name} from ${gap} at ${at}${guard ? ' guarded' : ''}`;
+      place(sim, gap);
+      if (at) { b.x = at; a.x = at - gap; }
+      a.meter = MAX_METER;
+      const ev = run(sim, 190, tap({ special: true, down: true }), I({ block: guard }));
+      const whole = MOVES[moveKey(ROSTER[n])].crownArt.damage;
+      if (guard) { expect(dealt(ev), tag).toBeLessThan(whole * 0.2); expect(b.state, tag).toBe('block'); }
+      else { expect(Math.abs(dealt(ev) - whole), tag).toBeLessThan(9); expect(count(ev, 'knockdown'), tag).toBeGreaterThanOrEqual(1); }
+      expect(a.state, tag).toBe('idle');
+    }
+  });
+
+  it('Short Answer: a strike or a shot that lands on the stance is mostly shrugged off and answered; nothing comes of it otherwise', () => {
+    const A = of1(STRAIT).special1, w = A.answer!;
+    for (const foe of FIGHTERS.keys()) for (const press of [{ light: true }, { heavy: true }, { light: true, down: true }]) {
+      const sim = fight(STRAIT, foe), [a, b] = sim.state.fighters, slot = press.light ? (press.down ? 'crouchLight' : 'light') : 'heavy', tag = `${FIGHTERS[foe].id} ${slot}`;
+      place(sim, 1.05);
+      const S = MOVES[FIGHTERS[foe].id][slot].startup, first = Math.max(0, S - 8), late = Math.max(0, 8 - S);
+      const ev = run(sim, 60, (t) => I({ special: t === first }), (t) => I(t === late ? press : {}));
+      const his = hits(ev, 1), mine = hits(ev, 0), raw = MOVE_DATA[FIGHTERS[foe].id][slot].hits[0];
+      expect(his.length, tag).toBe(1);
+      expect([his[0].blocked, his[0].damage], tag).toEqual([true, Math.round(raw * w.take)]);
+      expect(mine.length, tag).toBe(1);
+      expect([mine[0].blocked, mine[0].damage], tag).toEqual([false, A.hits[0]]);
+      expect(a.health, tag).toBe(a.maxHealth - Math.round(raw * w.take));
+      expect(['launched', 'wallBounce', 'down', 'getup', 'idle'], tag).toContain(b.state);
+    }
+    // A shot is taken the same way, but whoever threw it is far off.
+    const shot = fight(STRAIT, 'ramjack');
+    place(shot, 5);
+    const ev = run(shot, 70, (t) => I({ special: t === 20 }), tap({ special: true }));
+    expect(hits(ev, 1).map((h) => [h.blocked, h.damage])).toEqual([[true, Math.round(PROJ.blast.dmg * w.take)]]);
+    expect(hits(ev, 0)).toEqual([]);
+    // Nobody strikes: he gives it up, and never throws the punch.
+    const none = fight(STRAIT, 'helia');
+    place(none, 1.05);
+    const e2 = run(none, w.end + 4, tap({ special: true }));
+    expect(hits(e2)).toEqual([]);
+    expect(none.state.fighters[0].state).toBe('idle');
+    // Too late, and it is just a hit; a throw and a guard break go through it at any time.
+    const open = fight(STRAIT, 'helia');
+    place(open, 1.05);
+    expect(hits(run(open, 40, tap({ special: true }), (t) => I({ light: t === w.to })), 1).map((h) => h.blocked)).toEqual([false]);
+    const grabbed = fight(STRAIT, 'helia');
+    place(grabbed, 1);
+    expect(count(run(grabbed, 30, tap({ special: true }), (t) => I(t === 2 ? { heavy: true, x: -1 } : {})), 'throw')).toBe(1);
+    const broken = fight(STRAIT, 'helia');
+    place(broken, 1.4);
+    const S = MOVES.helia.forwardHeavy.startup;
+    const e3 = run(broken, S + 10, (t) => I({ special: t === S - 10 }), (t) => I(t === 0 ? { heavy: true, x: -1 } : {}));
+    expect(hits(e3, 1).map((h) => h.blocked)).toEqual([false]);
+    // It cannot kill him: a blow on the stance leaves him one point at the least.
+    const thin = fight(STRAIT, 'ironroot');
+    place(thin, 1.05);
+    thin.state.fighters[0].health = 3;
+    run(thin, 60, tap({ special: true }), tap({ light: true }));
+    expect(thin.state.fighters[0].health).toBeGreaterThan(0);
+  });
+
+  it('Rent Day: three to the body, the last folds the rival up long enough for one more', () => {
+    const sim = fight(STRAIT, 'foldwalker'), b = sim.state.fighters[1];
+    place(sim, 1.6);
+    const ev = run(sim, 45, tap({ special: true, x: 1 }));
+    expect(hits(ev, 0).length).toBe(3);
+    expect([b.state, b.reel]).toEqual(['hit', 'crumple']);
+    const more = run(sim, 40, (t) => I({ light: t % 3 === 0 }));
+    expect(hits(more, 0)[0]?.blocked).toBe(false);
+    expect(sim.state.fighters[0].combo).toBeGreaterThanOrEqual(4);
+  });
+
+  it('Callback goes out, turns round, cuts again on the way back and is caught', () => {
+    const sim = fight(QUIP, 'foldwalker'), a = sim.state.fighters[0];
+    place(sim, 3);
+    let far = 0, last = 0, turned = false;
+    const ev = run(sim, 60, tap({ special: true }));
+    expect(hits(ev, 0).map((h) => h.damage)).toEqual([CUTS[0].dmg]);
+    for (let t = 0; t < 120 && sim.state.projectiles.length; t++) { ev.push(...run(sim, 1)); for (const p of sim.state.projectiles) { far = Math.max(far, p.x); if (p.vx < 0) turned = true; last = p.x; } }
+    expect(hits(ev, 0).length).toBe(2);
+    expect(turned).toBe(true);
+    // Missed: all the way out and home to the hand, and no second one until it is.
+    const miss = fight(QUIP, 'foldwalker'), m = miss.state.fighters[0];
+    place(miss, 10.5);
+    run(miss, 12, tap({ special: true }));
+    let n = 0; far = -99;
+    while (miss.state.projectiles.length && n++ < 200) { far = Math.max(far, miss.state.projectiles[0].x); last = miss.state.projectiles[0].x; run(miss, 1); }
+    expect(far - m.x).toBeGreaterThan(5); expect(far - m.x).toBeLessThan(7);
+    expect(Math.abs(last - m.x)).toBeLessThan(0.5);
+    expect(n).toBeGreaterThan(70); expect(n).toBeLessThan(110);
+    expect(a.health).toBe(a.maxHealth);
+    // The edge of the stage turns it round too; from the air it is thrown down and stays down.
+    const edge = fight(QUIP, 'foldwalker');
+    edge.state.fighters[0].x = 7; edge.state.fighters[1].x = 1;
+    edge.state.fighters[0].facing = 1; edge.state.fighters[1].x = 8.9;
+    edge.state.fighters[1].y = 3; Object.assign(edge.state.fighters[1], { state: 'jump', vy: 6 });
+    let out = 0; run(edge, 11, tap({ special: true }));
+    for (let t = 0; t < 100 && edge.state.projectiles.length; t++) { out = Math.max(out, edge.state.projectiles[0].x); run(edge, 1); }
+    expect(out).toBeLessThanOrEqual(STAGE_HALF + 0.5);
+    const air = fight(QUIP, 'foldwalker');
+    place(air, 8);
+    run(air, 14, I({ up: true }));
+    const e2 = run(air, 90, tap({ special: true }));
+    expect(count(e2, 'impact')).toBe(1);
+  });
+
+  it('Made You Look: no knife, no hit; anything cuts it short at once, or the bow pays a little meter', () => {
+    const F = of1(QUIP).special2.feint!, m = MOVES.quip.special2;
+    expect(m.anim).toBe(MOVES.quip.special1.anim); // it has to look like the real one
+    const sim = fight(QUIP, 'helia'), a = sim.state.fighters[0];
+    place(sim, 4);
+    const ev = run(sim, m.startup + m.active + m.recovery + 2, tap({ special: true, x: 1 }));
+    expect([count(ev, 'projectile'), hits(ev).length]).toEqual([0, 0]);
+    expect(a.meter).toBeCloseTo(F.meter, 0);
+    expect(a.state).toBe('idle');
+    for (const [press, state, move] of [[{ light: true }, 'attack', 'light'], [{ special: true }, 'attack', 'special1'], [{ up: true }, 'jump', null]] as const) {
+      const cut = fight(QUIP, 'helia'), f = cut.state.fighters[0];
+      place(cut, 2);
+      run(cut, F.from + 4, tap({ special: true, x: 1 }), NO_INPUT);
+      run(cut, 1, I(press));
+      expect([f.state, f.move], JSON.stringify(press)).toEqual([state, move]);
+      expect(f.meter).toBe(0);
+    }
+  });
+
+  it('Icebreaker rakes twice and lifts the rival; Through the Seam comes out behind them, or stops short of the wall', () => {
+    const sim = fight(RAZE, 'foldwalker'), b = sim.state.fighters[1];
+    place(sim, 1.3);
+    const ev = run(sim, 40, tap({ special: true }));
+    expect(hits(ev, 0).length).toBe(2);
+    expect(b.y).toBeGreaterThan(0.5);
+    for (const foe of [1, 0]) for (const gap of [1, 2, 3.2]) for (const guard of [false, true]) {
+      const s = fight(RAZE, foe), [x, y] = s.state.fighters, tag = `${FIGHTERS[foe].id} ${gap} ${guard}`;
+      place(s, gap);
+      const e = run(s, 70, tap({ special: true, x: 1 }), I({ block: guard }));
+      expect(hits(e, 0).map((h) => h.blocked), tag).toEqual([guard]);
+      expect(x.x, tag).toBeGreaterThan(y.x);
+      expect([x.facing, y.facing], tag).toEqual([-1, 1]);
+    }
+    const wall = fight(RAZE, 'foldwalker'), [x, y] = wall.state.fighters;
+    y.x = STAGE_HALF; x.x = STAGE_HALF - 2.5;
+    expect(hits(run(wall, 70, tap({ special: true, x: 1 })), 0).length).toBe(1);
+    expect(x.x).toBeLessThan(y.x);
+    // Out of range it is a run that hits nobody; and a shot passes him by.
+    const far = fight(RAZE, 'ramjack');
+    place(far, 7);
+    const e2 = run(far, 60, (t) => I(t === 18 ? { special: true, x: 1 } : {}), tap({ special: true }));
+    expect(hits(e2, 1)).toEqual([]);
+  });
+
+  it('Hearthquake runs along the floor: over a jump, under a standing guard, not a crouching one', () => {
+    const go = (gap: number, his: (t: number) => FighterInput) => { const sim = fight(KILN, 'foldwalker'); place(sim, gap); return { ev: run(sim, 60, tap({ special: true }), his), b: sim.state.fighters[1] }; };
+    for (const gap of [1.8, 3, 5, 6.5]) {
+      const hit = go(gap, () => NO_INPUT);
+      expect(hits(hit.ev, 0).map((h) => h.damage), `${gap}`).toEqual([CUTS[1].dmg]);
+      expect(hits(go(gap, () => I({ block: true })).ev, 0).map((h) => h.blocked), `${gap}`).toEqual([false]);
+      expect(hits(go(gap, () => I({ block: true, down: true })).ev, 0).map((h) => h.blocked), `${gap}`).toEqual([true]);
+    }
+    expect(hits(go(3, (t) => I({ up: t > 10 && t < 14 })).ev, 0)).toEqual([]);
+  });
+
+  it('Load Bearer goes on through two hits', () => {
+    const sim = fight(KILN, 'zephyra'), [a, b] = sim.state.fighters;
+    place(sim, 1.2);
+    const ev = run(sim, 60, tap({ special: true, x: 1 }), (t) => I({ light: t === 1 || t === 14 }));
+    expect(hits(ev, 1).length).toBe(2);
+    expect(hits(ev, 0).length).toBeGreaterThanOrEqual(1);
+    expect(a.health).toBeLessThan(a.maxHealth);
+    expect(b.health).toBeLessThanOrEqual(b.maxHealth - 80);
+  });
+
+  it('Fired Again: the chain takes a rival behind a guard as well as one without, and each slam is harder than the last', () => {
+    const C = of1(KILN).crownArt, c = C.chain!, S = C.def.startup;
+    const go = (o: { gap?: number; at?: number; health?: number; foe?: number; before?: number }, his: (t: number) => FighterInput = () => NO_INPUT) => {
+      const sim = fight(KILN, o.foe ?? 3), [k, r] = sim.state.fighters;
+      place(sim, o.gap ?? 1.6);
+      if (o.at) { r.x = o.at; k.x = o.at - Math.sign(o.at) * (o.gap ?? 1.6); k.facing = Math.sign(o.at) as 1 | -1; r.facing = -k.facing as 1 | -1; }
+      k.meter = MAX_METER; k.health = k.maxHealth * (o.health ?? 1);
+      const ev: DuelEvent[] = [], heights: number[] = [], sides = new Set<number>();
+      let most = 0;
+      for (let t = 0; t < 300; t++) {
+        const x = r.x, e = sim.step([I({ special: t === 0, down: t === 0 }), his(t)]);
+        ev.push(...e);
+        if (r.state === 'thrown') { if (r.stateTicks > 8) most = Math.max(most, Math.abs(r.x - x)); if (hits(e, 0).length) { heights.push(r.y); sides.add(Math.sign(r.x - k.x)); } }
+        expect(Math.abs(r.x)).toBeLessThanOrEqual(STAGE_HALF); expect(Math.abs(k.x)).toBeLessThanOrEqual(STAGE_HALF);
+      }
+      return { sim, ev, k, r, heights, sides, most, dmg: hits(ev, 0).map((h) => h.damage) };
+    };
+    const rising = (d: number[]) => d.every((v, i) => !i || v > d[i - 1]);
+    for (const his of [() => NO_INPUT, () => I({ block: true }), () => I({ block: true, down: true })]) for (const o of [{ gap: 1 }, { gap: 1.6 }, { gap: 2.4 }, { at: 8.9 }, { at: -8.9 }, { foe: 0 }, { foe: 1 }]) {
+      const q = go(o, his), tag = JSON.stringify(o);
+      expect(q.dmg, tag).toEqual(c.slams.filter((x) => !x.extra).map((x) => x.dmg));
+      expect(q.dmg.length, tag).toBe(4);
+      expect(rising(q.dmg), tag).toBe(true);
+      expect(q.dmg.reduce((n, v) => n + v, 0), tag).toBe(C.def.damage);
+      expect(count(q.ev, 'throw'), tag).toBe(1);
+      expect(count(q.ev, 'groundBounce'), tag).toBe(4);
+      for (const y of q.heights) expect(y, tag).toBe(0); // on the floor each time
+      expect([...q.sides].sort(), tag).toEqual([-1, 1]); // in front of him and behind
+      expect(q.most, tag).toBeLessThan(0.6); // swung, never jumped from place to place
+      expect(q.r.health, tag).toBe(q.r.maxHealth - C.def.damage);
+      expect([q.k.state, q.k.meter], tag).toEqual(['idle', 0]);
+    }
+    // Under a third of his health: one more, still rising, still no more than any Crown Art may do.
+    const low = go({ health: 0.3 }), most = Math.max(...FIGHTERS.map((f) => MOVES[f.id].crownArt.damage));
+    expect(low.dmg).toEqual(c.slams.map((x) => x.low));
+    expect(low.dmg.length).toBe(5);
+    expect(rising(low.dmg)).toBe(true);
+    const all = low.dmg.reduce((n, v) => n + v, 0);
+    expect(all).toBeGreaterThan(C.def.damage); expect(all).toBeLessThanOrEqual(240); expect(all - most).toBeLessThan(10);
+    expect(go({ health: 0.4 }).dmg.length).toBe(4);
+    // A jump, a dodge or two steps back, and he stands there open for longer than most strikes take.
+    for (const his of [(t: number) => I({ up: t > 24 && t < 40 }), (t: number) => I({ down: t === 33 || t === 36 })]) {
+      const q = go({}, his);
+      expect([count(q.ev, 'throw'), q.dmg.length]).toEqual([0, 0]);
+      expect(q.r.health).toBe(q.r.maxHealth);
+    }
+    expect(go({ gap: 4.2 }).dmg).toEqual([]);
+    const miss = fight(KILN, 'helia');
+    place(miss, 5);
+    miss.state.fighters[0].meter = MAX_METER;
+    run(miss, 24 + S + c.whiff - 2, tap({ special: true, down: true }));
+    expect(miss.state.fighters[0].move).toBe('crownArt');
+    run(miss, 4);
+    expect(miss.state.fighters[0].state).toBe('idle');
+    // Heavy does not break it (it is no ordinary throw), and nobody is finished before the last of it.
+    expect(count(go({}, (t) => I({ heavy: t % 2 === 0 && t > 44 })).ev, 'throwEscape')).toBe(0);
+    const thin = fight(KILN, 'foldwalker'), [k, r] = thin.state.fighters;
+    place(thin, 1.6);
+    k.meter = MAX_METER; r.health = 20;
+    const ev = run(thin, 200, tap({ special: true, down: true }));
+    expect(hits(ev, 0).length).toBe(4);
+    expect(count(ev, 'ko')).toBe(1);
+    // Out of a string that hit, it holds them as they reel, for a little less.
+    const after = fight(KILN, 'foldwalker'), [p, v] = after.state.fighters;
+    place(after, 1.2);
+    p.meter = MAX_METER;
+    const e2 = run(after, 260, (t) => I(t === 0 ? { heavy: true } : t === 24 ? { special: true, down: true } : {}));
+    expect(swings(e2)).toEqual(['heavy', 'crownArt']);
+    expect(hits(e2, 0).length).toBe(5);
+    expect(v.health).toBeLessThan(v.maxHealth - 200);
+  });
+
+  it('save and load are exact from any tick of every one of their powers, struck or not', () => {
+    for (let n = 8; n < 12; n++) for (const press of [{ special: true }, { special: true, x: 1 as const }, { special: true, down: true }]) for (const gap of [1.1, 3]) {
+      const long = n === KILN && press.down ? 230 : 140;
+      const make = () => { const sim = fight(n, 'ramjack'); place(sim, gap); sim.state.fighters[0].meter = MAX_METER; if (long > 140) sim.state.fighters[0].health *= 0.3; return sim; };
+      const mine = tap(press), his = (t: number) => I({ light: t === 2 || t === 40, special: t === 25 });
+      const ref = make(), snaps: Uint8Array[] = [], events: DuelEvent[][] = [];
+      for (let t = 0; t < long; t++) { snaps.push(ref.save()); events.push(ref.step([mine(t), his(t)])); }
+      const end = Array.from(ref.save());
+      for (let t = 1; t < long; t += 6) {
+        const other = new DuelSim({ fighters: [0, 1], roundsToWin: 2, roundSeconds: 99, seed: 77 });
+        other.load(snaps[t]);
+        expect(Array.from(other.save())).toEqual(Array.from(snaps[t]));
+        for (let k = t; k < long; k++) expect(other.step([mine(k), his(k)])).toEqual(events[k]);
+        expect(Array.from(other.save())).toEqual(end);
+      }
+    }
+  }, 30000);
+});
+
+describe('guests in the computer\'s hands', () => {
+  it('uses all of their powers, lands them, and wins its share', () => {
+    for (let n = 8; n < 12; n++) {
+      const used: Record<string, number> = {}, landed: Record<string, number> = {};
+      let won = 0, played = 0;
+      for (let foe = 0; foe < ROSTER.length; foe++) for (let k = 0; foe !== n && k < 12; k++) {
+        const side = (k % 2) as 0 | 1, seed = 500 + k * 77 + n * 13 + foe;
+        let slot = '';
+        const r = playMatch(side ? [foe, n] : [n, foe], [computer(0.6, seed * 3 + 1), computer(0.6, seed * 5 + 2)], {
+          seed, stage: k, watch: (_, ev) => { for (const e of ev) { if (e.type === 'swing' && e.by === side) slot = e.slot; if (e.type === 'hit' && e.by === side && !e.blocked) landed[slot] = (landed[slot] ?? 0) + 1; } },
+        });
+        expect(r.winner).not.toBe(-1);
+        for (const s in r.moves[side]) used[s] = (used[s] ?? 0) + r.moves[side][s];
+        played++;
+        if (r.winner === side) won++;
+      }
+      const name = ROSTER[n].name;
+      // Between 30 and 70 of a hundred. (Kiln, with a tenth more health than the others, wins about 53 of a hundred over 264 matches.)
+      expect(won / played, name).toBeGreaterThanOrEqual(0.3);
+      expect(won / played, name).toBeLessThanOrEqual(0.7);
+      for (const slot of ['special1', 'special2', 'crownArt'] as const) {
+        expect(used[slot] / played, `${name} ${slot}`).toBeGreaterThan(1);
+        if (!MOVE_DATA[moveKey(ROSTER[n])][slot].feint) expect(landed[slot] / played, `${name} ${slot}`).toBeGreaterThan(0.3);
+      }
+    }
+  }, 120000);
 });
 
 describe('weight', () => {
@@ -1574,7 +1900,7 @@ describe('throws', () => {
       const m = MOVES[f.id][slot];
       const tag = `${f.id} ${slot} at ${at}`;
       expect(m.throwStyle).toBe(styles[f.id][back ? 1 : 0]);
-      const sim = fight(f.id, 'helia');
+      const sim = bare(fight(f.id, 'helia'));
       place(sim, 1);
       const [a, b] = sim.state.fighters;
       a.x += at; b.x += at;
@@ -2559,7 +2885,7 @@ describe('stage objects', () => {
 
 describe('finale', () => {
   /** Fighter 0 lands the last hit of a round, having won `wins` already. */
-  const last = (id: FighterId, wins: number, o: { practice?: boolean } = {}) => {
+  const last = (id: FighterId | number, wins: number, o: { practice?: boolean } = {}) => {
     const sim = fight(id, 'ironroot', o);
     place(sim, 1);
     sim.state.fighters[0].wins = wins;
@@ -2605,7 +2931,7 @@ describe('finale', () => {
     }
   });
 
-  it('out of reach nothing happens; walking over works; left alone the loser falls by himself', () => {
+  it('out of reach nothing happens; walking over works; left alone the winner ends it when the time is up', () => {
     const { sim, a, b } = last('helia', 1);
     while (a.state !== 'idle') run(sim, 1);
     a.x = b.x - 5;
@@ -2613,16 +2939,45 @@ describe('finale', () => {
     const ev = run(sim, 100, (t) => I({ x: 1, light: t > 60 && t % 2 === 0 }));
     expect(swings(ev)).toEqual(['finisher']);
 
-    const idle = last('helia', 1);
+    // Nothing for three seconds; then over to the loser on foot, from wherever they stand, the finisher once it reaches, and the knockout.
+    for (let i = 0; i < ROSTER.length; i++) for (const gap of [1.2, 4, 7, 10.8]) for (const side of [1, -1] as const) {
+      const tag = `${ROSTER[i].name} from ${gap} m`, idle = last(i, 1), { a: w, b: l } = idle, reach = MOVES[moveKey(ROSTER[i])].finisher.reach;
+      while (w.state !== 'idle') run(idle.sim, 1);
+      w.x = -side * gap / 2; l.x = side * gap / 2;
+      let n = 0, on = 0, began = -1;
+      const e2: DuelEvent[] = [];
+      while (idle.sim.state.phase === 'finale' && n++ < 700) {
+        const x = w.x, d = Math.abs(l.x - x), e = run(idle.sim, 1);
+        if (e.some((k) => k.type === 'swing')) {
+          began = idle.sim.state.phaseTicks;
+          expect(d, tag).toBeLessThanOrEqual(reach);
+          expect(w.facing, tag).toBe(side);
+        } else if (began < 0 && w.x !== x) {
+          // On foot, and no faster than anybody moves.
+          on++;
+          expect(['walk', 'dash'], tag).toContain(w.state);
+          expect(w.facing, tag).toBe(side);
+          expect(Math.abs(w.x - x), tag).toBeLessThan(18 / 60);
+        }
+        e2.push(...e);
+      }
+      expect(began, tag).toBeGreaterThanOrEqual(180);
+      expect(began, tag).toBeLessThan(290);
+      if (gap > reach) expect(on, tag).toBeGreaterThan((gap - reach) / 18 * 60); else expect(on, tag).toBe(0);
+      expect(n, tag).toBeLessThan(600);
+      expect(swings(e2), tag).toEqual(['finisher']);
+      expect(count(e2, 'finisher'), tag).toBe(1);
+      expect(count(e2, 'ko'), tag).toBe(1);
+      expect(count(run(idle.sim, 400), 'matchEnd'), tag).toBe(1);
+      expect(l.state, tag).toBe('ko');
+    }
+
+    // A winner who cannot get there does not hold the match up: the loser falls over.
+    const stuck = last('helia', 1);
     let n = 0;
-    const e2: DuelEvent[] = [];
-    while (idle.sim.state.phase === 'finale' && n++ < 400) e2.push(...run(idle.sim, 1));
-    expect(n).toBeGreaterThanOrEqual(180);
-    expect(n).toBeLessThan(200);
-    expect(count(e2, 'finisher')).toBe(0);
-    expect(count(e2, 'ko')).toBe(1);
-    expect(count(run(idle.sim, 400), 'matchEnd')).toBe(1);
-    expect(idle.b.state).toBe('ko');
+    while (stuck.sim.state.phase === 'finale' && n++ < 700) { Object.assign(stuck.a, { y: 1, vy: 0, state: 'jump', move: null }); run(stuck.sim, 1); }
+    expect(n).toBeLessThan(310);
+    expect(stuck.sim.state.phase).toBe('ko');
   });
 
   it('not on a time-up, not when both fall, never in practice', () => {
@@ -2713,6 +3068,243 @@ describe('snapshots of the interactive systems', () => {
         expect(other.state).toEqual(ref.state);
       }
     }
+  }, 60000);
+});
+
+describe('the ends of a stage', () => {
+  const goesOff = (ev: DuelEvent[]) => ev.filter((e): e is Extract<DuelEvent, { type: 'hazard' }> => e.type === 'hazard' && endOf(e) !== 0);
+  /** Fighter `by` has just sent the other one flying at the wall on `side` with `vx`. */
+  function sent(stage: number, side: -1 | 1, by: 0 | 1 = 0, vx = 9, opts: { practice?: boolean } = {}) {
+    const sim = fight('zephyra', 'helia', { stage, ...opts });
+    throwAt(sim, side, by, vx);
+    return sim;
+  }
+  function throwAt(sim: DuelSim, side: -1 | 1, by: 0 | 1, vx: number) {
+    const a = sim.state.fighters[by], b = sim.state.fighters[1 - by];
+    Object.assign(a, { x: side * 6, y: 0, vx: 0, vy: 0, state: 'idle', move: null });
+    Object.assign(b, { x: side * 8.4, y: 1, vx: side * vx, vy: 2, state: 'launched', stateTicks: 0, wbArm: 1, wbUsed: 0, gbUsed: 0, kdOnLand: 1, taken: 0, juggle: 0 });
+  }
+
+  it('every stage has its own, with a reaction no other has, for about the damage of one heavy blow', () => {
+    expect(END_HAZARDS.length).toBe(STAGE_LIST.length);
+    expect(new Set(END_HAZARDS.map((h) => h.kind)).size).toBe(STAGE_LIST.length);
+    for (const h of END_HAZARDS) { expect(h.dmg).toBeGreaterThanOrEqual(50); expect(h.dmg).toBeLessThanOrEqual(85); expect(h.hint.length).toBeGreaterThan(20); }
+  });
+
+  it('goes off once for a body that meets it hard enough, on either side, whoever threw it, for the same damage', () => {
+    for (let stage = 0; stage < STAGE_LIST.length; stage++) for (const side of [-1, 1] as const) for (const by of [0, 1] as const) {
+      const sim = sent(stage, side, by), him = sim.state.fighters[1 - by], tag = `${stage} ${side} ${by}`;
+      const ev = run(sim, 150);
+      expect(goesOff(ev).map((e) => [endOf(e), e.x, e.stage]), tag).toEqual([[side, side * STAGE_HALF, 'active']]);
+      expect(hits(ev).map((h) => [h.by, h.damage]), tag).toEqual([[by, END_HAZARDS[stage].dmg]]);
+      expect(him.health, tag).toBe(him.maxHealth - END_HAZARDS[stage].dmg);
+      expect(count(ev, 'wallBounce'), tag).toBe(1);
+      expect(sim.state.ends[side < 0 ? 0 : 1], tag).toBeGreaterThan(END_REST - 160);
+      expect(sim.state.ends[side < 0 ? 1 : 0], tag).toBe(0);
+      expect(['idle', 'getup', 'down'], tag).toContain(him.state);
+    }
+  });
+
+  it('is the same thing mirrored at the other end', () => {
+    for (let stage = 0; stage < STAGE_LIST.length; stage++) {
+      const l = sent(stage, -1), r = sent(stage, 1);
+      for (let t = 0; t < 120; t++) {
+        l.step([NO_INPUT, NO_INPUT]); r.step([NO_INPUT, NO_INPUT]);
+        const a = l.state.fighters[1], b = r.state.fighters[1];
+        expect([-a.x, a.y, a.state, a.health], `${stage} ${t}`).toEqual([b.x, b.y, b.state, b.health]);
+      }
+    }
+  });
+
+  it('is not set off by a soft landing, by walking or being pushed into it, or while it is used up', () => {
+    const soft = sent(0, 1, 0, END_SPEED - 0.5), ev = run(soft, 60);
+    expect(count(ev, 'wallBounce')).toBe(1);
+    expect(goesOff(ev)).toEqual([]);
+    expect(soft.state.ends).toEqual([0, 0]);
+    // A heavy that only shoves them along the floor: off the wall they come, but that is all.
+    const shove = fight('ironroot', 'zephyra');
+    shove.state.fighters[0].x = 6.9; shove.state.fighters[1].x = 8.3;
+    const pushed = run(shove, 40, tap({ heavy: true }));
+    expect(count(pushed, 'wallBounce')).toBe(1);
+    expect(goesOff(pushed)).toEqual([]);
+    const walk = fight('zephyra', 'helia');
+    walk.state.fighters[0].x = 4; walk.state.fighters[1].x = 8;
+    expect(goesOff(run(walk, 90, NO_INPUT, I({ x: 1 })))).toEqual([]);
+    expect(walk.state.fighters[1].x).toBe(STAGE_HALF);
+
+    const sim = sent(0, 1);
+    expect(goesOff(run(sim, 150)).length).toBe(1);
+    const health = sim.state.fighters[1].health;
+    throwAt(sim, 1, 0, 9);
+    const again = run(sim, 90);
+    expect(count(again, 'wallBounce')).toBe(1); // a wall like any other
+    expect(goesOff(again)).toEqual([]);
+    expect(sim.state.fighters[1].health).toBe(health);
+    // The one at the other end has not been touched.
+    throwAt(sim, -1, 0, 9);
+    expect(goesOff(run(sim, 90)).map(endOf)).toEqual([-1]);
+  });
+
+  it('comes back after its time, is ready again in a new round, and quickly in training', () => {
+    const sim = sent(1, 1);
+    while (!sim.state.ends[1]) sim.step([NO_INPUT, NO_INPUT]);
+    expect(sim.state.ends[1]).toBeGreaterThan(END_REST - 3);
+    let n = 0;
+    while (sim.state.ends[1] > 0) { sim.step([NO_INPUT, NO_INPUT]); n++; }
+    expect(n).toBeGreaterThan(END_REST - 5);
+    expect(n).toBeLessThan(END_REST + 40);
+    throwAt(sim, 1, 0, 9);
+    expect(goesOff(run(sim, 60)).length).toBe(1);
+    sim.state.fighters[1].health = 0;
+    while (sim.state.round === 1) sim.step([NO_INPUT, NO_INPUT]);
+    expect(sim.state.ends).toEqual([0, 0]);
+    const tr = sent(1, 1, 0, 9, { practice: true });
+    run(tr, 30);
+    expect(tr.state.ends[1]).toBeGreaterThan(0);
+    expect(tr.state.ends[1]).toBeLessThanOrEqual(END_REST / 4);
+  });
+
+  it('never takes the last of anybody, and stays out of a round that is over', () => {
+    const sim = sent(2, 1);
+    sim.state.fighters[1].health = 20;
+    const ev = run(sim, 30);
+    expect(goesOff(ev).length).toBe(1);
+    expect(sim.state.fighters[1].health).toBe(1);
+    expect(sim.state.phase).toBe('fight');
+    const over = sent(2, 1);
+    over.state.fighters[1].health = 0;
+    expect(goesOff(run(over, 60))).toEqual([]);
+  });
+
+  it('is reached by real blows: a throw that lets go at the wall, a charge, a won clash of strength; and is part of the combo', () => {
+    const thrown = fight('zephyra', 'helia', { stage: 3 });
+    thrown.state.fighters[0].x = 7.6; thrown.state.fighters[1].x = 8.6;
+    const ev = run(thrown, 120, tap({ heavy: true, x: 1 }));
+    expect(count(ev, 'throw')).toBe(1);
+    expect(goesOff(ev).length).toBe(1);
+    expect(hits(ev, 0).length).toBe(2);
+    expect(hits(ev, 0)[1].damage).toBeLessThan(END_HAZARDS[3].dmg); // scaled like a second hit
+    const charge = fight('ironroot', 'zephyra', { stage: 4 });
+    charge.state.fighters[0].x = 5; charge.state.fighters[1].x = 7;
+    expect(goesOff(run(charge, 60, tap({ special: true, x: 1 }))).length).toBe(1);
+  });
+
+  it('leaves each its own opening', () => {
+    /** What becomes of whoever is thrown into it, until they can act again. */
+    const seen = STAGE_LIST.map((_, stage) => {
+      const sim = sent(stage, 1), b = sim.state.fighters[1], went: string[] = [];
+      let top = 0, down = 0, off = 0, open = 0, far = 9;
+      for (let t = 0; t < 200; t++) {
+        sim.step([NO_INPUT, NO_INPUT]);
+        if (!sim.state.ends[1] || sim.state.hitstop > 0) continue;
+        if (went[went.length - 1] !== b.state) went.push(b.state);
+        if (b.state === 'idle') break;
+        top = Math.max(top, b.y); far = Math.min(far, b.x);
+        if (b.state === 'down') down++;
+        if (b.state === 'stagger' && b.y <= 0) open++;
+        if (b.y > 0) off++;
+      }
+      return { went, top, down, off, open, far };
+    });
+    const [shock, blast, hurl, floor, slam, wash] = seen;
+    expect(shock.went).toEqual(['stagger', 'idle']); expect(shock.open).toBeGreaterThan(30); expect(shock.far).toBeGreaterThan(8);
+    expect(blast.top).toBeGreaterThan(3); expect(blast.top).toBeGreaterThan(Math.max(hurl.top, floor.top, slam.top, wash.top)); expect(blast.off).toBeGreaterThan(45);
+    expect(hurl.far).toBeLessThan(5);
+    expect(floor.down).toBeGreaterThan(blast.down + 20);
+    expect(slam.top).toBeGreaterThan(1); expect(slam.far).toBeGreaterThan(6);
+    expect(wash.went).toEqual(['launched', 'stagger', 'idle']); expect(wash.far).toBeLessThan(7); expect(wash.open).toBeGreaterThan(20);
+    // And whoever sent them there can do something about it: three seconds of walking in and swinging lands on all but the floored one (the one that is hurled away comes to those who kept their distance).
+    for (let stage = 0; stage < STAGE_LIST.length; stage++) {
+      const sim = sent(stage, 1), [a, b] = sim.state.fighters;
+      a.x = END_HAZARDS[stage].kind === 'hurl' ? 4.4 : 7.2;
+      let more = 0;
+      for (let t = 0; t < 180 && b.state !== 'idle' && b.state !== 'down'; t++) {
+        const d = b.x - a.x, open = sim.state.ends[1] > 0 && Math.abs(d) < 1.3 && b.y < 1.5;
+        more += hits(sim.step([I({ x: Math.abs(d) > 1 ? Math.sign(d) as -1 | 1 : 0, light: open && t % 2 === 0 }), NO_INPUT]), 0).filter((h) => !h.projectile).length;
+      }
+      if (END_HAZARDS[stage].kind === 'floor') expect(more).toBe(0); else expect(more, END_HAZARDS[stage].kind).toBeGreaterThan(0);
+    }
+  });
+
+  it('saves and loads in the middle of everything it does, and while it comes back', () => {
+    for (let stage = 0; stage < STAGE_LIST.length; stage++) {
+      const sim = sent(stage, 1), snaps: [number, Uint8Array][] = [], evs: DuelEvent[][] = [], N = 170;
+      for (let t = 0; t < N; t++) { if (t % 6 === 0) snaps.push([t, sim.save()]); evs.push(sim.step([I({ x: 1, light: t % 9 === 0 }), NO_INPUT])); }
+      expect(goesOff(evs.flat()).length).toBe(1);
+      const end = Array.from(sim.save());
+      expect(sim.state.ends[1]).toBeGreaterThan(0);
+      for (const [t, snap] of snaps) {
+        const other = new DuelSim({ fighters: [1, 2], roundsToWin: 2, roundSeconds: 99, seed: 5, stage });
+        other.load(snap);
+        expect(Array.from(other.save())).toEqual(Array.from(snap));
+        for (let k = t; k < N; k++) expect(other.step([I({ x: 1, light: k % 9 === 0 }), NO_INPUT]), `${stage} ${t} ${k}`).toEqual(evs[k]);
+        expect(Array.from(other.save())).toEqual(end);
+        expect(other.state).toEqual(sim.state);
+      }
+    }
+  });
+
+  it('gets an event of its own, told apart from those of the objects', () => {
+    expect([END_ID, END_ID + 1, 1, 7].map((id) => endOf({ id }))).toEqual([-1, 1, 0, 0]);
+    for (const [stage, props] of STAGE_PROPS.entries()) expect(props.length, `${stage}`).toBeLessThan(END_ID);
+  });
+
+  it('the computer uses it: matches on every stage end as they should, with the hazards going off in them, but not all the time', () => {
+    const rate: string[] = [];
+    for (let stage = 0; stage < STAGE_LIST.length; stage++) {
+      let off = 0, rounds = 0;
+      const sides = [0, 0];
+      for (let k = 0; k < 8; k++) {
+        const r = playMatch([(k * 3 + stage) % ROSTER.length, (k * 5 + 1) % ROSTER.length], [computer(k % 2 ? 0.6 : 1, k + 1), computer(k % 2 ? 1 : 0.6, k + 50)], {
+          seed: 40 + k, stage, watch: (_, ev) => { for (const e of goesOff(ev)) { off++; sides[endOf(e) < 0 ? 0 : 1]++; } },
+        });
+        expect(r.winner, `${stage} ${k}`).not.toBe(-1);
+        rounds += r.rounds.length;
+      }
+      expect(off, STAGE_LIST[stage].name).toBeGreaterThan(0);
+      expect(off / rounds, STAGE_LIST[stage].name).toBeLessThan(3);
+      rate.push(`${END_HAZARDS[stage].kind} ${(off / rounds).toFixed(2)} (${sides.join(' left, ')} right)`);
+    }
+    console.log(`end hazards per round: ${rate.join('; ')}`);
+  }, 120000);
+
+  it('the computer prefers what sends a rival flying when a hazard is ready behind them, and keeps its own back off one', () => {
+    /** Share of its openers that can send them into it, with the hazards ready or not. */
+    const watch = (ready: boolean, mine: number, theirs: number) => {
+      let good = 0, all = 0;
+      for (let seed = 1; seed <= 60; seed++) {
+        const sim = fight(seed % FIGHTERS.length, 'helia', { seed }), cpu = computer(1, seed * 7), [a, b] = sim.state.fighters;
+        if (!ready) bare(sim);
+        a.x = mine; b.x = theirs;
+        for (let t = 0; t < 260; t++) {
+          if (Math.abs(b.x - theirs) > 0.4 && b.state === 'idle') b.x = theirs;
+          const ev = sim.step([cpu(sim.state, 0), NO_INPUT]);
+          for (const e of ev) if (e.type === 'swing' && e.by === 0 && !['light2', 'light3', 'heavy2', 'airLight', 'airHeavy'].includes(e.slot)) { all++; if (['dashAttack', 'forwardHeavy', 'throw', 'special2'].includes(e.slot)) good++; }
+        }
+      }
+      return good / all;
+    };
+    const yes = watch(true, 3.2, 6.2), no = watch(false, 3.2, 6.2);
+    console.log(`openers that send them flying: ${(yes * 100).toFixed(1)}% with it ready, ${(no * 100).toFixed(1)}% without`);
+    expect(yes).toBeGreaterThan(no);
+    /** Share of its time it spends right in front of the wall at its back, against somebody who fights. */
+    const cornered = (ready: boolean) => {
+      let near = 0, n = 0;
+      for (let seed = 1; seed <= 120; seed++) {
+        const sim = fight(seed % FIGHTERS.length, (seed * 3 + 1) % FIGHTERS.length, { seed }), cpus = [computer(1, seed * 7), computer(0.6, seed * 11)], [a, b] = sim.state.fighters;
+        a.x = -6; b.x = -3;
+        for (let t = 0; t < 400 && sim.state.phase === 'fight'; t++) {
+          if (!ready) bare(sim); else sim.state.ends = [0, 0];
+          sim.step([cpus[0](sim.state, 0), cpus[1](sim.state, 1)]);
+          if (a.x < b.x && a.x < -6.4 && ['idle', 'walk', 'crouch', 'block', 'crouchBlock', 'dash', 'jump'].includes(a.state)) near++;
+          n++;
+        }
+      }
+      return near / n;
+    };
+    const near = cornered(true), nearNot = cornered(false);
+    console.log(`time on its feet with its back right at the wall: ${(near * 100).toFixed(1)}% with the hazard ready, ${(nearNot * 100).toFixed(1)}% without`);
+    expect(near).toBeLessThan(nearNot);
   }, 60000);
 });
 

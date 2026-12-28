@@ -6,6 +6,12 @@ import type { GameModule } from '../../platform/types';
 import { DUEL_ART } from './cover';
 import { ROSTER as FIGHTERS, FIGHTER_GROUPS } from './config/fighters';
 import { STAGE_LIST } from './config/stages';
+import { loadGameData } from '../../platform/storage';
+import { getPart } from '../../platform/ui/looks';
+import { RECORD_KEY, outfitLock, progressText, readRecord } from './ladder';
+
+/** What the player has won in the Crown Circuit so far. */
+const circuit = () => readRecord(loadGameData('duel', RECORD_KEY));
 
 const duel: GameModule = {
   id: 'duel',
@@ -15,7 +21,10 @@ const duel: GameModule = {
   art: DUEL_ART,
   accent: '#ffda34',
   tags: ['Fighting', '1v1', '11 fighters'],
-  looks: { label: 'Your fighter', screen: 'Fighter studio', groups: FIGHTER_GROUPS },
+  looks: {
+    label: 'Your fighter', screen: 'Fighter studio', groups: FIGHTER_GROUPS,
+    locked: (look, group, choice) => (FIGHTER_GROUPS[group].key === 'outfit' ? outfitLock(circuit(), getPart(look, FIGHTER_GROUPS, 0), choice) : null),
+  },
   async preview() {
     return (await import('./view/preview')).createPreview;
   },
@@ -33,7 +42,7 @@ const duel: GameModule = {
     { key: 'cpuSkill', label: 'Computer skill', type: 'select', default: 'normal', choices: [{ value: 'easy', label: 'Easy' }, { value: 'normal', label: 'Normal' }, { value: 'hard', label: 'Hard' }] },
     { key: 'cpuFighter', label: "Computer's fighter", type: 'select', default: 'random', choices: [{ value: 'random', label: 'Random' }, ...FIGHTERS.map((f, i) => ({ value: String(i), label: f.name }))] },
   ],
-  soloEntries: [{ label: 'Crown Circuit', icon: 'crown', options: { alone: 'circuit' } }],
+  soloEntries: [{ label: 'Crown Circuit', icon: 'crown', options: { alone: 'circuit' }, progress: () => progressText(circuit()) }],
   training: { label: 'Training', options: { alone: 'practice' } },
   async load() {
     const { DuelGame } = await import('./game');

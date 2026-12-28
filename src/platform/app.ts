@@ -17,6 +17,7 @@ import type { Transport } from './net/transport';
 import { MemoryTransport } from './net/memoryTransport';
 import { BroadcastTransport } from './net/broadcastTransport';
 import { OnlineTransport } from './net/onlineTransport';
+import { LanTransport, lanInfo } from './net/lanTransport';
 import { renderMenu } from './ui/menu';
 import { renderGarage } from './ui/garage';
 import { LobbyScreen, defaultsFor } from './ui/lobby';
@@ -260,6 +261,8 @@ export class App {
   private makeTransport(solo: boolean): Transport {
     if (solo) return new MemoryTransport();
     if (this.netParam() === 'local') return new BroadcastTransport();
+    // Served by `npm run lan`: everybody is on the same Wi-Fi, so the computer that serves the page carries the messages too.
+    if (lanInfo()) return new LanTransport();
     return new OnlineTransport({ turn: { url: this.settings.turnUrl, username: this.settings.turnUsername, credential: this.settings.turnCredential } });
   }
 

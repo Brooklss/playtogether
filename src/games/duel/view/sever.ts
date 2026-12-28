@@ -10,12 +10,15 @@
  */
 import * as THREE from 'three';
 
-export type Cut = 'head' | 'armL' | 'armR' | 'half';
+/** `arm`: the forearm; `hand`: at the wrist; `shoulder`: the whole arm; `leg`: below the knee. */
+export type Cut = 'head' | 'armL' | 'armR' | 'half' | 'handL' | 'handR' | 'shoulderL' | 'shoulderR' | 'legL' | 'legR';
 /** The bone each cut goes through; it and everything that hangs from it come away. */
-const ROOT: Record<Cut, string> = { head: 'Head', armL: 'lowerarm_l', armR: 'lowerarm_r', half: 'spine_02' };
+const ROOT: Record<Cut, string> = { head: 'Head', armL: 'lowerarm_l', armR: 'lowerarm_r', half: 'spine_02', handL: 'hand_l', handR: 'hand_r', shoulderL: 'upperarm_l', shoulderR: 'upperarm_r', legL: 'calf_l', legR: 'calf_r' };
 /** How high the piece lies when it has come to rest, how fast it tumbles, how hard it is thrown (along, up). */
 const FLY: Record<Cut, { r: number; spin: number; out: number; up: number }> = {
   head: { r: 0.11, spin: 9, out: 2.6, up: 3.6 }, armL: { r: 0.05, spin: 12, out: 2.9, up: 3.0 }, armR: { r: 0.05, spin: 12, out: 2.9, up: 3.0 }, half: { r: 0.17, spin: 2.6, out: 1.5, up: 1.9 },
+  handL: { r: 0.04, spin: 15, out: 3.2, up: 3.3 }, handR: { r: 0.04, spin: 15, out: 3.2, up: 3.3 }, shoulderL: { r: 0.06, spin: 8, out: 2.6, up: 2.8 }, shoulderR: { r: 0.06, spin: 8, out: 2.6, up: 2.8 },
+  legL: { r: 0.07, spin: 7, out: 2.4, up: 2.2 }, legR: { r: 0.07, spin: 7, out: 2.4, up: 2.2 },
 };
 const TINY = 1e-4, EDGE = 8.6;
 const _m = new THREE.Matrix4(), _r = new THREE.Matrix4(), _p = new THREE.Vector3(), _s = new THREE.Vector3(TINY, TINY, TINY), _q = new THREE.Quaternion(), _one = new THREE.Quaternion();

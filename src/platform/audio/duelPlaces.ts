@@ -182,9 +182,11 @@ const REACTIONS: Record<string, { takes: number; seconds: number; crowd: Omit<Cr
   gasp: { takes: 2, seconds: 0.95, crowd: { voiced: 0.2, low: 160, high: 380, bright: 1, peak: 0.4, bend: 0.3, ragged: 0.1, mouths: [0, 4] } },
   cheer: { takes: 3, seconds: 2.8, crowd: { voiced: 0.5, low: 160, high: 470, bright: 0.9, peak: 0.2, bend: 0.16, ragged: 0.3, mouths: [0, 1, 4, 5], claps: 40 } },
   roar: { takes: 2, seconds: 5.4, crowd: { n: 54, voiced: 0.48, low: 130, high: 520, bright: 1, peak: 0.16, bend: 0.14, ragged: 0.32, mouths: [0, 1, 4, 5], claps: 110 } },
+  // a murmur that climbs, when somebody is about to go down
+  swell: { takes: 2, seconds: 3.6, crowd: { voiced: 0.55, low: 115, high: 290, bright: 0.4, peak: 0.74, bend: 0.24, ragged: 0.6, mouths: [1, 2, 3] } },
   applause: { takes: 1, seconds: 4.2, crowd: { n: 10, voiced: 0.4, low: 150, high: 400, bright: 0.7, peak: 0.25, bend: 0.05, ragged: 0.8, claps: 260 } },
 };
-export type Reaction = 'ooh' | 'gasp' | 'cheer' | 'roar' | 'applause';
+export type Reaction = 'swell' | 'ooh' | 'gasp' | 'cheer' | 'roar' | 'applause';
 export const REACTION_TAKES = Object.fromEntries(Object.entries(REACTIONS).map(([k, v]) => [k, v.takes])) as Record<Reaction, number>;
 export function makeReaction(name: Reaction, take: number): Stereo {
   const o = REACTIONS[name];

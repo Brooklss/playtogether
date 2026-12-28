@@ -12,15 +12,17 @@ import * as THREE from 'three';
 import type { RenderCore } from '../../../../platform/render/renderCore';
 import type { ArenaFrame, ArenaLook, Cast, Cue } from '../arena';
 import { BLINK, City, haze, markStrip, panels, plumes, type Beacon, type Plumes } from '../scenery';
-import { CELL, rng } from '../sprites';
+import { CELL, rng, type Style } from '../sprites';
 import { SetKit, sky, tex, type Bake, type Lamp, type Paint } from '../stagekit';
-import { Base, BURST, C, EMBER, FAR_DUST, FAR_FIRE, FAR_SPARK, FLAME, GLASS, MIST, P, Parts, SPRAY, between, finish, step01, times } from './base';
+import { Base, BURST, C, EMBER, FAR_DUST, FAR_FIRE, FAR_SPARK, FLAME, GLASS, MIST, P, Parts, SIDES, SMOKE, SPRAY, WALL, between, finish, step01, times } from './base';
 
 const BODY = 0, LEG = 1, BOOM = 9, HOOK = 10, SLAB = 11, VAN = 12, SIGN = 13, PARTS = 14;
 /** The Strider: half the distance between its legs, hip height, length of thigh and shin, step, seconds per step. */
 const HIP_X = 5.2, HIP_Y = 15.5, BONE = 8.4, STEP = 8, BEAT = 5.2;
 /** When in the cycle each leg lifts. */
 const GAIT = [0, 0.5, 0.75, 0.25];
+/** Gas that has caught under the road blocks: straight up, and gone. */
+const GUST: Style = { ...FLAME, size: 1.15, grow: 1.3, life: 0.5, up: 6.2, drag: 1.1, jitter: 0.3 };
 
 export class Avenue extends Base {
   look: ArenaLook = {
@@ -128,7 +130,17 @@ export class Avenue extends Base {
       for (const x of [-1.35, 1.35]) for (const z of [-0.76, 0.76]) { k.cyl(P('#141414', 'rubber'), x, 0.21, z, 0.32, 0.32, 0.2, 20, Math.PI / 2); k.cyl(P(burnt ? '#5a4a40' : '#8a8c8e', 'metal'), x, 0.21, z + Math.sign(z) * 0.012, 0.19, 0.19, 0.2, 10, Math.PI / 2); }
     };
     k.at(-4.7, 0, -4.9, 0, 0.35, 0.03, () => { saloon('#3e3029', true); k.box(P('#ff7a28', 'plain', 1.6, 0.4), -0.2, 0.86, 0, 1.4, 0.12, 1.1); });
-    k.at(5.6, 0, -9.6, 0, -0.5, 0, () => saloon('#4e6470', false)); k.at(-8.0, 0, -11.5, 0, 1.3, 0, () => saloon('#59262a', false));
+    k.at(5.6, 0, -9.6, 0, -0.5, 0, () => saloon('#4e6470', false));
+    // ---- real things in the street (scanned, see scans.ts): a car somebody covered before all this, road blocks, what was left on the pavement
+    const H = Math.PI / 2, real = this.dress([
+      { n: 'covered_car', p: [-8.0, 0, -11.5], ry: 1.3 + H },
+      { n: 'concrete_road_barrier', p: [-3.5, 0, -7.7], ry: 0.16 }, { n: 'concrete_road_barrier', p: [2.3, 0, -8.5], ry: -0.1 }, { n: 'concrete_road_barrier', p: [8.9, 0.05, -6.9], ry: 0.55, rz: 0.12 },
+      { n: 'old_tyre', p: [-2.8, 0.09, -3.8], rx: H }, { n: 'old_tyre', p: [-6.2, 0.3, -3.5], rz: 0.22, ry: 0.5 }, { n: 'old_tyre', p: [-2.6, 0.25, -3.9], rx: H, ry: 0.8 },
+      { n: 'metal_trash_can', p: [-10.2, 0, -3.7], ry: 0.9 }, { n: 'cardboard_box_01', p: [9.4, 0, -3.5], ry: 0.4, s: 1.5 }, { n: 'cardboard_box_01', p: [10.0, 0, -3.2], ry: -0.5, s: 1.4 },
+      { n: 'barrel_03', p: [10.3, 0, -5.4] }, { n: 'barrel_03', p: [10.9, 0, -4.8], ry: 1 }, { n: 'old_military_crate', p: [-10.6, 0, -5.0], ry: 0.3 },
+    ], { k: 0.82, tint: '#ffe9d6' });
+    // (the third car is built by hand only where the covered one is missing)
+    if (!real.children.length) k.at(-8.0, 0, -11.5, 0, 1.3, 0, () => saloon('#59262a', false));
     // The toppled street lamp, still trying; the leaning signal; the hydrant.
     k.at(5.2, 0, -3.3, 0, 0.25, 0, () => { k.cyl(stone, 4.2, 0, 0, 0.3, 0.24, 0.5, 14); k.bar(black, [4.1, 0.55, 0], [-0.2, 0.42, 0.5], 0.075, 12); k.bar(black, [-0.2, 0.42, 0.5], [-0.9, 0.62, 0.62], 0.05, 10); k.box(black, -1.15, 0.5, 0.66, 0.62, 0.14, 0.3); k.box(P('#ffe0b0', 'plain', 5, 1), -1.18, 0.48, 0.7, 0.46, 0.03, 0.2); });
     k.at(2.6, 0, -6.6, 0, 0, 0.2, () => { k.cyl(steel, 0, 0, 0, 0.1, 0.07, 4.6, 14); k.cyl(steel, 0, 0, 0, 0.17, 0.15, 0.5, 14); k.bar(steel, [0, 4.4, 0], [-1.7, 4.5, 0.2], 0.04, 8); });
@@ -231,7 +243,18 @@ export class Avenue extends Base {
     this.falling(f, worse);
     this.crews(f);
     this.stride(f, worse);
+    for (const s of SIDES) if (this.went[s < 0 ? 0 : 1] < 0.9) this.gas(f, s, this.went[s < 0 ? 0 : 1]);
     if (this.flash > 0) { const q = this.flash * this.flash * 0.16; this.u.uFlash.value.setRGB(q * 1.5, q * 0.8, q * 0.35); this.gain = this.flash * 0.4; } else { this.u.uFlash.value.setRGB(0, 0, 0); this.gain = 0; }
+  }
+
+  /** The leak at the end of the crossing burns off in one breath, between the road blocks and in front of them. */
+  private gas(f: ArenaFrame, side: number, t: number) {
+    const { glow, soft, dt, dim } = f, n = this.low ? 0.45 : 1, k = Math.max(0, 1 - t / 0.5), x = side * (WALL - 0.45);
+    if (k > 0) {
+      glow.emit(GUST, x, 0.35, 0.05, times(70 * k * n, dt), this.fire, 0, 1.1); glow.emit(GUST, x + side * 0.2, 0.3, -0.5, times(40 * k * n, dt), this.fireHot, 0, 0.8); glow.emit(EMBER, x, 0.8, 0, times(60 * k * n, dt), this.fireHot, 1.57, 1.6);
+      glow.put(CELL.dot, x, 1.4, 0.2, 5.2 * k + 1, 5.6 * k + 1, 0, this.fire, 0.45 * k * dim, 1.3);
+    }
+    if (t > 0.15) soft.emit(SMOKE, x, 1.6, -0.6, times(7 * n, dt), SOOT, 1.57, 0.5);
   }
 
   /** A tower on the left loses a piece now and then. */
@@ -289,6 +312,12 @@ export class Avenue extends Base {
   }
   shake(x: number, s: number, f: ArenaFrame) { super.shake(x, s, f); this.swingV += (x < 1 ? 1 : -1) * s * 4; }
   bump(side: number, y: number, f: ArenaFrame) { super.bump(side, y, f); this.swingV += side * 8; f.glow.emit(GLASS, side * 10.5, 2.6, -5.6, this.low ? 12 : 30, this.glass, side < 0 ? 0.4 : 2.7, 1.1); }
+  hazard(side: number, f: ArenaFrame) {
+    super.hazard(side, f);
+    this.flash = Math.max(this.flash, 0.7);
+    const x = side * (WALL - 0.4), away = side < 0 ? 0.9 : Math.PI - 0.9;
+    f.glow.emit(GUST, x, 0.4, 0, this.low ? 6 : 14, this.fireHot, 0, 1.2); f.glow.emit(GLASS, x, 1.2, 0.1, this.low ? 8 : 20, this.glass, away, 1.1); f.glow.emit(BURST, x, 0.6, 0.1, this.low ? 8 : 20, this.fireHot, away, 1.2);
+  }
   play(i: number) { if (i === 0) { this.walk.x = -6; this.walk.dir = 1; } else if (i === 1) this.slab.t = 0; else if (i === 2) { this.van.x = 99; this.van.t = 0; } }
 }
 const SOOT = C('#171412');

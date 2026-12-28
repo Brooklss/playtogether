@@ -16,7 +16,7 @@ import { wind } from '../cape';
 import { City, FACE, beacons, haze, words, type Beacon, type TowerLook } from '../scenery';
 import { CELL, rng, type Style } from '../sprites';
 import { SetKit, sky, tex, type Bake, type Lamp } from '../stagekit';
-import { Base, C, P, SIDES, WALL, between, finish, step01, times } from './base';
+import { BURST, Base, C, JET, P, Parts, SIDES, WALL, between, finish, step01, times } from './base';
 import { LOOP, Whips, express, line, onlyInView, rolling, smear, stencils, tunnel, type Express, type Tunnel } from './trainline';
 
 /** The masts stand this far apart; the contact wire hangs this high over the roof. */
@@ -37,6 +37,8 @@ export class NightLine extends Base {
     intro: { from: [-7, 3.6, 10], at: [12, 1.5, -34] },
   };
   private rail = line();
+  /** Two leaves and the dark behind them for each end: only there while the doors beat (see `slam`). */
+  private leaves = new Parts(6); private doors: THREE.Mesh;
   private speed = 23;
   private rain: ReturnType<Base['drift']>; private splash: ReturnType<Base['drift']>;
   /** The express: relative speed (0 = none about) and seconds to the next. */
@@ -77,6 +79,9 @@ export class NightLine extends Base {
     for (const b of own) { tips.push(b); tipRoll.push(0, 0); }
     this.lamps = this.put(rolling(beacons(bin, u, tips), tipRoll, rail) as NonNullable<Base['lamps']>);
 
+    // ---- the far town, which hardly moves at all: a photograph of one (see scans.ts)
+    this.far('skyline', { z: -230, w: 800, h: 120, y: 2, k: 0.7, sat: 0.55, tint: '#c2cce4', top: 0.5, times: 2 });
+
     // ---- what goes by close to the car
     const w = new Whips(), iron = '#0c0e11', galvd = '#1b1f24';
     w.wall(-9.6, -8, -0.42, '#1c1d1f');
@@ -115,6 +120,11 @@ export class NightLine extends Base {
     for (let i = 0; i < 4; i++) k.add(new THREE.TorusGeometry(0.24 - (i % 2) * 0.02, 0.026, 6, 22).rotateX(Math.PI / 2), rubber, -3.35, 0.03 + i * 0.045, -1.75);
     k.at(4.35, 0, -1.72, 0, 0.04, 0, () => { k.box(P('#4c5a50', 'rust'), 0, 0.06, 0, 1.5, 0.5, 0.6); for (const x of [-0.7, -0.24, 0.35, 0.7]) k.box(black, x, 0.06, 0.302, 0.03, 0.5, 0.012); k.box(P('#6a5436', 'rust'), -0.2, 0.56, 0, 0.9, 0.16, 0.56, 0, 0, 0.03); for (const x of [-0.45, 0.1, 0.6]) { k.box(P('#a8641c', 'plain'), x, 0.05, 0.306, 0.06, 0.52, 0.008); k.box(P('#a8641c', 'plain'), x, 0.72 - (x > 0.3 ? 0.155 : 0), 0, 0.06, 0.01, 0.6); } for (const x of [-0.6, 0.6]) k.box(P('#4a3c30', 'plain'), x, 0, 0, 0.14, 0.07, 0.62); });
     k.box(yellow, 7.5, 0, -1.85, 0.5, 0.13, 0.2); k.box(yellow, -7.4, 0, -1.85, 0.5, 0.13, 0.2);
+    // Real things lashed to the roof (scanned, see scans.ts): a crate, two drums, a spare tyre.
+    this.dress([
+      { n: 'old_military_crate', p: [-7.2, 0, -1.45], ry: 0.06 }, { n: 'barrel_03', p: [6.3, 0, -1.6] }, { n: 'barrel_03', p: [6.95, 0, -1.55], ry: 1.7 },
+      { n: 'old_tyre', p: [2.4, 0.09, -1.7], rx: Math.PI / 2 }, { n: 'old_tyre', p: [2.45, 0.25, -1.68], rx: Math.PI / 2, ry: 0.9 },
+    ], { k: 0.85, tint: '#e4ecf8' });
     this.put(k.build(bake));
 
     // Both ends: the doors of the containers on the next cars, two high.
@@ -147,7 +157,7 @@ export class NightLine extends Base {
       { p: [-9.25, 2.5, -1.05], c: '#ffd2a0', r: 0.14, k: 380 }, { p: [9.25, 2.5, -1.05], c: '#e2eeff', r: 0.14, k: 340 }, { p: [0, 1.0, -4.5], c: '#ffd9a8', r: 2.4, k: 0.5, b: 1 }, { p: [-7, 1.0, -4.5], c: '#ffd9a8', r: 2.4, k: 0.5, b: 1 }, { p: [7, 1.0, -4.5], c: '#ffd9a8', r: 2.4, k: 0.5, b: 1 }, { p: [-6.75, 0.3, -2.04], c: '#ffb060', r: 0.07, k: 200 }, { p: [2.25, 0.3, -2.04], c: '#ffb060', r: 0.07, k: 200 }, { p: [-2.25, 0.3, -2.04], c: '#ffb060', r: 0.07, k: 200 },
     ] }, bake);
     this.rain = this.drift({ n: 1500, c: '#9fb0c4', k: 0.3, box: [-12, 0, -7, 12, 9, 5], v: [-12, -11, 0], swirl: 0, size: 0, rain: 0.62 });
-    this.splash = this.drift({ n: 460, c: '#aebccc', k: 0.7, box: [-9, 0, -2.2, 9, 0.09, 3], v: [-5, 0.5, 0], swirl: 0, size: 0.022 });
+    this.doors = this.gates(bake); this.splash = this.drift({ n: 460, c: '#aebccc', k: 0.7, box: [-9, 0, -2.2, 9, 0.09, 3], v: [-5, 0.5, 0], swirl: 0, size: 0.022 });
   }
 
   protected live(f: ArenaFrame) {
@@ -200,6 +210,8 @@ export class NightLine extends Base {
     wind.x = -(4.5 + 3 * tense + 3.5 * storm) * gust * (1 - 0.3 * inside);
     if (!this.low && inside < 0.4) soft.emit(SPRAYED, between(-9, 9), 0.08, between(-2, 0.5), times(5 + 14 * tense, dt), this.steam, Math.PI);
 
+    this.slam();
+
     // ---- the storm behind it all
     const b = this.bolt; b.next -= dt * (0.25 + 0.75 * storm);
     if (b.next <= 0) { b.next = between(5, 10); b.x = between(-62, 62); b.r = between(-0.25, 0.25); if (inside < 0.2) { b.t = 0.45; this.flash = 1; b.thunder = between(0.7, 1.4); } }
@@ -208,6 +220,34 @@ export class NightLine extends Base {
     const fl = this.flash * this.flash * 0.26 * open; u.uFlash.value.setRGB(fl * 0.8, fl * 0.92, fl * 1.25); this.gain += this.flash * this.flash * 0.7 * open;
   }
   private ready = new Set<THREE.Object3D>();
+
+  /** The lower doors of both end containers once more, on hinges, with the empty inside behind them. The real ones are part of the barrier and cannot move. */
+  private gates(bake: Bake) {
+    const m = new SetKit(this.bin, this.u, this.low), galv = { ...P('#8f9599', 'metal'), rough: 0.5 };
+    for (const s of SIDES) {
+      const at = s < 0 ? 0 : 3, frame = P(s < 0 ? '#6a2f22' : '#2f4d5c', 'steel');
+      m.now = at; m.box(P('#050506', 'plain'), 0, 0.14, 0, 0.02, 2.3, 3.2);
+      // Each leaf hangs at its hinge and reaches towards the middle of the doorway.
+      for (const e of [0, 1]) { const d = e ? -1 : 1; m.now = at + 1 + e; m.box(frame, 0, 0.17, d * 0.8, 0.06, 2.24, 1.58); for (const Y of [0.55, 1.15, 1.75]) m.box(frame, -s * 0.04, Y, d * 0.8, 0.02, 0.32, 1.36); for (const z of [0.4, 1.25]) m.bar(galv, [-s * 0.07, 0.1, d * z], [-s * 0.07, 2.48, d * z], 0.021, 8); }
+    }
+    const mesh = this.put(m.build({ ...bake, occ: undefined, free: true, haze: 0, amb: 0.12, lamps: [] }, undefined, this.leaves.m));
+    for (let i = 0; i < 6; i++) this.leaves.hide(i);
+    mesh.onAfterRender = () => { this.ready.add(mesh); };
+    return mesh;
+  }
+  /** The slipstream gets in behind the doors: they burst open over whoever was thrown at them, beat once more, and fall shut. */
+  private slam() {
+    let any = false;
+    for (const s of SIDES) {
+      const i = s < 0 ? 0 : 1, at = i * 3, w = this.went[i], L = this.leaves;
+      if (w > 1.05) { for (let j = 0; j < 3; j++) L.hide(at + j); continue; }
+      any = true;
+      const a = w < 0.09 ? 1.9 * w / 0.09 : w < 0.6 ? 1.9 - 0.45 * Math.sin((w - 0.09) * 18) * (0.7 - w) : 1.9 * (1 - step01(0.6, 1.05, w)), x = s * (WALL - 0.09);
+      L.set(at, x + s * 0.03, 0, -0.45);
+      L.set(at + 1, x, 0, -2.03, 0, -s * a); L.set(at + 2, x, 0, 1.13, 0, s * a);
+    }
+    this.doors.visible = any || !this.ready.has(this.doors); // (drawn once at the start, all folded away, so that it is ready)
+  }
   private spit = 0; private spitZ = OWN;
 
   private arc(f: ArenaFrame, x: number, z: number, storm: number) {
@@ -222,6 +262,12 @@ export class NightLine extends Base {
   cue(c: Cue, _x: number, f: ArenaFrame) {
     if (c === 'ko') { this.flash = 1.2; this.spit = 0.4; this.spitZ = OWN; for (const x of [-4, 0, 4]) f.glow.emit(ARC, x, WIRE, OWN, this.low ? 8 : 20, this.blue, Math.PI, 1); }
     if (c === 'round') { if (this.ex.at.w < 0.5) this.exGo = Math.min(this.exGo, 0.4); this.tunGo = Math.max(this.tunGo, 9); }
+  }
+  hazard(side: number, f: ArenaFrame) {
+    super.hazard(side, f);
+    const x = side * (WALL - 0.3), away = side < 0 ? 0 : Math.PI;
+    for (const y of [0.5, 1.2, 1.9]) { f.soft.emit(JET, x, y, -0.4, this.low ? 3 : 7, this.steam, away, 1.2); f.glow.emit(BURST, x, y, 0.2, this.low ? 4 : 10, this.shed.spark, away, 1.1); }
+    f.glow.emit(ARC, side * 9, 2.4, 0, this.low ? 6 : 14, this.blue, Math.PI, 0.8);
   }
   /** Development: 0 the express from ahead, 1 the express alongside, 2 a tunnel, 3 lightning, 4 the wires. */
   play(i: number) { if (i < 2) this.depart(i === 1, 0); else if (i === 2) this.tun.ends.set(40, 40 + this.speed * 5); else if (i === 3) this.bolt.next = 0; else { this.spit = 0.5; this.spitZ = OWN; } }

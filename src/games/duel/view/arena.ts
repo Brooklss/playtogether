@@ -83,6 +83,8 @@ export interface Arena {
   shake(x: number, strength: number, f: ArenaFrame): void;
   /** Somebody hit the barrier at the left (-1) or right (1) end. */
   bump(side: number, y: number, f: ArenaFrame): void;
+  /** What stands at the left (-1) or right (1) end has gone off on somebody (sim/ends.ts). Comes on top of the `bump`. */
+  hazard(side: number, f: ArenaFrame): void;
   cue(c: Cue, x: number, f: ArenaFrame): void;
   /** Shaking of the ground the camera should feel; the view takes it and sets it back to 0. */
   rumble: number;

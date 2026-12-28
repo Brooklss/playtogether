@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import type { LookPreviewFactory } from '../../../platform/types';
-import { ROSTER as FIGHTERS, unpackPick } from '../config/fighters';
+import { ROSTER as FIGHTERS, moveKey, unpackPick } from '../config/fighters';
 import { MOVES, MOVE_DATA } from '../sim/moves';
 import { throwPose } from '../sim/throws';
 import type { FighterState, MoveDef, MoveSlot } from '../sim/types';
@@ -78,7 +78,7 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
   let dragging = false, lastX = 0, lastY = 0, idle = 2;
   let clock = 0, showT = 2.5, showIdx = 0, ticks = 0;
   let def: MoveDef | undefined, string: MoveSlot[] = [], link = 0;
-  const moveOf = (slot: MoveSlot) => (MOVES as Record<string, Record<string, MoveDef> | undefined> | undefined)?.[FIGHTERS[fs.fighter].id]?.[slot];
+  const moveOf = (slot: MoveSlot) => (MOVES as Record<string, Record<string, MoveDef> | undefined> | undefined)?.[moveKey(FIGHTERS[fs.fighter])]?.[slot];
   const fs: FighterState = {
     fighter: 0, x: 0, y: 0, vx: 0, vy: 0, facing: 1, health: 1, maxHealth: 1, meter: 0,
     state: 'idle', move: null, stateTicks: 0, combo: 0, reel: 'none', recharge: [0, 0], style: 0, holding: -1, wins: 0,
@@ -89,7 +89,7 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
   const foe: FighterState = { ...fs, facing: -1 };
   const showFoe = (on: boolean) => { if (extra) { extra.root.visible = on; extra.world.visible = on; } };
   const throwTick = (dt: number) => {
-    const m = fs.move === 'throw' ? MOVE_DATA[FIGHTERS[fs.fighter].id].throw : null, t = m?.throw;
+    const m = fs.move === 'throw' ? MOVE_DATA[moveKey(FIGHTERS[fs.fighter])].throw : null, t = m?.throw;
     if (!model || !m || !t || fs.state !== 'attack' || fs.stateTicks > t.release + 34) { showFoe(false); return; }
     if (!extra) { extra = new FighterModel(core, fs.fighter, outfit, colour, true, rim, core.preset.shadows !== 'none'); turntable.add(extra.root); scene.add(extra.world); extra.snap(); }
     const k = fs.stateTicks, S = m.def.startup;
@@ -239,7 +239,7 @@ export const createPreview: LookPreviewFactory = async ({ render: core, assets, 
         fs.state = 'attack'; fs.move = 'heavy'; fs.stateTicks = dbg.tick;
       } else
       if (dbg.slot) {
-        const id = FIGHTERS[fs.fighter].id;
+        const id = moveKey(FIGHTERS[fs.fighter]);
         def = (MOVES as Record<string, Record<string, MoveDef> | undefined> | undefined)?.[id]?.[dbg.slot];
         fs.state = 'attack'; fs.move = dbg.slot as MoveSlot; fs.stateTicks = dbg.tick;
       } else if (dbg.state) {

@@ -74,6 +74,22 @@ for (const f of FLOORS) {
   floors[`slide_${f}`] = loop(1.1, (p) => scrape(p, f, 0, p.seconds, 1, true));
 }
 
+/** Something soft and wet giving way: a few blobs that open upwards, each with a bubble in it. */
+function squelch(p: Pad, t: number, dur: number, n: number, g = 1) {
+  for (let i = 0; i < n; i++) {
+    const at = t + dur * Math.pow(p.r(), 1.5), f = p.between(280, 720), k = g * (1 - 0.5 * (at - t) / dur);
+    p.noise({ t: at, dur: p.between(0.03, 0.07), f0: f, f1: f * p.between(1.5, 2.3), q: 3, g: 0.8 * k, a: 0.004 }).tone({ t: at, dur: p.between(0.02, 0.04), f0: f * 0.55, f1: f, g: 0.35 * k, a: 0.003 });
+  }
+}
+/** Drops on the floor, a few of them fat. */
+function drops(p: Pad, t: number, dur: number, n: number, g = 1) {
+  for (let i = 0; i < n; i++) {
+    const at = t + dur * Math.pow(p.r(), 1.4), fat = p.r() < 0.25, f = fat ? p.between(420, 800) : p.between(1000, 2800), k = g * (fat ? 1 : p.between(0.25, 0.7));
+    p.noise({ t: at, dur: fat ? 0.03 : 0.014, f0: f, f1: f * 0.7, q: 1.5, g: k, a: 0.0006 });
+    if (fat) p.tone({ t: at + 0.004, dur: 0.025, f0: f, f1: f * 1.6, g: 0.3 * k, a: 0.002 });
+  }
+}
+
 // ----------------------------------------------------------------- the table
 
 const hill = 0.6;
@@ -86,6 +102,8 @@ export const SOUNDS = {
   thudM: one(4, 0.34, (p) => { const j = p.between(0.92, 1.1); p.tone({ dur: 0.21, f0: 178 * j, f1: 62, drop: 0.022 }).noise({ dur: 0.11, f0: 720 * j, f1: 150, type: 'lp', q: 1.5, g: 1 }).noise({ dur: 0.05, f0: 420, q: 1.6, g: 0.5 }).drive(1.9); }),
   thudL: one(3, 0.6, (p) => { const j = p.between(0.94, 1.08); p.tone({ dur: 0.36, f0: 165 * j, f1: 46, drop: 0.03 }).noise({ dur: 0.17, f0: 900 * j, f1: 110, type: 'lp', q: 1.6, g: 1.1 }).noise({ t: 0.012, dur: 0.09, f0: 330, q: 1.4, g: 0.7 }).drive(2.8); }),
   sub: one(2, 0.75, (p, i) => p.tone({ dur: 0.62, f0: i ? 88 : 80, f1: i ? 36 : 33, drop: 0.07, a: 0.004, k: 5 }).drive(1.4)),
+  // (short and very low, for the heaviest: felt before `sub` has begun to roll)
+  punch: one(2, 0.24, (p) => { p.tone({ dur: 0.18, f0: p.between(122, 134), f1: 44, drop: 0.028, a: 0.002 }).noise({ dur: 0.02, f0: 320, type: 'lp', g: 0.5 }).drive(1.8); }),
   // … what touched …
   fist: one(5, 0.12, (p) => { const j = p.between(0.88, 1.15); p.noise({ dur: 0.034, f0: 2100 * j, f1: 780, q: 0.7, a: 0.0005 }).noise({ dur: 0.011, f0: 3800, type: 'hp', g: 0.55, a: 0.0003 }).noise({ t: p.between(0.007, 0.012), dur: 0.05, f0: 1050 * j, f1: 500, q: 0.8, g: 0.6 }); }),
   foot: one(4, 0.2, (p) => { const j = p.between(0.9, 1.12); p.noise({ dur: 0.055, f0: 1500 * j, f1: 420, q: 0.7, a: 0.0006 }).noise({ dur: 0.013, f0: 3000, type: 'hp', g: 0.42, a: 0.0004 }).ring({ f: [270 * j, 430 * j], ring: 0.06, g: 0.5 }).noise({ t: 0.014, dur: 0.1, f0: 760, f1: 300, q: 0.9, g: 0.5 }); }),
@@ -95,10 +113,16 @@ export const SOUNDS = {
   cut: one(4, 0.32, (p) => { const j = p.between(0.9, 1.12); p.noise({ dur: 0.1, f0: 6800 * j, f1: 2100, q: 1.1, a: 0.002 }).noise({ t: 0.006, dur: 0.06, f0: 1300, f1: 600, q: 0.8, g: 0.7 }).ring({ f: [2790, 4180, 6350, 7900].map((f) => f * j), ring: 0.2, g: 0.28, tilt: 0.3 }); }),
   shaft: one(4, 0.24, (p) => { const j = p.between(0.92, 1.1); p.ring({ f: [345, 905, 1660, 2540].map((f) => f * j), ring: 0.11, tilt: 0.4 }).noise({ dur: 0.022, f0: 2500, f1: 1300, q: 0.9, g: 0.8, a: 0.0003 }); }),
   vane: one(4, 0.75, (p) => { const j = p.between(0.96, 1.05); p.ring({ f: [418, 1157, 1893, 2741, 4120].map((f) => f * j), ring: 0.55, g: 0.8, tilt: 0.55 }).noise({ dur: 0.04, f0: 2700, f1: 800, q: 0.7, a: 0.0004 }).ring({ f: [171 * j], ring: 0.18, g: 0.6 }); }),
+  // (the head of the hammer is a lump of iron under the ring of `vane`)
+  maul: one(3, 0.5, (p) => { const j = p.between(0.95, 1.06); p.ring({ f: [96, 163, 247, 391].map((f) => f * j), ring: 0.3, tilt: 0.7 }).tone({ dur: 0.3, f0: 132 * j, f1: 40, drop: 0.028, g: 1.2 }).noise({ dur: 0.07, f0: 800, f1: 160, type: 'lp', q: 1.3, g: 0.9 }).drive(2.2); }),
+  // (a spear goes in at one point; talons rake, one after the other)
+  pierce: one(4, 0.34, (p) => { const j = p.between(0.92, 1.1); p.noise({ dur: 0.014, f0: 4400, type: 'hp', g: 0.8, a: 0.0003 }).noise({ dur: 0.08, f0: 850 * j, f1: 2500, q: 1.3, a: 0.002 }).tone({ dur: 0.1, f0: 205 * j, f1: 92, drop: 0.016, g: 0.8 }).ring({ f: [690, 1720, 3130].map((f) => f * j), ring: 0.2, g: 0.32, tilt: 0.4 }); }),
+  claw: one(4, 0.34, (p) => { for (let i = 0; i < 4; i++) { const t = i * p.between(0.017, 0.026), j = p.between(0.88, 1.12); p.noise({ t, dur: 0.075, f0: 6400 * j, f1: 2100, q: 1.5, g: 0.8, a: 0.001 }).ring({ t, f: [1870 * j, 3240 * j, 5010 * j], ring: 0.08, g: 0.22 }); } p.noise({ t: 0.02, dur: 0.14, f0: 1500, f1: 600, q: 0.8, g: 0.7, flutter: [48, 0.7] }); }),
   // … what it met …
   cloth: one(4, 0.2, (p) => p.noise({ dur: 0.13, f0: p.between(800, 1200), f1: 420, q: 0.6, a: 0.006 }).noise({ t: 0.02, dur: 0.08, f0: 2600, q: 0.7, g: 0.25, a: 0.01 })),
   plate: one(4, 0.6, (p) => { const j = p.between(0.95, 1.06); p.ring({ f: [287, 463, 742, 1108, 1693, 2467, 3380].map((f) => f * j), ring: 0.36, tilt: 0.65 }).noise({ dur: 0.02, f0: 3100, f1: 1500, q: 0.8, g: 0.8, a: 0.0003 }); }),
   scales: one(4, 0.36, (p) => p.grains({ dur: 0.17, n: 15, lo: 1900, hi: 4800, ring: 0.035, g: 0.8, k: 2.2 }).noise({ dur: 0.05, f0: 1400, f1: 700, q: 0.8, g: 0.4 })),
+  slab: one(2, 1.1, (p) => { p.ring({ f: [61, 94, 143, 228, 351], ring: 0.7, tilt: 0.7, g: 1.1 }).noise({ dur: 0.16, f0: 1100, f1: 120, type: 'lp', q: 1.2, g: 1.1 }).tone({ dur: 0.4, f0: 118, f1: 38, drop: 0.04, g: 1 }).drive(1.9); p.grains({ t: 0.05, dur: 0.7, n: 24, lo: 500, hi: 3000, g: 0.28, len: 0.014 }); }), // (the end of the stage)
   // … a guard instead of a body …
   guard: one(4, 0.22, (p) => { const j = p.between(0.92, 1.1); p.noise({ dur: 0.075, f0: 680 * j, f1: 260, type: 'lp', q: 1.6 }).tone({ dur: 0.1, f0: 172 * j, f1: 108, drop: 0.02, g: 0.7 }).noise({ dur: 0.02, f0: 1250, q: 1.2, g: 0.35 }); }),
   guardPlate: one(4, 0.24, (p) => { const j = p.between(0.95, 1.06); p.ring({ f: [254, 402, 655, 1010].map((f) => f * j), ring: 0.1, tilt: 0.9, g: 0.9 }).noise({ dur: 0.06, f0: 800, f1: 320, type: 'lp', q: 1.2, g: 0.7 }); }),
@@ -112,6 +136,19 @@ export const SOUNDS = {
     p.noise({ dur: 0.03, f0: 4800, type: 'hp', a: 0.0003, g: 1.2 }).noise({ dur: 0.5, f0: 5200, f1: 140, type: 'lp', q: 0.9, a: 0.001, g: 1.5 }).tone({ dur: 1.7, f0: 190, f1: 31, drop: 0.09, k: 4.5, g: 1.7 }).drive(3);
     p.noise({ t: 0.05, dur: 3.1, f0: 380, f1: 70, type: 'lp', q: 1.1, g: 0.5, a: 0.12, k: 4 }).grains({ t: 0.12, dur: 1.7, n: 60, lo: 500, hi: 3600, g: 0.2 }).ring({ t: 0.01, f: [147, 221, 333, 512, 790], ring: 1.8, g: 0.22, tilt: 0.7 });
   }),
+
+  // --- blood: under a clean blow, a while after it, and when something comes off
+  wet: one(5, 0.26, (p) => { const j = p.between(0.88, 1.12); p.noise({ dur: 0.08, f0: 760 * j, f1: 190, type: 'lp', q: 1.7 }).noise({ dur: 0.045, f0: 1700 * j, f1: 560, q: 0.8, g: 0.6, a: 0.0006 }); squelch(p, 0.008, 0.13, 5); }),
+  gash: one(4, 0.34, (p) => { const j = p.between(0.9, 1.1); p.noise({ dur: 0.06, f0: 5000 * j, f1: 1500, q: 1.1, g: 0.8, a: 0.001 }).noise({ t: 0.008, dur: 0.15, f0: 1900 * j, f1: 480, q: 0.9, g: 0.8, flutter: [44, 0.6] }); squelch(p, 0.03, 0.18, 6); }),
+  patter: one(4, 0.75, (p) => drops(p, 0, 0.62, 22)),
+  spurt: one(3, 0.7, (p) => { p.noise({ dur: 0.2, f0: 520, f1: 1500, q: 0.9, g: 0.7, hill: 0.25 }); squelch(p, 0.01, 0.16, 5, 0.8); drops(p, 0.2, 0.42, 12, 0.6); }),
+  cleave: one(3, 1.5, (p) => {
+    p.noise({ dur: 0.05, f0: 5800, f1: 1700, q: 0.8, a: 0.0005 }).tone({ dur: 0.34, f0: 150, f1: 42, drop: 0.032, g: 1.3 }).noise({ dur: 0.14, f0: 850, f1: 140, type: 'lp', q: 1.5, g: 1 }); // it bites …
+    p.noise({ t: 0.04, dur: 0.4, f0: 2500, f1: 620, q: 0.9, g: 0.9, a: 0.02, k: 4, flutter: [33, 0.75] }).noise({ t: 0.05, dur: 0.46, f0: 900, f1: 260, q: 1.1, g: 0.9, a: 0.03, k: 4, flutter: [21, 0.65] }); // … tears through …
+    p.grains({ t: 0.05, dur: 0.24, n: 18, lo: 480, hi: 2100, g: 0.9, len: 0.016 }).ring({ t: p.between(0.09, 0.12), f: [286, 541, 917], ring: 0.07, g: 0.9 }).drive(1.9);
+    squelch(p, 0.18, 0.6, 16, 0.6); drops(p, 0.5, 0.85, 24, 0.35); // … and pours
+  }),
+  flop: one(3, 0.5, (p) => { const j = p.between(0.92, 1.08); p.tone({ dur: 0.2, f0: 124 * j, f1: 47, drop: 0.028, g: 1.1 }).noise({ dur: 0.12, f0: 560 * j, f1: 120, type: 'lp', q: 1.5 }).noise({ dur: 0.03, f0: 1600, f1: 620, q: 0.8, g: 0.6, a: 0.0006 }); squelch(p, 0.015, 0.2, 6, 0.8); }),
 
   // --- the air moved by a limb or a weapon
   whooshS: one(4, 0.16, (p) => p.noise({ dur: p.between(0.11, 0.14), f0: 850, f1: p.between(2100, 2700), q: 1.1, hill, pass: true })),

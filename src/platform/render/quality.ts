@@ -92,7 +92,8 @@ export function detectQuality(gpu: string): QualityName {
   if (mobile) return /apple gpu|adreno \(tm\) 7|mali-g7[1-9]|xclipse/.test(g) ? 'medium' : 'low';
   if (/rtx|radeon rx [5-9]|rx [67]\d{3}|arc a7|apple m[2-9]/.test(g)) return cores >= 8 ? 'ultra' : 'high';
   if (/gtx 1[0-9]{3}|gtx 9[6-8]0|radeon rx|apple m1|radeon pro/.test(g)) return 'high';
-  if (/iris xe|iris\(r\) xe|radeon\(tm\) graphics|radeon graphics|vega|arc/.test(g)) return 'medium';
+  // (the small laptop cards, a GeForce MX or a GTX 1050 and below, are nearer a built-in chip than a desktop card)
+  if (/iris xe|iris\(r\) xe|radeon\(tm\) graphics|radeon graphics|vega|arc|geforce mx|\bmx ?\d{3}\b|gt ?\d{3,4}m?\b/.test(g)) return 'medium';
   if (/intel|uhd|hd graphics|mali|adreno|powervr/.test(g)) return 'low';
   return cores >= 8 ? 'high' : 'medium';
 }

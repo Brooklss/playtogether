@@ -44,13 +44,13 @@ float cCrack(vec3 p) { vec3 i = floor(p), f = fract(p); float a = 9.0, b = 9.0;
     if (d < a) { b = a; a = d; } else if (d < b) b = d; }
   return sqrt(b) - sqrt(a); }
 uniform sampler2D uWear;
-float cHeight; float cGlow; float cStitch; float cBare; float cDirt;
+float cHeight; float cGlow; float cStitch; float cBare; float cDirt; float cBrush;
 ${DAMAGE_DECL}`;
 const FRAG_COLOR = /* glsl */ `#include <color_fragment>
 int kind = int(vKind + 0.5);
 float px = max(length(fwidth(vP)), 1e-6);          // metres per pixel
 float fine = 1.0 - smoothstep(0.0009, 0.0028, px);  // detail fades out with distance
-cHeight = 0.0; cGlow = vFx.x * 0.5; cStitch = 0.0; cBare = 0.0;
+cHeight = 0.0; cGlow = vFx.x * 0.5; cStitch = 0.0; cBare = 0.0; cBrush = 0.0;
 vec3 col = vCol * vFx.y; { float cl = dot(col, vec3(0.3, 0.55, 0.15)); col = mix(vec3(cl), col, 0.86); }
 vec2 wu = vP.xy * vec2(1.0, 1.1) + vP.z * vec2(0.83, 0.31);
 vec4 wr = texture2D(uWear, wu * 3.4), wf = texture2D(uWear, wu.yx * 11.0 + 0.4);
@@ -59,16 +59,21 @@ cDirt = smoothstep(0.42, 0.7, grime);
 if (kind == 1 || kind == 8) {        // woven cloth: a fine twill (knit: coarse ribs)
   float s = kind == 8 ? 330.0 : 900.0;
   float w = kind == 8 ? sin(vFx.z * s) : sin((vP.x + vP.y) * s) * sin((vP.y - vP.x + vP.z) * s);
-  float wfade = 1.0 - smoothstep(0.0005, 0.0012, px);   // gone before it can shimmer
-  cHeight = w * (kind == 8 ? 0.0009 : 0.00018) * wfade + wr.r * 0.0042;
-  col *= (0.66 + 0.56 * grime) * (0.84 + 0.3 * wr.r) + 0.05 * w * wfade;
+  float wfade = 1.0 - smoothstep(kind == 8 ? 0.0042 : 0.0005, kind == 8 ? 0.0080 : 0.0012, px);   // gone before it can shimmer (ribs are wide: they last to where a fight is watched from)
+  // Canvas seen from a distance: a coarse cross weave, a thumb wide.
+  vec2 cv = abs(fract(vec2(wu.x + wu.y, wu.x - wu.y) * 26.0) - 0.5);
+  float coarse = kind == 8 ? 0.0 : (smoothstep(0.5, 0.32, max(cv.x, cv.y)) - 0.7) * (1.0 - smoothstep(0.0062, 0.0115, px));
+  cHeight = w * (kind == 8 ? 0.0011 : 0.00018) * wfade + wr.r * 0.0042 + coarse * 0.0010;
+  col *= (0.66 + 0.56 * grime) * (0.84 + 0.3 * wr.r) + (kind == 8 ? 0.08 : 0.05) * w * wfade + 0.10 * coarse;
 } else if (kind == 2) {              // leather: soft creases and worn patches
   float g = wf.g;
-  cHeight = g * 0.0006 + wr.r * 0.0030;
-  col = col * mix(0.55, 1.2, grime) + vec3(0.05, 0.04, 0.03) * edgeW * 0.6; cBare = wr.a * 0.5;
+  // (creases a hand wide, which can be seen from a distance, over the fine grain)
+  float fold = texture2D(uWear, wu * 7.0 + 0.17).r;
+  cHeight = g * 0.0006 + wr.r * 0.0030 + fold * 0.0016;
+  col = col * mix(0.55, 1.2, grime) * (0.9 + 0.2 * fold) + vec3(0.05, 0.04, 0.03) * edgeW * 0.6; cBare = wr.a * 0.5;
 } else if (kind == 3) {              // brushed metal
   float b = texture2D(uWear, vec2(wu.x * 2.0, vP.y * 42.0)).g;
-  cHeight = b * 0.0001 * fine + wr.a * 0.0004;
+  cHeight = b * 0.0001 * fine + wr.a * 0.0004; cBrush = b - 0.5;
   col *= (0.62 + 0.5 * grime) * (0.9 + 0.2 * b); col = mix(col, col * vec3(0.42, 0.36, 0.30), cDirt * 0.55 * (1.0 - edgeW)); cBare = edgeW * 0.7 + wr.a * 0.5;
   col = mix(col, col * 1.45 + 0.05, edgeW * (0.3 + 0.7 * wf.g));   // rubbed bright where it is touched
 } else if (kind == 4) {              // moulded rubber: small raised dots
@@ -102,7 +107,8 @@ diffuseColor.rgb = col;
 // ---- battle damage (damage.ts) ----
 ${DAMAGE_WORN}`;
 const FRAG_ROUGH = /* glsl */ `#include <roughnessmap_fragment>
-roughnessFactor = clamp(vMat.z * (0.70 + 0.45 * grime + 0.25 * wf.g) + cDirt * 0.16 - cBare * 0.14 - (kind == 2 ? 0.10 : 0.0), 0.12, 1.0);
+// (brushed metal: the lines of the brush are in its shine, not only in its colour)
+roughnessFactor = clamp(vMat.z * (0.70 + 0.45 * grime + 0.25 * wf.g) + cDirt * 0.16 - cBare * 0.14 - (kind == 2 ? 0.10 : 0.0) + cBrush * 0.3, 0.12, 1.0);
 if (hSoft > 0.4) roughnessFactor = max(roughnessFactor, 0.62);
 // Rain: a film that runs down in streaks.
 { float film = uHk.x * clamp(0.35 + 0.7 * smoothstep(0.35, 0.65, texture2D(uWear, vec2((vP.x + vP.z) * 5.0, vP.y * 0.7)).g), 0.0, 1.0); roughnessFactor = mix(roughnessFactor, min(roughnessFactor, 0.24 + 0.12 * wf.g), film * 0.75); diffuseColor.rgb *= 1.0 - (hSoft > 0.0 ? 0.24 : 0.06) * film; }

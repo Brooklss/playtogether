@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { RenderCore } from '../../../platform/render/renderCore';
-import { ROSTER as FIGHTERS } from '../config/fighters';
+import { ROSTER as FIGHTERS, moveKey } from '../config/fighters';
 import { MOVES } from '../sim/moves';
 import type { DuelState, Projectile, ProjectileKind } from '../sim/types';
 import type { AnchorName } from './anchors';
@@ -787,7 +787,7 @@ export class Fx {
       if (f.state === 'attack' && f.move) {
         if (id === 'foldwalker' && hop && (f.move === 'special2' || f.move === 'crownArt')) powers.stepThrough(this, i, this.wasX[i], this.wasY[i], f.x, f.y);
         if ((f.move === 'special1' || f.move === 'special2' || f.move === 'crownArt')) { // (also while the blow hangs in hitstop: dt is 0 then and only what stands still is drawn)
-          const m = MOVES[FIGHTERS[f.fighter].id][f.move], u = f.stateTicks - m.startup;
+          const m = MOVES[moveKey(FIGHTERS[f.fighter])][f.move], u = f.stateTicks - m.startup;
           powers.during(this, i, f.move, f.stateTicks, u >= 0 && u < m.active, f.x, f.y, f.facing, dt);
         }
       }

@@ -121,6 +121,12 @@ export class Reactor extends Base {
     for (const [x, z] of FLOODS) k.at(x, 0, z, -0.45, 0, 0, () => { k.box(dark, 0, 0.36, 0, 0.42, 0.28, 0.12); k.box(P('#ffe6c4', 'plain', 3), 0, 0.39, -0.066, 0.36, 0.22, 0.01); for (const e of [-0.24, 0.24]) k.bar(galv, [e, 0.0, 0.2], [e, 0.52, 0], 0.014, 5); k.cable(black, [0, 0.4, 0.07], [Math.sign(x) * 1.4, 0.02, 0.5], 0.1, 0.012); });
     this.put(k.build(bake));
 
+    // ---- real things on the floor of the hall (scanned, see scans.ts)
+    this.dress([
+      { n: 'old_military_crate', p: [-8.6, 0, -4.4], ry: 0.25 }, { n: 'old_military_crate', p: [-8.5, 0.3, -4.45], ry: -0.1, s: 0.92 },
+      { n: 'barrel_03', p: [9.0, 0, -4.6] }, { n: 'barrel_03', p: [9.7, 0, -4.2], ry: 1.4 }, { n: 'cardboard_box_01', p: [-10.2, 0, -3.5], ry: 0.6, s: 1.5 }, { n: 'metal_trash_can', p: [6.6, 0, -5.2], ry: 0.5 },
+    ], { k: 0.85 });
+
     // ---- everything that moves
     const m = new SetKit(bin, u, this.low);
     for (let i = 0; i < 3; i++) { // containment rings: segmented, each with its own clamps and lights
@@ -245,6 +251,13 @@ export class Reactor extends Base {
       if (a.t < -0.6 - Math.random() * 4 * (1 - 0.7 * alarm)) { a.t = 0.22 + Math.random() * 0.25; a.r = Math.random() * 6; if (!this.low) glow.emit(BURST, s * 9.2, 3.7, -6.3, 6, this.arc, Math.PI / 2, 0.4); }
       if (a.t > 0) { const j = Math.floor(t * 28 + a.r) % 3; this.bolt(f, s * 9.2, 3.8, -6.6, s * 3.2, 5 + j * 0.6, -8.4, (j - 1 || 0.6) * 2.2); glow.put(CELL.dot, s * 9.2, 3.7, -6.2, 2.0, 2.0, 0, this.arc, 0.6 * dim); }
     }
+    for (const s of SIDES) {
+      const w = this.went[s < 0 ? 0 : 1]; if (w > 0.6) continue;
+      // The coil has found the mesh: down the post, and out of it into whoever was thrown there.
+      const k = 1 - w / 0.6, j = Math.floor(t * 24) % 3;
+      this.bolt(f, s * 9.2, 3.7, -6.2, s * 9.7, 2.9, -1.6, (j - 1 || 0.7) * 1.8); this.bolt(f, s * 9.68, 3.1, -0.6, s * 8.9, 0.5 + 0.35 * j, 0.15, (j % 2 ? 1 : -1) * 1.5);
+      glow.put(CELL.dot, s * 9.1, 1.2, 0.2, 3.4 * k + 0.8, 3.4 * k + 0.8, 0, this.arc, 0.45 * k * dim, 1.6); if (Math.random() < dt * 26 * k) glow.emit(BURST, s * 9.6, between(0.4, 3), between(-1.4, 0.6), this.low ? 3 : 7, this.arc, s < 0 ? 0 : Math.PI, 0.9);
+    }
     const r = this.roof; if ((r.t -= dt) < 0) { r.on = 0.35 + 0.3 * alarm; r.t = between(4, 9) * (1 - 0.7 * alarm) + 0.5; r.x = between(-5, 5); r.w = between(5, 9); r.seed = Math.random() * 9; if (alarm > 0.3) this.rumble = Math.max(this.rumble, 0.2); }
     if (r.on > 0) { r.on -= dt; const j = Math.floor(t * 26 + r.seed) % 4; for (const s of SIDES) this.bolt(f, r.x, 6.9, -9, r.x + s * r.w, 6.1 + 0.3 * j, -9, (j % 2 ? 1 : -1) * 2.4); glow.put(CELL.dot, r.x, 6.8, -9, 9, 4, 0, this.arc, 0.16 * dim); }
 
@@ -284,6 +297,11 @@ export class Reactor extends Base {
     if (c === 'blow') this.arcs[Math.random() < 0.5 ? 0 : 1].t = 0.35;
   }
   bump(side: number, y: number, f: ArenaFrame) { super.bump(side, y, f); this.arcs[side < 0 ? 0 : 1].t = 0.5; f.glow.emit(GLASS, side * (WALL - 0.1), Math.max(1, y), -0.5, this.low ? 6 : 16, this.arc, side < 0 ? 0.6 : 2.5); }
+  hazard(side: number, f: ArenaFrame) {
+    super.hazard(side, f);
+    this.arcs[side < 0 ? 0 : 1].t = 0.7; this.flash = Math.max(this.flash, 0.75);
+    f.glow.emit(BURST, side * (WALL - 0.2), 1.3, 0.1, this.low ? 14 : 34, this.arc, side < 0 ? 0.2 : Math.PI - 0.2, 1.4); f.glow.emit(FALL_SPARK, side * (WALL - 0.2), 3.1, -1, this.low ? 8 : 20, this.weld, -1.57);
+  }
   play(i: number) { if (i === 0) { this.door.to = 1; this.door.t = 8; } else if (i === 1) this.roof.t = 0; else if (i === 2) { this.crane.x = -6; this.crane.to = 6; } else if (i === 3) for (const h of this.hands) { h.weld = 1; h.t = 2; } }
 }
 const FLOODS: [number, number][] = [[-1.9, -6.0], [1.7, -6.1]];

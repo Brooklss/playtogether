@@ -3,7 +3,7 @@
  * (`GameModule.looks.groups`) owns a few bits of it, the first group the
  * lowest. -1 means "let the game decide".
  */
-import type { LookGroup } from '../types';
+import type { GameModule, LookGroup } from '../types';
 
 function shiftOf(groups: LookGroup[], i: number) {
   let s = 0;
@@ -25,6 +25,15 @@ export function setPart(look: number, groups: LookGroup[], i: number, part: numb
   const v = ((look >= 0 ? Math.floor(look) : 0) & ~mask) | ((part << s) & mask);
   const { bits, extensionBit } = groups[i];
   return extensionBit === undefined ? v : (v & ~(1 << extensionBit)) | (((part >>> bits) & 1) << extensionBit);
+}
+
+/** Change the main choice. What the new one has not earned yet goes back to standard. */
+export function setMain(look: number, def: NonNullable<GameModule['looks']>, part: number): number {
+  const { groups } = def;
+  if (look >= 0 && getPart(look, groups, 0) === part) return look;
+  let v = setPart(look, groups, 0, part);
+  for (let i = 1; i < groups.length; i++) if (def.locked?.(v, i, getPart(v, groups, i))) v = setPart(v, groups, i, 0);
+  return v;
 }
 
 /** How many groups differ from their first ("standard") choice, the first group aside. */

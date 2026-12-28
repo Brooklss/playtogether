@@ -10,7 +10,7 @@
  * is at each skill and what each hero likes to do are numbers in `persona.ts`.
  */
 import { ROSTER as FIGHTERS } from '../config/fighters';
-import { CAST, MOVE_DATA, PROJ, castFar, moveLength, type MoveData } from './moves';
+import { CAST, MOVE_DATA, PROJ, castFar, missed, moveLength, type MoveData } from './moves';
 import { LAID, tuck } from './duel';
 import { OPENERS, PERSONAS, handsFor, type Hands, type Opener, type Persona } from './persona';
 import { BLAST, GRAB, HAZARD } from './props';
@@ -25,7 +25,7 @@ const SPACE = 0, ATTACK = 1, OUT = 2, REST = 3;
 /** Openers have the number of their place in OPENERS; these come after them. */
 const OP_FETCH = 100, OP_KICK = 101, OP_TAUNT = 102;
 /** Answers to a threat. */
-const IGNORE = 1, BLOCK = 2, PARRY = 3, DODGE = 4, HIT = 5, HOP = 6, BACK = 7, LOCK = 8;
+const IGNORE = 1, BLOCK = 2, PARRY = 3, DODGE = 4, HIT = 5, HOP = 6, BACK = 7, LOCK = 8, ANSWER = 9, STAND = 10;
 /** Kinds of opening a rival can fall into the habit of. */
 const H_LIGHT = 1, H_LOW = 2, H_HEAVY = 3, H_BREAK = 4, H_AIR = 5, H_THROW = 6, H_RUSH = 7, H_SHOT = 8, H_POWER = 9;
 
@@ -169,6 +169,11 @@ class Turn {
   /** Is the rival's back to the edge; is its own? */
   private get pinned() { return Math.abs(this.r.x) > 6.9 && sgn(this.r.x) === this.toward; }
   private get cornered() { return Math.abs(this.f.x) > 7.4 && sgn(this.f.x) === -this.toward; }
+  /** Is the hazard at the end of the stage on this side (-1 left, 1 right) ready to go off? Its lamp says so. */
+  private live(side: number) { return (side < 0 ? this.p.end0 : this.p.end1) <= 0; }
+  /** A rival a good blow away from a hazard that is ready; and its own back that near to one. */
+  private get driven() { return STAGE_HALF - this.r.x * this.toward < 4.2 && this.live(this.toward); }
+  private get exposed() { return STAGE_HALF + this.f.x * this.toward < 2.6 && this.live(-this.toward); }
   /** 0…1: behind with little time or little health left; time to gamble. */
   private get desperate() {
     const mine = this.f.health / this.f.maxHealth, behind = this.p.health - mine;
@@ -181,8 +186,7 @@ class Turn {
   private get spent() {
     const { r } = this;
     if (r.state !== 'attack' || !r.move || r.move === 'light' || r.move === 'light2' || r.move === 'forwardLight' || r.move === 'crouchLight') return false;
-    const d = this.theirs[r.move].def;
-    return r.t >= d.startup + d.active;
+    return r.t >= missed(this.theirs[r.move]).idle;
   }
   private get ready1() { return this.f.recharge[0] <= 0; }
   private get ready2() { return this.f.recharge[1] <= 0; }
@@ -216,7 +220,7 @@ class Turn {
     if (m.fighting) this.settle();
     if (GUARDS.includes(f.state) || m.hold > 0) m.long++; else m.long = Math.max(0, m.long - 0.5);
     if (!FREE.includes(f.state) || f.y > 0) { if (f.state === 'parry' || f.state === 'stagger') this.wake(); return; }
-    if (this.sky() || this.floor() || this.breakOut() || this.answer()) return;
+    if (this.sky() || this.floor() || this.breakOut() || this.baited() || this.snared() || this.answer()) return;
     if (m.hold > 0 && this.spent && f.holding < 0 && this.seize()) { m.hold = 0; return; }
     if (m.hold > 0 && f.holding < 0) { m.hold--; this.guard(m.low === 1); return; }
     if (f.holding >= 0) { this.hurl(); return; }
@@ -260,11 +264,34 @@ class Turn {
     if (!d.hits.length || r.t >= S + A) return null;
     let reach = d.box.reach + halfWidth(this.f) + 0.45;
     if (d.drive) reach += d.drive.vx * Math.max(0, d.drive.to - Math.max(d.drive.from, r.t)) / 60;
+    if (d.answer && r.t < d.answer.at) return null; // (nothing comes of it unless it is struck)
     if (d.teleport !== undefined || d.impulses?.some((i) => i.at > 1) || d.leap) reach += 4;
     return this.dist < reach ? { d, slot: r.move, eta: S - r.t } : null;
   }
 
   private guard(low: boolean) { this.out.block = true; this.out.down = low; }
+
+  /** The rival stands there waiting to be hit. Those who know better do not oblige: they stay off, or take hold of them. */
+  private baited(): boolean {
+    const { m, r, f } = this, a = r.state === 'attack' && r.move ? this.theirs[r.move].answer : undefined;
+    if (!a || r.t >= a.end || f.holding >= 0) return false;
+    if (m.respTo !== m.strikes) { m.respTo = m.strikes; m.resp = this.chance(this.h.adapt * 0.8) ? STAND : IGNORE; }
+    if (m.resp !== STAND) return false;
+    if (this.dist < this.touching + 0.4) { this.out.x = this.toward; this.press(B_HEAVY); }
+    return true;
+  }
+
+  /** A chain is about to be thrown at it: no guard holds that. Over it, or out of its way. */
+  private snared(): boolean {
+    const { m, r, f, h } = this, d = r.state === 'attack' && r.move ? this.theirs[r.move] : undefined;
+    if (!d?.chain || r.t >= d.def.startup + 1 || f.holding >= 0 || this.dist > this.touching + d.chain.reach + 0.8) return false;
+    if (m.respTo !== m.strikes) { m.respTo = m.strikes; m.resp = !this.chance(h.heed * 0.75) ? BLOCK : this.chance(0.3 + 0.2 * this.who.agile) ? HOP : DODGE; }
+    const eta = d.def.startup - r.t;
+    if (m.resp === HOP) { if (eta <= 12) { m.resp = IGNORE; this.leap(this.chance(0.5) ? this.toward : -this.toward, 0); } return true; }
+    if (m.resp === DODGE) { if (eta <= 9) { m.resp = IGNORE; this.dodge(-this.toward); } return true; }
+    if (m.resp === BLOCK) { this.guard(false); return true; }
+    return false;
+  }
 
   /** Something is coming: decide once what to do about it, then do it when it is time. True = busy with that. */
   private answer(): boolean {
@@ -292,6 +319,11 @@ class Turn {
           // One of its own, to land at the same moment: the two lock.
           if (eta <= this.moves.heavy.def.startup + 1) { m.resp = IGNORE; this.press(B_HEAVY); }
           return true;
+        case ANSWER: {
+          const a = this.moves.special1.answer!;
+          if (eta < a.to - 1) { m.resp = IGNORE; this.press(B_SPECIAL); }
+          return true;
+        }
         case HIT:
           if (slot === 'forwardHeavy') { m.resp = IGNORE; return this.press(B_LIGHT); }
           if (eta <= this.moves.heavy.def.startup + 2) { m.resp = IGNORE; return this.press(B_HEAVY); }
@@ -320,7 +352,8 @@ class Turn {
     if (isThrow(slot)) return IGNORE;
     if (!this.chance(habit ? Math.max(h.heed, h.adapt) : h.heed)) return IGNORE;
     const known = habit && habit === kindOf(slot, d) ? 1.8 : 1;
-    const jab = this.moves.light;
+    const jab = this.moves.light, wait = this.moves.special1.answer;
+    if (wait && this.ready1 && !d.guardBreak && slot !== 'crownArt' && eta > wait.from && this.chance((who.answer ?? 0) * known)) return ANSWER;
     if (d.guardBreak) {
       // No guard holds this. Beat it to the punch, slip it, or be elsewhere.
       if (this.chance(h.wrong)) return BLOCK;
@@ -341,7 +374,7 @@ class Turn {
   /** Shots along the floor and things flying about. */
   private shots(habit: number): boolean {
     const { p, f, m, h, who, r } = this;
-    let eta = 99, x = 0, single = true, id = 0, beam = false, tether = false, vx = 0;
+    let eta = 99, x = 0, single = true, id = 0, beam = false, tether = false, vx = 0, low = false, sham = false;
     const late = r.lag;
     // About to leave the hand: the wind-up gives it away.
     if (r.state === 'attack' && r.move) {
@@ -354,6 +387,7 @@ class Turn {
       } else if (k && !['boulder', 'bolt', 'storm', 'rocket', 'swarm'].includes(k) && r.t < S + (k === 'beam' ? d.def.active : 2) && this.dist < d.def.reach + 8 && (k !== 'spike' || this.dist < 9)) {
         const flight = k === 'beam' ? this.dist / 54 : k === 'spike' ? this.dist * 3.7 : this.dist / (Math.abs(PROJ[k].vx) / 60);
         eta = Math.max(0, S - r.t) + flight; id = 1000 + m.strikes; beam = k === 'beam' || k === 'spike'; tether = k === 'tether' || k === 'hook'; single = PROJ[k].hits === 1 && !beam; x = r.x; vx = this.toward * -1;
+        low = k === 'spike' && d.def.level === 'low'; sham = !!d.feint;
         if (tether && this.dist > 6.8) return false;
       }
     }
@@ -377,13 +411,15 @@ class Turn {
     if (m.shotTo !== id) {
       m.shotTo = id;
       const known = habit === H_SHOT ? 1.8 : 1;
-      m.shotResp = !this.chance(h.heed) ? IGNORE
+      m.shotResp = !this.chance(h.heed) || (sham && this.chance(h.adapt * 0.6)) ? IGNORE
         : single && this.chance(h.parry * known) ? PARRY
         : !beam && this.chance(h.dodge * 1.3 * who.agile * known) ? DODGE
-        : !beam && f.holding < 0 && this.chance((tether ? 0.35 : 0.16) * who.agile * known * (0.4 + h.adapt)) ? HOP : BLOCK;
+        : !beam && f.holding < 0 && this.chance((tether ? 0.35 : 0.16) * who.agile * known * (0.4 + h.adapt)) ? HOP
+        : low && f.holding < 0 && this.chance(0.35 * who.agile * known) ? HOP : BLOCK;
+      if (low) m.low = this.chance(h.wrong) ? 0 : 1;
     }
     switch (m.shotResp) {
-      case BLOCK: if (eta < 14) { this.guard(false); m.hold = Math.max(m.hold, beam ? 12 : 4); return true; } return false;
+      case BLOCK: if (eta < 14) { this.guard(low && m.low === 1); m.hold = Math.max(m.hold, beam ? 12 : 4); return true; } return false;
       case PARRY: if (eta < 13) { if (eta <= 4) { this.guard(false); m.hold = 6; m.shotResp = IGNORE; } return true; } return false;
       case DODGE: if (eta <= 8) { m.shotResp = IGNORE; this.dodge(x === f.x ? 0 : -sgn(vx || -this.toward)); return true; } return false;
       case HOP: if (eta <= 15) { m.shotResp = IGNORE; if (eta > 5) { this.leap(this.toward, 0); return true; } this.guard(false); return true; } return false;
@@ -567,6 +603,7 @@ class Turn {
     const mark = 1 + slot.length * 100 + slot.charCodeAt(slot.length - 1);
     if (m.mine !== mark || f.stateTicks < 1) { m.mine = mark; m.mineAt = state.tick - f.stateTicks; m.go = m.thought = 0; m.touch = 0; m.fighting = 1; }
     if (slot === 'crownArt' || isThrow(slot)) return;
+    if (d.feint) { this.fooled(d.feint.from); return; }
     // The picture has to be from after the blow for it to say anything about it.
     if (!m.go && p.tick >= m.mineAt + S + 1) {
       const hit = p.myCombo > 0 && HELD.includes(p.state), guarded = GUARDS.includes(p.state) && dist < d.box.reach + 0.9;
@@ -591,12 +628,23 @@ class Turn {
     }
   }
 
+  /** Its own feint is under way, and the rival is guarding against nothing: go in with what that does not stop. */
+  private fooled(from: number) {
+    const { f, m, p, dist } = this;
+    if (f.stateTicks < from - 1 || m.thought) return;
+    m.thought = 1;
+    if (this.chance(0.15)) return; // takes the bow
+    const guarding = GUARDS.includes(p.state);
+    this.begin(OPENERS.indexOf(guarding || this.chance(0.35) ? 'throw' : dist > 2 ? 'rush' : 'jabs'));
+    if (dist > this.touching + 0.5) this.dash(this.toward); else { if (OPENERS[m.op] === 'throw') this.out.x = this.toward; this.press(OPENERS[m.op] === 'throw' ? B_HEAVY : B_LIGHT); }
+  }
+
   private onHit(slot: MoveSlot, d: MoveData): number {
     const { f, h, who, r, dist, moves } = this, k = this.rnd();
     if (this.chance(h.drop)) return GO_STOP;
     const ender = (who.ender === 'special2' ? this.ready2 : this.ready1) && !(who.enderAirOnly && r.y <= 0) && this.chance(0.35 + h.finish);
     if (f.meter >= MAX_METER && d.cancel & 4 && this.chance(h.finish) && (this.crownLands(d) || !this.chance(0.3 + 0.7 * h.crownSense))) return GO_CROWN;
-    if (d.launch && slot !== 'special2') return this.chance(h.finish * 0.85) ? GO_JUMP : ender ? GO_ENDER : GO_STOP;
+    if (d.launch && slot !== 'special2' && slot !== 'special1') return this.chance(h.finish * 0.85) ? GO_JUMP : ender ? GO_ENDER : GO_STOP;
     switch (slot) {
       case 'light': case 'forwardLight': return k < 0.72 ? GO_LIGHT : k < 0.72 + 0.12 * h.finish * (1 + who.flit) ? GO_DASH : GO_HEAVY;
       case 'light2': return k < 0.62 ? GO_LIGHT : k < 0.7 ? GO_DASH : GO_HEAVY;
@@ -610,6 +658,7 @@ class Turn {
   /** Would a Crown Art out of this strike reach them before they can guard or hit the floor? */
   private crownLands(d: MoveData): boolean {
     const { r, f, moves, who } = this, need = moves.crownArt.def.startup, shot = moves.crownArt.def.projectile;
+    if (moves.crownArt.chain) return r.y <= 0 && !d.launch && !d.blow && !d.knockdown && !d.floorBounce && Math.abs(r.x - f.x) < who.crown; // a guard is no help against it
     if (shot === 'rocket' || shot === 'storm') return false; // those take their time: better from a distance
     const left = r.y > 0 ? (r.vy + Math.sqrt(r.vy * r.vy + 68 * r.y)) / 34 * 60 : (d.crumple ?? d.hitstun) - (f.stateTicks - d.def.startup);
     return left > need + 1 && Math.abs(r.x + r.vx * need / 60 - f.x) < who.crown;
@@ -667,8 +716,8 @@ class Turn {
       return r.vy > -14;
     } else if (r.state === 'attack' && r.move) {
       const d = this.theirs[r.move];
-      if (r.t < d.def.startup + d.def.active || p.y > 0.4 || HELD.includes(f.state)) return false;
-      left = moveLength(d) - r.t;
+      if (r.t < missed(d).idle || p.y > 0.4 || HELD.includes(f.state)) return false;
+      left = missed(d).end - r.t;
       if (m.punished === m.strikes) { if (m.open !== 1) return false; } else {
         m.punished = m.strikes;
         m.open = this.chance((this.habit ? Math.max(h.punish, h.adapt) : h.punish) * this.who.punish) ? 1 : 2;
@@ -693,6 +742,12 @@ class Turn {
     if (m.full < 20 || dist > who.crown || r.y > 0 || FLOORED.includes(r.state) || HELD.includes(p.state) || (idOf(f) === 'helia' && dist < 1.2)) return false;
     if (!m.patience) m.patience = Math.round((60 + 300 * h.crownSense) * this.between(0.5, 1.5) * (1.5 - who.crownRaw));
     const guarding = GUARDS.includes(p.state) || p.state === 'dodge';
+    // The chain is for whoever stands still for it, behind a guard best of all.
+    if (this.moves.crownArt.chain) {
+      if (m.full < m.patience * 0.3 || (!guarding && p.state !== 'attack' && this.chance(0.85))) return false;
+      this.out.down = true;
+      return this.press(B_SPECIAL);
+    }
     // The recovery of a big swing is the moment; so is a rival caught mid-stride once patience has run out.
     if (guarding && this.chance(h.crownSense)) return false;
     if (m.full < m.patience * (1 - 0.7 * this.desperate)) return false;
@@ -713,7 +768,7 @@ class Turn {
     switch (m.beat) {
       case REST: if (m.beatT <= 0) this.beat(SPACE, this.pause()); return;
       case OUT: {
-        if (m.beatT <= 0 || dist > who.range + 0.6 || Math.abs(f.x) > 8.3) { this.beat(SPACE, this.pause()); return; }
+        if (m.beatT <= 0 || dist > who.range + 0.6 || Math.abs(f.x) > 8.3 || this.exposed) { this.beat(SPACE, this.pause()); return; }
         if (m.beatT === 25 && dist < 2.6) { if (this.chance(0.62)) this.dash(-this.toward); else this.leap(-this.toward, 2); return; }
         this.walk(-this.toward);
         return;
@@ -745,8 +800,8 @@ class Turn {
       // A habit seen through: be ready for it at the distance it comes from.
       const known = this.habit;
       if (known && known !== H_SHOT && known !== H_THROW && known !== H_BREAK && dist < m.hDist + 0.7 && this.chance(h.adapt * 0.7)) { this.shield(this.between(8, 18)); m.long += 4; }
-      else if (dist < reach && m.long < 45 && !HELD.includes(p.state) && this.chance(h.wary * who.guard * 0.55)) this.shield(this.between(7, 22));
-      else if (this.cornered && dist < 2.6 && this.chance(0.35 + 0.3 * h.heed)) {
+      else if (dist < reach && m.long < 45 && !HELD.includes(p.state) && this.chance(h.wary * who.guard * 0.55 * (this.exposed ? 1 + 0.5 * h.hazard : 1))) this.shield(this.between(7, 22));
+      else if ((this.cornered || (this.exposed && this.chance(h.hazard * 0.6))) && dist < 2.6 && this.chance(0.35 + 0.3 * h.heed)) {
         // Out of the corner: past them, over them, or through them.
         const k = this.rnd();
         if (k < 0.35 * who.agile && dist < 1.5) { this.dodge(this.toward); return; }
@@ -761,6 +816,8 @@ class Turn {
     if (Math.abs(off) < 0.14) m.there = 1;
     if (m.there) return;
     if (off < 0 && Math.abs(f.x) > 8.6 && sgn(f.x) === -this.toward) { m.there = 1; return; }
+    // Not one step closer to what waits behind its back, unless they are right on top of it.
+    if (off < 0 && dist > this.touching + 0.5 && this.exposed) { m.there = 1; return; }
     this.walk(off > 0 ? this.toward : -this.toward);
   }
 
@@ -779,6 +836,7 @@ class Turn {
   private pick(): number {
     const { m, h, who, dist, r, p, f, moves } = this;
     const w: number[] = [], risk = this.desperate, turtle = m.turtle * h.adapt, known = this.chance(h.adapt) ? this.habit : 0;
+    const driven = this.driven;
     /** Below hard it leans on plain punches. */
     const simple = h.pause > 1.4;
     OPENERS.forEach((name: Opener, k) => {
@@ -788,7 +846,7 @@ class Turn {
       v /= 1 + 0.45 * Math.max(0, dist - at[1], at[0] - dist);
       switch (name) {
         // A long wind-up in front of somebody quick is asking for it; the clever ones wait for room.
-        case 'power1': if (!this.ready1) v = 0; else if (dist < 4.2 && !FLOORED.includes(r.state) && moveLength(moves.special1) > 50) v *= 1 - 0.5 * h.adapt; break;
+        case 'power1': if (!this.ready1) v = 0; else if (dist < 4.2 && !FLOORED.includes(r.state) && !moves.special1.answer && moveLength(moves.special1) > 50) v *= 1 - 0.5 * h.adapt; break;
         case 'power2': if (!this.ready2) v = 0; else v *= 1 + 0.5 * risk; break;
         case 'airshot': if (!this.ready1 || !moves.special1.air) v = 0; else if (dist < 3) v *= 1 - 0.7 * h.adapt; break;
         case 'breaker': v *= 1 + 7 * turtle + 0.8 * risk; if (known === H_LIGHT) v *= 0.3; break;
@@ -800,6 +858,8 @@ class Turn {
       }
       // A hazard behind them that is awake, or soon will be: worth a shove.
       if ((name === 'heavy' || name === 'throw' || name === 'power2') && p.props.some((q) => q.kind === 'hazard' && (q.state === 'warning' || (q.state === 'idle' && q.ticks > 260)) && (q.x - r.x) * this.toward > 0 && Math.abs(q.x - r.x) < 2.8)) v *= 1.6;
+      // And what stands at the end of the stage, if it is ready and a blow that sends them flying gets them there.
+      if (driven && (name === 'rush' || name === 'breaker' || name === 'power2' || (name === 'throw' && !moves.throw.throw!.floor))) v *= 1 + 0.8 * h.tools;
       w.push(v);
     });
     const total = w.reduce((s, v) => s + v, 0);
@@ -909,8 +969,8 @@ class Turn {
       case 'rush': this.dash(toward); return true;
       case 'jump': this.leap(toward, 0); this.done(); return true;
       case 'throw': {
-        // Behind, if that is where the edge or a hazard is.
-        const back = Math.abs(f.x) > 5 && sgn(f.x) === -toward ? 0.8 : p.props.some((q) => q.kind === 'hazard' && (q.x - f.x) * toward < 0 && Math.abs(q.x - f.x) < 3) ? 0.6 : 0.3;
+        // Behind, if that is where the edge or a hazard is; not if what is ready to go off is behind them.
+        const back = this.exposed && !moves.backThrow.throw!.floor ? 0.9 : this.driven && !moves.throw.throw!.floor ? 0.1 : Math.abs(f.x) > 5 && sgn(f.x) === -toward ? 0.8 : p.props.some((q) => q.kind === 'hazard' && (q.x - f.x) * toward < 0 && Math.abs(q.x - f.x) < 3) ? 0.6 : 0.3;
         out.x = (this.chance(back) ? -toward : toward) as -1 | 1;
         if (this.press(B_HEAVY)) this.done();
         return true;

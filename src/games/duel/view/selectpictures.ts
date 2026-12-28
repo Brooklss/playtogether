@@ -15,7 +15,7 @@
 import * as THREE from 'three';
 import type { RenderCore } from '../../../platform/render/renderCore';
 import type { AssetLoader } from '../../../platform/assets/loader';
-import { ROSTER as FIGHTERS, type FighterId } from '../config/fighters';
+import { ROSTER as FIGHTERS, moveKey, type FighterId, type MoveKey } from '../config/fighters';
 import { DuelSim } from '../sim/duel';
 import { MOVES } from '../sim/moves';
 import type { FighterState, MoveDef, MoveSlot } from '../sim/types';
@@ -47,7 +47,7 @@ const ANY: Pose = { state: 'idle', tick: 60, turn: -0.75 };
 
 const canvasOf = (w: number, h: number) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 const stateOf = (fighter: number): FighterState => ({ fighter, x: 0, y: 0, vx: 0, vy: 0, facing: 1, health: 1, maxHealth: 1, meter: 0, state: 'idle', move: null, stateTicks: 0, combo: 0, reel: 'none', recharge: [0, 0], style: 0, holding: -1, wins: 0 });
-const moveOf = (id: FighterId, slot: MoveSlot) => (MOVES as Record<string, Record<string, MoveDef> | undefined>)[id]?.[slot];
+const moveOf = (id: MoveKey, slot: MoveSlot) => (MOVES as Record<string, Record<string, MoveDef> | undefined>)[id]?.[slot];
 
 /** A photographer's studio: the light of Crown Hall, a lens, and film with a clear background. */
 class Studio {
@@ -93,7 +93,7 @@ class Studio {
   shoot(fighter: number, p: Pose, w = this.F.w, S = 2): HTMLCanvasElement {
     const F = this.F, h = Math.round(w * F.h / F.w), W = w * S, H = h * S, r = this.core.renderer, rim = makeRim();
     rim.color.value.set('#dfe8f6'); rim.strength.value = 0.05;
-    const m = new FighterModel(this.core, fighter, 0, '', false, rim, true), fs = stateOf(fighter), def = p.slot ? moveOf(m.id, p.slot) : undefined;
+    const m = new FighterModel(this.core, fighter, 0, '', false, rim, true), fs = stateOf(fighter), def = p.slot ? moveOf(moveKey(m.info), p.slot) : undefined;
     this.table.rotation.y = p.turn; this.table.add(m.root); this.scene.add(m.world); this.table.updateMatrixWorld();
     let time = 0;
     const go = (d?: MoveDef) => { this.table.updateMatrixWorld(); m.update(fs, d, 0, 0, 0, 1 / 60, time += 1 / 60, false); };
@@ -138,7 +138,7 @@ const TRY: Pose[] = [
 ];
 export async function poseSheet(core: RenderCore, assets: AssetLoader, fighter: number, list?: Pose[], w = 300, cols = 5): Promise<string> {
   await preloadHeroes(assets);
-  const id = FIGHTERS[fighter].id, moves = (['light', 'light3', 'heavy', 'heavy2', 'special1', 'special2', 'crownArt'] as MoveSlot[]).flatMap((slot): Pose[] => { const d = moveOf(id, slot); return d ? [0.7, 1.3].map((k) => ({ slot, tick: Math.round(d.startup * k), turn: -0.75 })) : []; });
+  const id = moveKey(FIGHTERS[fighter]), moves = (['light', 'light3', 'heavy', 'heavy2', 'special1', 'special2', 'crownArt'] as MoveSlot[]).flatMap((slot): Pose[] => { const d = moveOf(id, slot); return d ? [0.7, 1.3].map((k) => ({ slot, tick: Math.round(d.startup * k), turn: -0.75 })) : []; });
   const poses = list ?? [...TRY, ...moves], h = Math.round(w * PORTRAIT.h / PORTRAIT.w), sheet = canvasOf(w * cols, h * Math.ceil(poses.length / cols)), g = sheet.getContext('2d')!, s = new Studio(core, PORTRAIT);
   g.fillStyle = '#39424f'; g.fillRect(0, 0, sheet.width, sheet.height); g.font = '13px sans-serif';
   poses.forEach((p, i) => { const x = (i % cols) * w, y = Math.floor(i / cols) * h; g.drawImage(s.shoot(fighter, p, w), x, y); g.fillStyle = '#fff'; g.fillText(`${p.slot ?? p.state} ${p.tick} (${p.turn})`, x + 6, y + h - 8); });

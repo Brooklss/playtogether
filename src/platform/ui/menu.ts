@@ -10,7 +10,7 @@ import { normalizeRoomCode } from '../net/session';
 import { backdrop, gamePicture, logo } from './background';
 import { ICONS, icon } from './icons';
 import { fullscreenButton } from './fullscreen';
-import { extras, getPart, setPart } from './looks';
+import { extras, getPart, setMain } from './looks';
 import { faceOff, liveBug, mainLook, portrait, putOnAir, rivalOf } from './broadcast';
 
 export interface MenuActions {
@@ -54,7 +54,11 @@ export function renderMenu(root: HTMLElement, profile: Profile, games: GameModul
   const trainBtn = h('button', { class: 'big training', onclick: () => a.training(game.id) }, icon('target'), trainLabel);
   const entries = h('div', { class: 'cta-more' }, trainBtn);
   const drawTraining = () => {
-    entries.replaceChildren(...(game.soloEntries ?? []).map((e, i) => h('button', { class: 'big entry', onclick: () => a.soloEntry(game.id, i) }, icon(e.icon && e.icon in ICONS ? e.icon as keyof typeof ICONS : 'play'), e.label)), trainBtn);
+    entries.replaceChildren(...(game.soloEntries ?? []).map((e, i) => {
+      const p = e.progress?.();
+      return h('button', { class: `big entry${p ? ' far' : ''}`, title: p?.full, 'aria-label': p ? `${e.label}. ${p.full}` : undefined, onclick: () => a.soloEntry(game.id, i) }, icon(e.icon && e.icon in ICONS ? e.icon as keyof typeof ICONS : 'play'),
+        p ? h('span', { class: 'entry-text' }, e.label, h('small', {}, h('span', { class: 'wide' }, p.text), h('span', { class: 'tight' }, p.short))) : e.label);
+    }), trainBtn);
     entries.classList.toggle('hidden', !game.training && !game.soloEntries?.length);
     trainBtn.classList.toggle('hidden', !game.training); trainLabel.textContent = game.training?.label ?? 'Training';
   };
@@ -71,7 +75,7 @@ export function renderMenu(root: HTMLElement, profile: Profile, games: GameModul
     looksLabel.textContent = def.label;
     looksNote.textContent = cur < 0 ? 'A different one every time' : `${main.choices[cur].blurb ?? ''}${fitted ? ` · ${fitted} custom ${fitted === 1 ? 'choice' : 'choices'}` : ''}`;
     looks.setAttribute('aria-label', def.label);
-    const pick = (i: number) => { profile.looks = { ...profile.looks, [game.id]: i < 0 ? -1 : setPart(look, groups, 0, i) }; saveProfile(profile); drawLooks(); drawBoard(false); };
+    const pick = (i: number) => { profile.looks = { ...profile.looks, [game.id]: i < 0 ? -1 : setMain(look, def, i) }; saveProfile(profile); drawLooks(); drawBoard(false); };
     const chip = (i: number, name: string, fresh?: boolean) => h('button', {
       class: `look${i === cur ? ' on' : ''}`, role: 'radio', 'aria-checked': String(i === cur), onclick: () => pick(i),
     }, game.id === 'duel' && i >= 0 ? h('span', { class: 'crown-thumb' }, portrait(game.id, i)) : null, name, fresh ? h('span', { class: 'look-new' }, 'New') : null);

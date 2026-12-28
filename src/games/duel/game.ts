@@ -37,7 +37,7 @@ import type * as THREE from 'three';
 import type { RenderCore } from '../../platform/render/renderCore';
 import type { GameContext, GameInstance, PlayerInfo } from '../../platform/types';
 import { BinReader, BinWriter, toBytes } from '../../platform/net/codec';
-import { ROSTER as FIGHTERS, unpackPick } from './config/fighters';
+import { ROSTER as FIGHTERS, moveKey, unpackPick } from './config/fighters';
 import { packInput, unpackInput, type CpuMemory, type DuelEvent, type DuelOptions, type DuelState, type DuelViewOptions, type FighterInput, type PropSkin } from './sim/types';
 import { DuelSim } from './sim/duel';
 import { GuestSync, HostSync } from './net/sync';
@@ -48,6 +48,7 @@ import { STAGE_PROPS } from './sim/props';
 import { DuelView, STAGES, loadStage, viewParts, type ViewParts } from './view/stage';
 import { cutCostume, preloadHeroes, preloadLineUp } from './view/heroes';
 import { RUNG, STRUCK } from './view/moments';
+import { BlowClock, LAST_BLOW, ROUND_BLOW } from './view/lastblow';
 import { DuelHud, type MoveListColumn, type SideInfo } from './view/hud';
 import type { SideKeys } from './view/hudplus';
 import { HudReplay } from './view/hudreplay';
@@ -57,7 +58,7 @@ import { MenuInput, SelectFlow, type CursorMessage, type Pick, type Seat, type S
 import { SelectSet, type Spot } from './view/selectset';
 import { DOOR, VersusGraphics, type VersusSide } from './view/versus';
 import { DuelSound } from './sound';
-import { CIRCUIT_ROUNDS, RECORD_KEY, addRun, boutOf, endRun, finishBout, isChampion, newRun, readRecord, retryBout, tally, type CircuitRecord, type CircuitRun } from './ladder';
+import { RECORD_KEY, addRun, boutOf, endRun, finishBout, isChampion, newRun, newUnlocks, readRecord, retryBout, seasonOpen, tally, type CircuitRecord, type CircuitRun } from './ladder';
 import { LadderCards } from './view/hudladder';
 import { loadGameData, saveGameData } from '../../platform/storage';
 import { DuelInput, wantsTouch, type Slot } from './input';
@@ -103,6 +104,8 @@ const NO_GUEST = 255;
 const SNAP_HEADER = 13;
 /** Where among them the stage is. */
 const STAGE_BYTE = 6;
+/** Ticks after a finisher at which "K.O." is called: about when the music's sting comes (see BEAT in duelMusic.ts). */
+const CALL_AFTER = 30;
 /** Seconds the host waits behind the doors for a guest whose computer is slower. */
 const WAIT_FOR_GUEST = 12;
 const SIDE_COLORS = ['#ff2d46', '#4cc4ff'];
@@ -153,6 +156,8 @@ export class DuelGame implements GameInstance {
   private tapeHud: HudReplay | null = null;
   /** Slow motion on the biggest moments, when nobody else is in the match; online only the picture lingers. */
   private slow = new SlowClock();
+  /** The same for the blow that ends a round or the match (view/lastblow.ts); while it runs the other one waits. */
+  private blow = new BlowClock();
   /** A Crown Art was let go in this tick and has not connected yet, by side; an attack button was down last tick. */
   private crowned = [-999, -999]; private pressed = true;
 
@@ -203,6 +208,8 @@ export class DuelGame implements GameInstance {
     this.sound = new DuelSound(ctx.audio);
     this.sound.isLocal = (s) => this.ctrl[s] === 'local' || this.ctrl[s] === 'local2';
     this.sound.screenX = (x, y) => (this.view ? this.view.project(x, y).x / Math.max(1, innerWidth) : 0.5);
+    this.sound.voice.loud = () => ctx.settings.masterVolume * ctx.settings.sfxVolume;
+    this.sound.piece = () => { const v = this.view, lost = v && !v.shot ? v['models'][v['cutWho']]?.lost : null; return lost ? { cut: lost.cut, landed: lost.landed, bleed: v!['bleed'] } : null; };
   }
 
   // ------------------------------------------------------------------ setup
@@ -472,15 +479,25 @@ export class DuelGame implements GameInstance {
   /** Playing alone, and the lobby or the home page asked for the Circuit. */
   private get circuitMode() { return this.mode === 'cpu' && String(this.ctx.options.alone) === 'circuit'; }
 
-  /** The fighter is chosen: draw a run and show the way up. */
+  /** The fighter is chosen: introduce their rival, let them choose a season if there are two, and show the way up. */
   private startCircuit(serial: number, pick: Pick) {
     this.run++;
     this.at = 'show'; this.coming = null;
     this.flow?.dispose(); this.flow = null;
     if (this.set) this.set.dim = 1;
     this.circuitBefore = readRecord(loadGameData('duel', RECORD_KEY));
-    this.circuit = newRun(pick.fighter, pick.outfit, mix(this.ctx.seed, 101 + this.circuitsDrawn++));
-    this.cards.ladder(this.circuit, [{ label: 'Start the run', primary: true, go: () => this.nextBout(serial) }, { label: 'Change fighter', go: () => this.openFlow(serial) }]);
+    const seed = mix(this.ctx.seed, 101 + this.circuitsDrawn++), two = seasonOpen(this.circuitBefore), back = () => this.openFlow(serial);
+    const enter = (season: 1 | 2) => {
+      const c = this.circuit = newRun(pick.fighter, pick.outfit, seed, season);
+      this.cards.ladder(c, [{ label: 'Start the run', primary: true, go: () => this.nextBout(serial) }, { label: 'Change fighter', go: back }]);
+      this.readAhead(c, serial);
+      this.sound.cue('swish');
+    };
+    this.circuit = newRun(pick.fighter, pick.outfit, seed);
+    this.cards.rival(this.circuit, this.circuitBefore, two
+      ? [{ label: 'First season', primary: true, go: () => enter(1) }, { label: 'Second season', go: () => enter(2) }, { label: 'Back', go: back }]
+      : [{ label: 'See the way up', primary: true, go: () => enter(1) }, { label: 'Change fighter', go: back }]);
+    // (the first bout is the same in both seasons)
     this.readAhead(this.circuit, serial);
     this.sound.cue('swish');
   }
@@ -489,7 +506,7 @@ export class DuelGame implements GameInstance {
   private boutPlan(c: CircuitRun, serial: number): MatchPlan {
     const b = boutOf(c), me = this.mySide, plan = this.makePlan(serial, this.humans(), 'cpu');
     plan.fighters[me] = c.hero; plan.outfits[me] = c.outfit; plan.fighters[1 - me] = b.rival; plan.outfits[1 - me] = b.outfit;
-    plan.stage = b.stage; plan.roundsToWin = CIRCUIT_ROUNDS;
+    plan.stage = b.stage; plan.roundsToWin = b.rounds;
     return plan;
   }
 
@@ -522,7 +539,10 @@ export class DuelGame implements GameInstance {
     saveGameData('duel', RECORD_KEY, record);
     this.sound.cue('swish');
     this.readAhead(c, (this.plan.serial + 1) & 255);
-    if (c.state === 'out' || c.state === 'crowned') this.cards.end(c, record, best, [{ label: 'New run', primary: true, go: () => { this.changeFighters(); } }, lobby]);
+    if (c.state === 'out' || c.state === 'crowned') {
+      const won = newUnlocks(this.circuitBefore, record, c.hero), after = [{ label: 'New run', primary: true, go: () => { this.changeFighters(); } }, lobby];
+      this.cards.end(c, record, best, won.length ? [{ label: 'See what you won', primary: true, go: () => { this.cards.unlocks(c, won, after); this.sound.cue('swish'); } }] : after);
+    }
     else if (c.state === 'lost') this.cards.ladder(c, [{ label: 'Try again', primary: true, go: () => { if (retryBout(c)) this.nextBout(); } }, { label: 'End the run', go: () => { endRun(c); this.circuitCard(c); } }]);
     else if (boutOf(c).final) this.cards.ladder(c, [{ label: 'To the final', primary: true, go: () => { this.cards.final(c, [{ label: 'Break the crown', primary: true, go: () => this.nextBout() }]); this.ctx.audio.musicStinger('roundStart'); } }, lobby]);
     else this.cards.ladder(c, [{ label: 'Next bout', primary: true, go: () => this.nextBout() }, lobby]);
@@ -712,7 +732,7 @@ export class DuelGame implements GameInstance {
     const net = this.ctx.net;
     return [0, 1].map((s): VersusSide => {
       const mine = s === this.mySide && !this.watching, rival = this.remote(s, plan), online = plan.guestSide !== NO_GUEST;
-      return { fighter: plan.fighters[s], light: SIDE_COLORS[s], who: this.mode === 'couch' ? `Player ${s + 1}` : mine ? net.self().name || 'You' : online ? rival?.name ?? 'Rival' : plan.practice ? 'Sparring partner' : this.circuit && boutOf(this.circuit).final ? 'Crownholder' : 'Computer' };
+      return { fighter: plan.fighters[s], light: SIDE_COLORS[s], who: this.mode === 'couch' ? `Player ${s + 1}` : mine ? net.self().name || 'You' : online ? rival?.name ?? 'Rival' : plan.practice ? 'Sparring partner' : this.circuit && boutOf(this.circuit).final ? 'Crownholder' : this.circuit && boutOf(this.circuit).first ? 'Your rival' : 'Computer' };
     }) as [VersusSide, VersusSide];
   }
 
@@ -781,7 +801,7 @@ export class DuelGame implements GameInstance {
   private newMatch(plan: MatchPlan, show = true) {
     this.plan = plan;
     this.sim = new DuelSim({ fighters: plan.fighters, roundsToWin: plan.roundsToWin, roundSeconds: plan.roundSeconds, seed: (this.ctx.seed + plan.serial * 7919) >>> 0, stage: plan.stage, practice: plan.practice, boost: this.boostOf(plan) });
-    this.tape = new ReplayTape(this.sim.options); this.slow.stop(); this.crowned = [-999, -999];
+    this.tape = new ReplayTape(this.sim.options); this.slow.stop(); this.blow.stop(); this.crowned = [-999, -999];
     this.host = this.ctx.net.isHost() ? new HostSync(this.sim) : null;
     this.guest = this.host ? null : new GuestSync(this.sim, this.watching ? -1 : this.mySide, this.happen);
     this.pendingEvents = [];
@@ -805,7 +825,7 @@ export class DuelGame implements GameInstance {
     this.hud.clearAnnounce();
     this.practice?.dispose();
     this.practice = null;
-    this.sound.match(plan.fighters, plan.stage);
+    this.sound.match(plan.fighters, plan.stage, this.lookOf(plan));
     this.hud.endless = plan.practice;
     if (plan.practice) {
       const skins: PropSkin[] = (STAGE_PROPS[plan.stage] ?? []).map((p) => p.skin);
@@ -938,7 +958,7 @@ export class DuelGame implements GameInstance {
       if (this.ctrl[s] === 'local') return { fighter, tag: 'You', winnerName: p?.name || first, champion: isChampion(readRecord(loadGameData('duel', RECORD_KEY)), fighter) };
       return { fighter, tag: short(p?.name || 'Rival'), winnerName: p?.name || first };
     }) as [SideInfo, SideInfo];
-    const table = (s: number) => { const id = FIGHTERS[this.plan.fighters[s]]?.id; return (id && MOVES[id]) || null; };
+    const table = (s: number) => { const f = FIGHTERS[this.plan.fighters[s]]; return f ? MOVES[moveKey(f)] : null; };
     this.hud.setup(sides, this.plan.roundsToWin, [table(0), table(1)]);
     this.keysKey = '';
     this.refreshKeys();
@@ -966,8 +986,8 @@ export class DuelGame implements GameInstance {
     this.hud.movesKey(k?.touch ? '' : (k ? this.input.labels(this.slotOf(this.mySide)!, k.pad ? 'pad' : 'keys').moves : '').split(' / ')[0]);
     const cols: MoveListColumn[] = [];
     for (const s of [0, 1] as const) {
-      const mine = keys[s], id = FIGHTERS[this.plan.fighters[s]]?.id;
-      if (mine) cols.push({ fighter: this.plan.fighters[s], heading: this.couch ? `Player ${s + 1}` : 'Your fighter', moves: (id && MOVES[id]) || null, compact: this.couch, keys: mine.keys });
+      const mine = keys[s], f = FIGHTERS[this.plan.fighters[s]];
+      if (mine) cols.push({ fighter: this.plan.fighters[s], heading: this.couch ? `Player ${s + 1}` : 'Your fighter', moves: f ? MOVES[moveKey(f)] : null, compact: this.couch, keys: mine.keys });
     }
     const pad = this.input.labels(this.couch ? 'p1' : 'solo', 'pad'), more = [pad.dash && `${pad.dash} dash`, pad.dodge && `${pad.dodge} dodge`].filter(Boolean).map((t) => ` · ${t}`).join('');
     this.hud.buildMoves(cols, `Gamepad${this.couch ? ' (press a button to join)' : ''}: ${pad.move} · ${pad.jump} jump · ${pad.light} light · ${pad.heavy} heavy · ${pad.special} special · ${pad.block} block${more}`);
@@ -1043,7 +1063,8 @@ export class DuelGame implements GameInstance {
     // Paused with nobody else playing: freeze the fight.
     if (!this.ctx.input.enabled && !this.ctrl.includes('remote')) return;
     if (this.tape?.hold(this.sim.state, this.alone && this.skipReplay())) return;
-    if (this.alone && !this.slow.step(this.sim.state.hitstop > 0)) return; // (a press now is kept for the next step)
+    // (whoever came in meanwhile shares the clock: no more slowing down; a press now is kept for the next step)
+    if (!this.alone) this.blow.stop(); else if (!(this.blow.on ? this.blow : this.slow).step(this.sim.state.hitstop > 0)) return;
     const inputs: [FighterInput, FighterInput] = [this.inputFor(0), this.inputFor(1)];
     this.stepSim(inputs);
   }
@@ -1111,13 +1132,15 @@ export class DuelGame implements GameInstance {
    * The biggest moments go by slowly: a counter that launches, a Crown Art that
    * connects, the last blow of a round. Alone (or two on one keyboard) the match
    * itself slows down; online its clock is shared, so only the picture lingers.
+   * With reduced motion the end of a round is not slowed at all.
    */
   private linger(e: DuelEvent) {
     const st = this.sim.state;
     let seconds = 0, rate = 0.35, always = false;
+    const calm = this.ctx.render.reducedMotion;
     if (e.type === 'crownArt') this.crowned[e.by] = st.tick;
-    else if (e.type === 'ko' && st.timer > 0) { seconds = 0.6; rate = 0.3; always = true; }
-    else if (e.type === 'finale') { seconds = 0.5; rate = 0.3; always = true; }
+    else if (e.type === 'ko' && st.timer > 0) { if (this.alone && !calm && !this.plan.practice) { this.slow.stop(); this.blow.start(this.decided(st) ? LAST_BLOW : ROUND_BLOW); } return; } // (online the view has it: `blowPace`)
+    else if (e.type === 'finale') { if (calm) return; seconds = 0.5; rate = 0.3; always = true; }
     else if (e.type === 'hit' && !e.blocked) {
       const by = st.fighters[e.by];
       if (st.tick - this.crowned[e.by] < 200 && (by.move === 'crownArt' || e.projectile)) { this.crowned[e.by] = -999; seconds = 0.45; }
@@ -1127,13 +1150,19 @@ export class DuelGame implements GameInstance {
     if (this.alone) this.slow.start(seconds, rate, always); else if (this.view && e.type !== 'ko' && e.type !== 'finale') this.view.hang = 0.22; // (those two have it in the view already)
   }
 
+  /** Is the match won with this round? True from the last blow on. */
+  private decided(st: DuelState) {
+    const w = st.roundWinner;
+    return (w === 0 || w === 1) && st.fighters[w].wins + (st.phase === 'ko' || st.phase === 'finale' ? 1 : 0) >= Math.max(1, this.plan.roundsToWin);
+  }
+
   /** Something happened, and this is the one time it is heard and seen here: it goes to sound, the view and the HUD. */
   private happen = (e: DuelEvent, tick?: number) => {
     this.tape?.note(e, tick === undefined ? this.sim.state.tick : tick + 1); // (the guest's steps count from 0)
     this.linger(e);
     this.sound.event(e, this.sim.state);
     this.shake(e);
-    if (e.type === 'swing' && this.log && this.ctrl[e.by] === 'local') { const f = FIGHTERS[this.sim.state.fighters[e.by].fighter]; this.log.note(MOVES[f.id]?.[e.slot]?.name ?? ''); }
+    if (e.type === 'swing' && this.log && this.ctrl[e.by] === 'local') { const f = FIGHTERS[this.sim.state.fighters[e.by].fighter]; this.log.note(MOVES[moveKey(f)]?.[e.slot]?.name ?? ''); }
     if (e.type === 'clash') this.hud.announce('Clash!', '', '#ffd23f', 520);
     this.pendingEvents.push(e);
     this.practice?.event(e, this.sim.state);
@@ -1193,28 +1222,33 @@ export class DuelGame implements GameInstance {
         }
         break;
       case 'ko':
-        if (once('ko') && fresh) {
+        // The music stops on the blow; after a finisher the call waits for the beat of silence to pass.
+        if (st.timer > 0 && once('hush') && fresh) a.musicStinger('ko');
+        if (st.phaseTicks >= (st.timer > 0 && this.decided(st) ? CALL_AFTER : 0) && once('ko') && fresh) {
           if (st.timer <= 0) { this.hud.announce('Time up', '', 'var(--warn)', 1400); this.sound.cue('timeUp'); }
-          else { this.hud.announce('K.O.', '', '#ff2d46', 1500); this.sound.cue('ko'); a.musicStinger('ko'); }
+          else { this.hud.announce('K.O.', '', '#ff2d46', 1500); this.sound.cue('ko'); }
         }
         break;
       case 'roundEnd':
         if (once('roundEnd') && fresh) {
           const w = st.roundWinner;
+          const won = this.decided(st);
           let big = 'Draw', sub = '', color = '#fff';
           if (w === 0 || w === 1) {
             const f = st.fighters[w];
-            big = `${this.winnerName(w)} wins`;
-            sub = f.health >= f.maxHealth ? 'Perfect' : '';
+            const perfect = f.health >= f.maxHealth;
+            // The match: the name alone, as big as it goes, under the winner's pose. (The result card brings the figures.)
+            big = won ? this.winnerName(w) : `${this.winnerName(w)} wins`;
+            sub = won ? `${this.circuit && boutOf(this.circuit).final && w === this.mySide ? 'Breaks the crown' : 'Wins the match'}${perfect ? ' · Perfect' : ''}` : perfect ? 'Perfect' : '';
             color = SIDE_COLORS[w];
           }
           // Time ran out without a K.O. phase: say so first.
           if (st.timer <= 0 && !this.announced.has(key('ko'))) { sub = sub ? `Time up · ${sub}` : 'Time up'; this.sound.cue('timeUp'); }
-          this.hud.announce(big, sub, color, 1800);
+          this.hud.announce(big, sub, color, won ? 3000 : 1800, won ? 'champ' : w === 0 || w === 1 ? 'low' : undefined);
           this.sound.cue(w === 2 ? 'timeUp' : 'win');
         }
         {
-          const w = st.roundWinner, his = (w === 0 || w === 1) && FIGHTERS[this.plan.fighters[w]]?.id === 'thunderhead', t = his ? st.fighters[w as 0 | 1].stateTicks : -1;
+          const w = st.roundWinner, his = (w === 0 || w === 1) && this.decided(st) && FIGHTERS[this.plan.fighters[w]]?.id === 'thunderhead', t = his ? st.fighters[w as 0 | 1].stateTicks : -1;
           if (t >= 10 && once('roll')) this.sound.cue('storm');
           if (t >= RUNG && once('rung')) this.sound.cue('vane');
         }
@@ -1429,7 +1463,7 @@ export class DuelGame implements GameInstance {
     if (this.disposed) return;
     const dt = Math.min(0.1, Math.max(0, frameDt));
     if (this.at !== 'fight') {
-      this.tape?.stop(); this.tapeHud?.frame(false, -1); this.slow.stop();
+      this.tape?.stop(); this.tapeHud?.frame(false, -1); this.slow.stop(); this.blow.stop();
       if (this.view) { this.view.shot = null; this.view.pace = 1; }
       const still = !this.input.enabled() && this.alone ? 0 : dt;
       if (this.onStage) { if (this.view && this.sim) this.view.update(this.guest ? this.guest.shown() : this.sim.state, [], still); }
@@ -1447,7 +1481,7 @@ export class DuelGame implements GameInstance {
     this.pendingEvents = [];
     const film = this.filmed(), paused = !this.input.enabled() && this.alone;
     this.view.shot = film?.shot ?? null; this.view.still = paused;
-    this.view.pace = film ? film.pace : this.alone ? this.slow.pace : 1;
+    this.view.pace = film ? film.pace : this.alone ? (this.blow.on ? this.blow : this.slow).pace : 1; this.view.shared = !this.alone;
     // What is on the tape goes to the picture and nowhere else.
     if (film) this.view.update(film.state, film.events, paused ? 0 : dt); else this.view.update(st, events, dt);
     this.ctx.audio.setMusicIntensity(this.view.heat);

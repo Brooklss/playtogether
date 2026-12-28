@@ -70,6 +70,8 @@ const SLACK = 0.15;
 /** Sits about 5 dB below the finished tracks in soundtrack.ts, to leave the punches room. */
 const VOLUME = 2.3;
 const SOON = 0.03;
+/** Seconds of nothing between a knockout and its sting: after the blow that ends a round, and after a finisher. */
+const BEAT = { round: 0.14, match: 0.5 };
 /** Power of bed, drive and hook together, next to the bed alone: see BALANCE in duelRender.ts. */
 const FULL = 1.75;
 const warn = (e: unknown) => { if ((e as Error)?.message !== 'replaced') console.warn('[audio] music', e); };
@@ -229,11 +231,13 @@ export class DuelPlayer {
     void this.rec.stings.then((all) => {
       // Overtaken by a newer one while the track was still being recorded.
       if (this.stopped || no !== this.stingNo) return;
-      const loop = which === 'finale', now = ctx.currentTime, t = this.next(which === 'ko' ? 1 : 4), bar = this.step * 16;
+      // (a knockout stops everything at once; one that comes out of the heartbeat of a finale is the end of the match)
+      const loop = which === 'finale', now = ctx.currentTime, late = which !== 'ko' ? 0 : this.hushed ? BEAT.match : BEAT.round;
+      const t = this.next(which === 'ko' ? 1 : 4, now + SOON + late), out = late ? now : t, bar = this.step * 16;
       if (this.sting) {
         hold(this.sting.gain.gain, now);
-        this.sting.gain.gain.setTargetAtTime(0, t, 0.03);
-        this.sting.src.stop(t + 0.3);
+        this.sting.gain.gain.setTargetAtTime(0, out, 0.03);
+        this.sting.src.stop(out + 0.3);
       }
       const src = ctx.createBufferSource(), gain = ctx.createGain(), m = this.mix.gain;
       src.buffer = all[which];
@@ -252,7 +256,7 @@ export class DuelPlayer {
       }
       // The band stops for the hit and comes back in on a bar line.
       const back = this.next(16, t + (STING_BARS[which] - 0.3) * bar);
-      m.setTargetAtTime(which === 'roundStart' ? 0.1 : 0, t, 0.015);
+      m.setTargetAtTime(which === 'roundStart' ? 0.1 : 0, out, 0.015);
       m.setValueAtTime(which === 'roundStart' ? 0.1 : 0, back - 0.02);
       m.linearRampToValueAtTime(1, back);
       this.toneAt = this.level;

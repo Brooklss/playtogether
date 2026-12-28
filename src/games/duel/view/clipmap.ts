@@ -13,7 +13,7 @@
  * furthest); `warp` lays them over the move so that `h` falls on the first
  * tick that can hit, whatever the startup, and the way home fills the recovery.
  */
-import type { FighterId } from '../config/fighters';
+import type { FighterId, GuestId, MoveKey } from '../config/fighters';
 import type { AnimId, MoveSlot } from '../sim/types';
 import { add as mixAdd, flip, mix, sample, type ClipSet } from './clips';
 import type { FinaleKey } from './finaleplan';
@@ -56,7 +56,7 @@ export interface Body { lo?: Beat; d?: number; up?: Beat; u?: number; arms?: num
 
 const FULL = Part.Arms;
 
-const BODY: Record<FighterId, Partial<Record<MoveSlot, Body>>> = {
+const HEROES: Record<FighterId, Partial<Record<MoveSlot, Body>>> = {
   ironroot: {
     light: { up: JAB, arms: FULL, lo: BARGE, d: 0.55 }, light2: { up: CROSS, arms: FULL, lo: HOOK, d: 0.5 }, light3: { lo: BARGE, d: 0.55 },
     heavy: { up: HOOK, arms: FULL, lo: HOOK, d: 0.62 }, heavy2: { lo: LEAPING, d: 0.9 },
@@ -90,7 +90,18 @@ const BODY: Record<FighterId, Partial<Record<MoveSlot, Body>>> = {
   highwire: {}, // all of hers are techniques (katakicks.ts, katawire.ts)
 };
 
-export const bodyOf = (id: FighterId, slot: MoveSlot | null, _anim: AnimId): Body | undefined => (slot ? BODY[id][slot] : undefined);
+/** Guests: the hero's bodies for the hero's blows, and others for the powers that are their own (undefined = the poses alone). */
+const GUESTS: Record<GuestId, Partial<Record<MoveSlot, Body>>> = {
+  // the right hand is drawn back for as long as he waits, and goes off all at once
+  strait: { ...HEROES.ramjack, special1: { up: CROSS, arms: FULL, lo: HOOK, d: 0.65 }, special2: undefined },
+  // the throw that is not one is the same throw, to the finger
+  quip: { ...HEROES.zephyra, special2: { up: PITCH, arms: FULL, lo: PITCH, d: 0.85 } },
+  raze: { ...HEROES.ironroot, special1: undefined },
+  kiln: { ...HEROES.ironroot, special1: { lo: LEAPING, d: 0.8 }, special2: { lo: CLEAVE, d: 0.75 } },
+};
+const BODY: Record<MoveKey, Partial<Record<MoveSlot, Body>>> = { ...HEROES, ...GUESTS };
+
+export const bodyOf = (id: MoveKey, slot: MoveSlot | null, _anim: AnimId): Body | undefined => (slot ? BODY[id][slot] : undefined);
 
 /**
  * The frame of a blow at tick `t` of a move that lands at `s`, can hit for `a`

@@ -4,6 +4,7 @@
  * acts. The numbers are the simulation's own.
  */
 import { CLASH_TICKS, FINALE_TICKS } from '../sim/duel';
+import { END_REST } from '../sim/ends';
 import { BLAST, GRAB, HAZARD } from '../sim/props';
 
 export const PROP_TIMES = {
@@ -17,6 +18,8 @@ export const PROP_TIMES = {
   blast: BLAST.radius,
   /** Metres from which an object can be picked up. */
   grabRange: GRAB.range,
+  /** Ticks until the hazard at an end of the stage is ready again. */
+  end: END_REST,
   /** Ticks a clash and the finale last. */
   clash: CLASH_TICKS,
   finale: FINALE_TICKS,

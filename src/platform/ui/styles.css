@@ -299,6 +299,9 @@ button.look { position: relative; flex: 1 1 auto; min-height: 36px; padding: 5px
 button.look.on { color: var(--game-ink); font-weight: 700; background: var(--game); background: radial-gradient(ellipse 80% 110% at 50% 115%, color-mix(in srgb, var(--game) 30%, #fff), transparent 75%), linear-gradient(180deg, var(--game-hi), var(--game) 35%, var(--game-lo)); transform: translateY(1px); box-shadow: inset 0 1px 0 rgba(255,255,255,.7), 0 1px 0 #000, 0 0 16px -2px var(--game); }
 .look-new { font-family: var(--font); font-size: 10px; font-weight: 700; letter-spacing: .04em; padding: 2px 5px; border-radius: 2px; background: #d81e32; color: #fff; }
 .look-dot { width: 13px; height: 13px; border-radius: 50%; background: radial-gradient(circle at 35% 28%, rgba(255,255,255,.8), transparent 45%), var(--c); box-shadow: 0 0 0 1.5px #14171c, 0 0 0 2.5px rgba(255,255,255,.4); flex: none; }
+/* Not earned yet: which one, and how to get it. */
+.look.locked { opacity: .62; } .look.locked .look-new { margin-left: 6px; background: #59626e; }
+.look-why { margin: 7px 0 0; font-size: 13.5px; line-height: 1.35; font-weight: 500; color: #dce2ec; }
 button.look.garage-open { color: var(--ink); font-weight: 700; background: var(--metal-lit); }
 button.look.garage-open .ic svg { width: 16px; height: 16px; }
 
@@ -310,6 +313,13 @@ button.look.garage-open .ic svg { width: 16px; height: 16px; }
 /* The other ways to play alone share a row (GameModule.soloEntries and training). */
 .cta-more { display: flex; gap: 10px; }
 .cta .cta-more button.big { flex: 1 1 0; width: auto; min-width: 0; font-size: clamp(18px, 1.5vw, 23px); letter-spacing: .02em; padding-left: 10px; padding-right: 10px; }
+/* How far the player has got with one of them, under its name. */
+.cta .cta-more button.big.far { flex-grow: 1.3; }
+.entry-text { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.entry-text small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 1.05; font-weight: 600; letter-spacing: 0; text-transform: none; opacity: .85; }
+.entry-text .tight { display: none; }
+@media (max-width: 1180px), (max-height: 560px) { .entry-text .wide { display: none; } .entry-text .tight { display: inline; } .entry-text small { font-size: 12px; } }
+@media (max-width: 600px), (max-height: 560px) { .cta .far > .ic { display: none; } .entry-text { gap: 2px; } }
 .join-row { display: flex; align-items: center; gap: 10px; color: #c6cdd7; font-size: 15px; font-weight: 500; }
 .join-row > span { white-space: nowrap; }
 .code-input { flex: 1; width: 0; height: 44px; font-family: var(--display); font-size: 25px !important; font-weight: 700; text-transform: uppercase; letter-spacing: .2em; text-align: center; padding: 2px 6px !important; color: var(--game-hi) !important; text-shadow: 0 0 10px var(--game); }

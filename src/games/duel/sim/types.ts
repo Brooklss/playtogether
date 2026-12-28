@@ -136,7 +136,7 @@ export type HitLevel = 'low' | 'mid' | 'high';
 
 /**
  * The part of a move the view and the HUD need. `sim/moves.ts` exports
- * `MOVES: Record<FighterId, Record<MoveSlot, MoveDef>>`; the simulation may
+ * `MOVES: Record<MoveKey, Record<MoveSlot, MoveDef>>`; the simulation may
  * keep richer private data (hitboxes, cancels) next to it.
  */
 export interface MoveDef {
@@ -222,8 +222,8 @@ export interface FighterState {
 
 export type ProjectileKind =
   | 'boulder' // Ironroot: a rock falling from the sky (its shadow shows where)
-  | 'spike'   // Ironroot: a stone spike bursting from the floor
-  | 'knife'   // Zephyra: a thrown dagger
+  | 'spike'   // Ironroot: a stone spike bursting from the floor (Kiln: a low one)
+  | 'knife'   // Zephyra: a thrown dagger (Quip: one that comes back)
   | 'beam'    // Helia: a beam from her eyes; `x, y` is where it starts, `size` how far it reaches
   | 'tether'  // Tessel: the tip of her line; it runs back to her wrist
   | 'swarm'   // Tessel: drone tiles that follow
@@ -320,6 +320,8 @@ export interface DuelState {
   hitstop: number;
   /** Stage objects in play this round. */
   props: StageProp[];
+  /** The hazard at the left and the right end of the stage (see `sim/ends.ts`): ticks until it can go off again, 0 = ready. */
+  ends: [number, number];
   /**
    * The shove while both fighters are in 'clash': -1 = fighter 0 is being
    * pushed over, 1 = fighter 1 is, 0 = level. `clashTicks` counts down to the
@@ -355,6 +357,8 @@ export type DuelEvent =
   | { type: 'propKick'; who: 0 | 1; id: number; x: number; y: number }
   | { type: 'propBreak'; id: number; x: number; y: number; explosion: boolean }
   | { type: 'hazard'; id: number; x: number; stage: 'warning' | 'active' }
+  // (The hazards at the two ends of the stage are told the same way when they go off: 'active', with END_ID for the left one
+  // and END_ID + 1 for the right one in place of a prop's id; see `endOf` in ends.ts. What it did to somebody is a 'hit' before it.)
   /** The match-winning hit landed: the finale begins. Then the final blow itself, if the winner takes it. */
   | { type: 'finale'; winner: 0 | 1 }
   | { type: 'finisher'; by: 0 | 1 }

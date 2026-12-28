@@ -13,6 +13,8 @@ export interface Settings {
   quality: QualitySetting;
   /** Quality chosen by Auto detection on first launch (cached). */
   autoDetected: QualityName | null;
+  /** The graphics chip that was detected for: another one (a laptop switched to its faster card) is looked at afresh. */
+  autoDetectedFor?: string | null;
   targetFps: 30 | 60;
   dynamicResolution: boolean;
   masterVolume: number;
@@ -97,16 +99,25 @@ function writeJson(key: string, value: unknown) {
  * back exactly as parsed, or null: the game checks what it gets.
  */
 export function loadGameData(gameId: string, key: string): unknown {
+  const at = `pt.game.${gameId}.${key}`;
   try {
-    return JSON.parse(localStorage.getItem(`pt.game.${gameId}.${key}`) ?? 'null');
+    return JSON.parse(unsaved.get(at) ?? localStorage.getItem(at) ?? 'null');
   } catch {
     return null;
   }
 }
 
 export function saveGameData(gameId: string, key: string, value: unknown) {
-  writeJson(`pt.game.${gameId}.${key}`, value);
+  const at = `pt.game.${gameId}.${key}`, text = JSON.stringify(value);
+  try {
+    localStorage.setItem(at, text);
+    unsaved.delete(at);
+  } catch {
+    unsaved.set(at, text);
+  }
 }
+/** What the browser would not store (private mode, no room left): kept until the page closes. */
+const unsaved = new Map<string, string>();
 
 export function randomId(len = 12): string {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';

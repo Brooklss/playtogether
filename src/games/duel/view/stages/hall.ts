@@ -14,7 +14,7 @@ import type { ArenaFrame, ArenaLook, Cast, Cue } from '../arena';
 import { BLINK, beacons, crackedCrown, crowd, haze, markStrip, panels, plumes, wordAt, words, type Beacon, type Beacons, type Crowd, type Panel, type Plumes, type Stand } from '../scenery';
 import { CELL, rng } from '../sprites';
 import { SetKit, tex, type Bake, type Lamp } from '../stagekit';
-import { Base, BURST, C, EMBER, FAR_SPARK, P, Parts, finish, step01, times } from './base';
+import { Base, BURST, C, EMBER, FAR_SPARK, FLAME, P, Parts, SIDES, WALL, finish, step01, times } from './base';
 
 const CROWN_L = 0, CROWN_R = 1, HEADS = 2, NHEAD = 9, PARTS = HEADS + NHEAD;
 const JETS = [-7.4, -2.6, 2.6, 7.4], HEAD_Y = 6.7, HEAD_Z = -5.2;
@@ -82,6 +82,11 @@ export class Hall extends Base {
     // fire pots, flight cases and cable ramps in the gangway
     for (const x of JETS) { k.box(black, x, 1.03, -6.5, 0.42, 0.16, 0.3); k.cyl({ ...P('#5a5048', 'metal'), rough: 0.5 }, x, 1.19, -6.5, 0.1, 0.13, 0.14, 12); }
     for (const [x, w, h, z, r] of [[-10.6, 1.2, 0.8, -5.7, 0.1], [-9.7, 0.6, 0.55, -5.55, -0.2], [10.4, 1.4, 0.7, -5.7, -0.08]] as const) k.at(x, 0, z, 0, r, 0, () => { k.box({ ...P('#1a1b1f', 'plain'), rough: 0.5 }, 0, 0.1, 0, w, h, 0.6); k.sheer = true; for (const y of [0.1, 0.1 + h]) for (const e of [-0.3, 0.3]) k.bar(alu, [-w / 2, y, e], [w / 2, y, e], 0.02, 4); for (const X of [-w / 2, w / 2]) for (const e of [-0.3, 0.3]) k.bar(alu, [X, 0.1, e], [X, 0.1 + h, e], 0.02, 4); k.sheer = false; });
+    // Real things the crew left in the gangway (scanned, see scans.ts).
+    this.dress([
+      { n: 'old_military_crate', p: [-7.4, 0, -5.5], ry: 0.12 }, { n: 'old_military_crate', p: [-7.3, 0.3, -5.55], ry: -0.08, s: 0.92 },
+      { n: 'metal_trash_can', p: [8.2, 0, -5.6], ry: 0.4 }, { n: 'cardboard_box_01', p: [6.4, 0, -5.7], ry: 0.5, s: 1.5 }, { n: 'cardboard_box_01', p: [5.8, 0, -5.5], ry: -0.4, s: 1.4 }, { n: 'cardboard_box_01', p: [6.2, 0.5, -5.65], ry: 0.9, s: 1.2 },
+    ], { k: 0.5, tint: '#e8e2d8', env: 0.6 }); // (the house is dark: what stands in the gangway is too)
     k.cable(P('#0c0c0d', 'rubber'), [-9.4, 0.03, -5.4], [-3, 0.03, -5.7], -0.0, 0.025); k.cable(P('#0c0c0d', 'rubber'), [9.6, 0.03, -5.4], [4, 0.03, -5.9], -0.0, 0.025);
     for (const x of [-1.2, 1.2]) k.bar(tr, [x, 5.6, -10], [x * 0.5, 8.6, -11], 0.018, 4);
     // Steps up through the stands with a rail beside them, and the rods the banners hang from.
@@ -220,6 +225,8 @@ export class Hall extends Base {
     // Fire: on cue, and in the full show every few seconds.
     if (show > 0.6 && (this.jetT -= dt) < 0) { this.jetT = 5 + Math.random() * 5; const w = Math.floor(Math.random() * 3); for (let i = 0; i < 4; i++) if (w === 0 || i % 2 === w - 1) this.jet[i] = 0.6; }
     for (let i = 0; i < 4; i++) { this.jet[i] = Math.max(0, this.jet[i] - dt); const k = Math.min(1, this.jet[i] * 3); this.flows.on[i] = k; if (k > 0.02) { glow.put(CELL.dot, JETS[i], 2.4, -6.3, 5 * k, 5.5 * k, 0, this.fire, 0.3 * k * dim); glow.emit(EMBER, JETS[i], 2.4, -6.3, times(14 * k, dt), this.fire, 1.57, 1.5); } }
+    // A barrier that has given way tears down the line to the nearest pot: that one burns out of turn, and low flames run along the floor to it.
+    for (const s of SIDES) { const w = this.went[s < 0 ? 0 : 1]; if (w > 0.7) continue; const k = 1 - w / 0.7; glow.emit(FLAME, s * (9.3 - 1.7 * w), 0.25, -1.2 - 6 * w, times((this.low ? 24 : 54) * k, dt), this.fire, 0, 0.7); glow.emit(BURST, s * (WALL - 0.2), 1.0, 0.1, times(40 * k, dt), this.warmS, s < 0 ? 0.7 : Math.PI - 0.7, 0.8); glow.put(CELL.dot, s * 9.2, 0.9, 0, 3.6 * k + 0.6, 2.8 * k + 0.6, 0, this.fire, 0.35 * k * dim, 1.3); }
     this.confetti.amount += ((end ? 1 : 0) - this.confetti.amount) * Math.min(1, dt * 2.5); if (!end) this.confetti.amount = 0;
     if (end && Math.random() < dt * 1.4) this.fountain(f, Math.random() < 0.5 ? -1 : 1);
     if (this.flash > 0) { const q = this.flash * this.flash * 0.12; this.u.uFlash.value.setRGB(q * 1.1, q, q * 0.85); } else this.u.uFlash.value.setRGB(0, 0, 0);
@@ -242,6 +249,11 @@ export class Hall extends Base {
     }
   }
   bump(side: number, y: number, f: ArenaFrame) { super.bump(side, y, f); this.ripple(side * 9); }
+  hazard(side: number, f: ArenaFrame) {
+    super.hazard(side, f);
+    this.jet[side < 0 ? 0 : 3] = 1.1; this.ripple(side * 9); this.fountain(f, side); this.flash = Math.max(this.flash, 0.5);
+    for (let i = 0; i < 3; i++) f.glow.emit(BURST, side * (WALL - 0.15), 0.3 + i * 0.4, 0.3 - i * 0.5, this.low ? 6 : 14, this.white, side < 0 ? 0.3 : Math.PI - 0.3, 1.2);
+  }
   play(i: number) { if (i === 0) this.fireAll(1.4); else if (i === 1) this.ripple(0); }
 }
 

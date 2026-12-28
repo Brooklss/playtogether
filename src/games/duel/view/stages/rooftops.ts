@@ -57,11 +57,13 @@ export class Rooftops extends Base {
     city.tower(7.5, -14.6, 15, 1.9, 7, '#3a3a3a', { face: FACE.concrete, top: 'none', tiers: 1, lit: 1.0 }, -6);
     city.tower(19, -17, 8, 8.5, 9, '#3a3430', { face: FACE.deco, top: 'flat', tiers: 1 });
     const row = (z: number, step: number, lo: number, hi: number, half: number, gapX = 999, gapW = 0) => { for (let x = -half; x < half; x += step * (0.85 + r() * 0.5)) { const w = step * (0.62 + r() * 0.3); if (Math.abs(x - gapX) < gapW) continue; const h = lo + (hi - lo) * Math.pow(r(), 1.3); city.tower(x, z - r() * 6, w, h, w * 0.9, tone(), { escape: z > -40 && r() < 0.4, lit: 0.6 + r() * 0.7 }, -20); } };
-    row(-37, 8.5, 4, 15, 36, -2, 7); row(-60, 10, 7, 27, 52, -13, 5);
-    if (!low) row(-94, 12, 10, 42, 76, -14, 10);
+    // The far town is a photograph of one: the rows of towers behind the nearest stand only where it is missing.
+    const town = this.far('skyline', { z: -150, w: 536, h: 80, y: -3, k: 0.85, sat: 0.6, tint: '#c4cfe6', top: 0.5, times: 2 });
+    row(-37, 8.5, 4, 15, 36, -2, 7);
+    if (!town) { row(-60, 10, 7, 27, 52, -13, 5); if (!low) row(-94, 12, 10, 42, 76, -14, 10); }
     // The Spire: stepped, slender, washed with light; the storm likes it.
     city.tower(-13, -88, 13, 21, 11, '#4a4640', { face: FACE.deco, top: 'none', tiers: 1, lit: 1.7 }, -20); city.tower(-13, -88.8, 9, 28, 8.5, '#565047', { face: FACE.deco, top: 'none', tiers: 1, lit: 1.7 }, 21); city.tower(-13, -89.8, 5.4, 33, 5.4, '#5e574c', { face: FACE.glass, top: 'spire', tiers: 1, lit: 1.9 }, 28);
-    row(-140, 17, 14, 52, 104);
+    if (!town) row(-140, 17, 14, 52, 104);
     this.power = (this.put(city.build(u)).material as THREE.ShaderMaterial).uniforms.uLit;
 
     // ---- lights that belong to places
@@ -111,6 +113,15 @@ export class Rooftops extends Base {
     // The hoarding: a steel frame braced from behind, a catwalk, four lamps on arms.
     k.at(7.5, 1.9, -15, 0, 0, 0, () => { k.box(black, 0, 0.62, -0.1, 8.3, 4.1, 0.12); for (const s of [-3.6, -1.2, 1.2, 3.6]) { k.beam(steel, [s, 0, 0], [s, 4.7, -0.25], 0.18); k.bar(steel, [s, 0, -2], [s, 3.6, -0.3], 0.06, 5); } k.box(P('#55595a', 'plate'), 0, 0.38, 0.55, 8.6, 0.04, 0.7); k.bar(steel, [-4.3, 1.35, 0.9], [4.3, 1.35, 0.9], 0.02, 4); for (let i = 0; i <= 8; i++) k.bar(steel, [-4.3 + i * 1.075, 0.4, 0.9], [-4.3 + i * 1.075, 1.35, 0.9], 0.016, 4); for (const x of [-2.9, -1, 1, 2.9]) { k.bar(black, [x, 0.4, 0.8], [x, 0.44, 1.2], 0.02, 4); k.box(black, x, 0.36, 1.15, 0.3, 0.12, 0.16, -0.7); } });
     this.put(k.build(bake));
+
+    // ---- real things left on the roof (scanned, see scans.ts)
+    const H = Math.PI / 2;
+    this.dress([
+      { n: 'exterior_aircon_unit', p: [-3.4, 0.32, -5.5], ry: 0.08 }, { n: 'exterior_aircon_unit', p: [-1.3, 0.32, -5.62], ry: -0.05 },
+      { n: 'metal_trash_can', p: [8.1, 0, -4.3], ry: 0.4 }, { n: 'cardboard_box_01', p: [10.4, 0, -4.2], ry: 0.3, s: 1.5 }, { n: 'cardboard_box_01', p: [11.0, 0, -3.9], ry: -0.7, s: 1.5 }, { n: 'cardboard_box_01', p: [10.55, 0.5, -4.15], ry: 0.9, s: 1.3 },
+      { n: 'old_tyre', p: [-7.6, 0.09, -4.5], rx: H }, { n: 'old_tyre', p: [-7.5, 0.25, -4.55], rx: H, ry: 0.6 }, { n: 'old_tyre', p: [-6.7, 0.3, -5.6], rz: 0.25 },
+      { n: 'barrel_03', p: [-9.2, 0, -5.3] }, { n: 'barrel_03', p: [-8.5, 0, -5.8], ry: 1.2 }, { n: 'old_military_crate', p: [5.4, 0, -5.3], ry: 0.2 }, { n: 'old_military_crate', p: [5.5, 0.3, -5.35], ry: -0.15, s: 0.9 },
+    ], { k: 0.9, env: 1.0 });
 
     // ---- everything that moves
     const m = new SetKit(bin, u, this.low);
@@ -212,6 +223,15 @@ export class Rooftops extends Base {
     this.poster.value.set(this.u.uPulse.value, 0.35 + 0.65 * this.u.uMain.value, 0, 0);
 
     this.storm(f, storm);
+    for (const s of SIDES) if (this.went[s < 0 ? 0 : 1] < 0.8) this.short(f, s, this.went[s < 0 ? 0 : 1]);
+  }
+
+  /** The wiring of the floodlights has come down on the safety rail: it spits along its whole length, and jumps to whoever hangs on it. */
+  private short(f: ArenaFrame, side: number, t: number) {
+    const { glow, dt, dim } = f, k = 1 - t / 0.8, x = side * (WALL - 0.12), j = Math.floor(f.time * 24) % 4;
+    for (let i = 0; i < 2; i++) { const z = -2.4 + ((j + i * 2) % 4) * 1.1; glow.put(CELL.glint, x, 1.75, z, 1.5 * k + 0.4, 1.5 * k + 0.4, 0, this.boltC, 0.8 * k, 3); if (Math.random() < dt * 22 * k) glow.emit(BURST, x, 1.75, z, this.low ? 4 : 9, this.hot, side < 0 ? 0.5 : Math.PI - 0.5, 0.7); }
+    // From the top rail down to the roof, a little in from the wall: through whoever stands there.
+    if (t < 0.55) { glow.put(CELL.bolt, side * (WALL - 0.55), 0.95, 0.12, 1.1, 2.0, side * 0.45 + (j - 1.5) * 0.09, this.boltC, 0.35 + 0.65 * k, 5); glow.put(CELL.dot, side * (WALL - 0.6), 1.1, 0.1, 3.2, 2.8, 0, this.boltC, 0.28 * k * dim, 1.4); }
   }
 
   private storm(f: ArenaFrame, storm: number) {
@@ -238,6 +258,12 @@ export class Rooftops extends Base {
   }
   shake(x: number, s: number, f: ArenaFrame) { super.shake(x, s, f); this.swingV += (x < 4.8 ? 1 : -1) * s * 5; }
   bump(side: number, y: number, f: ArenaFrame) { super.bump(side, y, f); this.swingV += side * 9; f.glow.emit(GLASS, side * (WALL - 0.2), Math.max(1, y), 0, this.low ? 3 : 7, this.beamC, side < 0 ? 0.8 : 2.3); f.glow.emit(BURST, 4.8, 2.5, -4.7, side > 0 ? 14 : 0, this.lampC, -1.57, 0.6); }
+  hazard(side: number, f: ArenaFrame) {
+    super.hazard(side, f);
+    // The lamps on the roof dip once and come back (`live` brings them up again).
+    this.u.uMain.value = 0.4; this.swingV += side * 7;
+    for (let i = 0; i < 4; i++) f.glow.emit(BURST, side * (WALL - 0.15), 1.75, -2.6 + i * 1.1, this.low ? 6 : 14, i % 2 ? this.boltC : this.hot, side < 0 ? 0.6 : Math.PI - 0.6, 1.1);
+  }
   play(i: number) { if (i === 0) { this.train = -200; this.trainGo = 0; } else if (i === 1) { this.ship = 2; this.hunt = 1; } else if (i === 2) this.strike(1, 0); else if (i === 3) this.strike(0.1, 1); else if (i === 4) this.plane.t = 0; }
 }
 const VENTS = [-5.4, 2.2, 6.9];

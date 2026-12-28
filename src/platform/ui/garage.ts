@@ -4,7 +4,7 @@
  */
 import { h } from './dom';
 import { icon } from './icons';
-import { getPart, setPart } from './looks';
+import { getPart, setMain, setPart } from './looks';
 import { PLAYER_COLORS, saveProfile, type Profile } from '../storage';
 import { portrait, putOnAir } from './broadcast';
 import type { GameModule } from '../types';
@@ -69,12 +69,21 @@ export function renderGarage(root: HTMLElement, profile: Profile, game: GameModu
       ...groups.map((g, gi) => {
         const cur = getPart(look, groups, gi);
         const note = g.choices[cur].blurb && gi > 0 ? g.choices[cur].blurb : '';
+        // (what is worn already stays on, earned or not)
+        const why = g.choices.map((_, ci) => (ci === cur ? null : game.looks!.locked?.(look, gi, ci) ?? null)), how = why.filter(Boolean).join('. ');
+        const reason = how ? h('p', { class: 'look-why' }, `${how}.`) : null;
+        const pick = (ci: number) => {
+          if (why[ci]) { reason?.classList.remove('shake'); void reason?.offsetWidth; reason?.classList.add('shake'); return; }
+          look = gi ? setPart(look, groups, gi, ci) : setMain(look, game.looks!, ci);
+          commit();
+        };
         return h('div', { class: 'field' },
           h('div', { class: 'looks-head' }, h('span', {}, g.label), h('span', { class: 'looks-note' }, note)),
           h('div', { class: 'looks', role: 'radiogroup', 'aria-label': g.label }, ...g.choices.map((c, ci) => h('button', {
-            class: `look${ci === cur ? ' on' : ''}`, role: 'radio', 'aria-checked': String(ci === cur),
-            onclick: () => { look = setPart(look, groups, gi, ci); commit(); },
-          }, game.id === 'duel' && gi === 0 ? h('span', { class: 'crown-thumb' }, portrait(game.id, ci)) : c.swatch ? h('span', { class: 'look-dot', style: `--c:${c.swatch}` }) : null, c.name, c.fresh ? h('span', { class: 'look-new' }, 'New') : null))));
+            class: `look${ci === cur ? ' on' : ''}${why[ci] ? ' locked' : ''}`, role: 'radio', 'aria-checked': String(ci === cur), 'aria-disabled': why[ci] ? 'true' : undefined, title: why[ci] ?? undefined,
+            onclick: () => pick(ci),
+          }, game.id === 'duel' && gi === 0 ? h('span', { class: 'crown-thumb' }, portrait(game.id, ci)) : c.swatch ? h('span', { class: 'look-dot', style: `--c:${c.swatch}` }) : null, c.name, why[ci] ? h('span', { class: 'look-new' }, 'Locked') : c.fresh ? h('span', { class: 'look-new' }, 'New') : null))),
+          reason);
       }),
     );
   };

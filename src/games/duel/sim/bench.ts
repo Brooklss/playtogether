@@ -4,7 +4,7 @@
  * Used by the tests and for balancing; the game itself does not load it.
  */
 import { DuelSim } from './duel';
-import { FIGHTERS } from '../config/fighters';
+import { FIGHTERS, ROSTER } from '../config/fighters';
 import { cpuInput, newCpuMemory } from './ai';
 import { NO_INPUT, type CpuInput, type CpuMemory, type DuelEvent, type DuelState, type FighterInput, type FighterStateName } from './types';
 
@@ -134,7 +134,7 @@ export function playMatch(fighters: [number, number], hands: [Hands, Hands], o: 
       case 'hit': {
         if (!e.projectile) touched[e.by] = true;
         const f = s.fighters[e.by];
-        if (!e.blocked && LAUNCHERS[FIGHTERS[f.fighter].id].includes(slot[e.by]) && s.fighters[1 - e.by].state === 'launched' && !e.projectile) used[e.by].launchers++;
+        if (!e.blocked && LAUNCHERS[ROSTER[f.fighter].id].includes(slot[e.by]) && s.fighters[1 - e.by].state === 'launched' && !e.projectile) used[e.by].launchers++;
         // Hits of a Crown Art, body or shot, until the next move that is not one.
         if (!e.blocked && slot[e.by] === 'crownArt' && !crown[e.by]) { crown[e.by] = 1; used[e.by].crownLanded++; }
         break;

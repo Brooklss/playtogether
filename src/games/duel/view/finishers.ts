@@ -172,11 +172,11 @@ export function wayAt(f: Finale, t: number) {
 
 const _his: Suffering = { n: -1, w: 0, x: 0, up: 0, yaw: 0, tip: 0, since: 0 };
 
-export function finale(out: Pose, f: Finale, id: FighterId, t: number, info: AnimInfo, slot: PlaySlot, began: Pose | null) {
+export function finale(out: Pose, f: Finale, t: number, info: AnimInfo, slot: PlaySlot, began: Pose | null) {
   const h = f.hits, last = h[h.length - 1], p = f.plan, n = actAt(p, t), a = p.acts[n], way = wayAt(f, t), gap = way.gap, up = way.up;
   if (n !== f.at || t < f.was) { f.from.set(f.at >= 0 && t >= f.was ? f.last : began ?? f.own[a.keys ?? '']?.[0].p ?? f.last); f.at = n; }
   f.was = t;
-  if (a.slot) slot(a.slot, slotTick(id, a, h, t), up, f.from);
+  if (a.slot) slot(a.slot, slotTick(f.key, a, h, t), up, f.from);
   else {
     const K = f.own[a.keys!];
     for (const c of [P.yaw, P.tumble, P.roll, P.spP, P.spW] as const) f.from[c] -= TAU * Math.round((f.from[c] - K[1].p[c]) / TAU);

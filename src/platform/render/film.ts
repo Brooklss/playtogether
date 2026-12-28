@@ -30,6 +30,8 @@ export interface FinishLook {
   steady?: boolean;
   /** The grade: colour added to the darks and to the lights of the finished picture (r, g, b; about ±0.03). Without them, a mild cool/warm split. */
   shadows?: [number, number, number]; highlights?: [number, number, number];
+  /** Soft shade where things meet or sit close: under a foot, in a corner, between an arm and a chest (0 = none, about 0.8). It is what makes a thing stand on the floor. Not on Low. */
+  ao?: number;
   /** Black is lifted to this grey and tinted with `shadows`, like printed film (0 … 0.08). */
   fade?: number;
   /** Light from a lamp scattering in the air: streaks run from everything bright towards `x`, `y` (picture coordinates, 0…1; may lie outside). The owner moves it every frame; `k` 0 = off. */
@@ -67,7 +69,7 @@ const list = <T>(make: () => T) => Array.from({ length: MAX_BODIES }, make);
 
 const FRAG = /* glsl */ `
   varying vec2 vUv;
-  uniform sampler2D tDiffuse, tDepth, tBloom;
+  uniform sampler2D tDiffuse, tDepth, tBloom, tAo; uniform vec3 uAoK; // soft shade: how much, and one of its dots in the picture
   uniform mat4 uInv, uPrev, uBodyInv[${MAX_BODIES}], uBodyPrev[${MAX_BODIES}];
   uniform vec3 uBodyC[${MAX_BODIES}], uBodyH[${MAX_BODIES}];
   uniform int uBodies;
@@ -114,6 +116,8 @@ const FRAG = /* glsl */ `
         col = n > 0.0 ? sum / n : texture2D(tDiffuse, vUv).rgb;
       }
     } else col = texture2D(tDiffuse, vUv).rgb;
+    // Soft shade where things meet: four reads between its dots average the pattern it was made with.
+    if (uAoK.x > 0.0) col *= mix(1.0, 0.25 * (texture2D(tAo, vUv + uAoK.yz).r + texture2D(tAo, vUv - uAoK.yz).r + texture2D(tAo, vUv + uAoK.yz * vec2(1.0, -1.0)).r + texture2D(tAo, vUv + uAoK.yz * vec2(-1.0, 1.0)).r), uAoK.x);
 
     // Lens: colours separate slightly at the edges when going fast.
     float edge = dot(c, c);
@@ -141,9 +145,22 @@ const FRAG = /* glsl */ `
     else col = ACESFilmicToneMapping(clamp(col, 0.0, 80.0));
     col = sRGBTransferOETF(vec4(col, 1.0)).rgb;
     // Contrast pivots on middle grey; shadows cool a touch, highlights warm.
-    col = clamp((col - 0.46) * uGrade.y + 0.46, 0.0, 1.0);
-    float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    col = mix(vec3(l), col, uGrade.x);
+    float l;
+    if (uPaint < -0.5) {
+      // The soft curve bends before black and white where a straight line would cut them off: the middle
+      // gets its punch, and the dark corners and the lamps keep their detail.
+      col = clamp(col, 0.0, 1.0);
+      vec3 lo = 0.44 * pow(col / 0.44, vec3(uGrade.y)), hi = 1.0 - 0.56 * pow((1.0 - col) / 0.56, vec3(uGrade.y));
+      col = mix(lo, hi, step(0.44, col));
+      l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      // Colour is added where there is little of it: a suit that is already vivid is left alone, not pushed to neon.
+      float vivid = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
+      col = mix(vec3(l), col, 1.0 + (uGrade.x - 1.0) * (1.0 - smoothstep(0.3, 0.85, vivid)));
+    } else {
+      col = clamp((col - 0.46) * uGrade.y + 0.46, 0.0, 1.0);
+      l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(l), col, uGrade.x);
+    }
     col += uHi * smoothstep(0.4, 1.0, l) + uLo * (1.0 - smoothstep(0.0, 0.4, l));
     col = mix(col, vec3(1.0), uFade * (1.0 - l) * (1.0 - l)) + uLo * uFade * 4.0 * (1.0 - l);
     col *= 1.0 - uGrade.w * smoothstep(0.12, 0.62, edge * (1.0 + uSpeed * 0.35));
@@ -234,6 +251,40 @@ export function depthOfField(part: DepthOfField['part']): DepthOfField {
   return { k: 0, focus: 8, sheet, part };
 }
 
+/**
+ * Soft shade where things meet, from the depth alone and at half size: eight looks around every point, turned
+ * differently in each cell of a 4 x 4 pattern, which the picture then averages away.
+ */
+const SHADE = /* glsl */ `
+  precision highp float;
+  uniform sampler2D tDepth; uniform mat4 uProjInv; uniform vec2 uTexel;
+  uniform vec4 uAo; // reach in metres, picture heights per metre at one metre, width / height, metres where it ends
+  varying vec2 vUv;
+  vec3 at(vec2 uv) { vec4 v = uProjInv * vec4(vec3(uv, texture2D(tDepth, uv).r) * 2.0 - 1.0, 1.0); return v.xyz / v.w; }
+  void main() {
+    gl_FragColor = vec4(1.0);
+    if (texture2D(tDepth, vUv).r > 0.99999) return;
+    vec3 p = at(vUv);
+    float far = -p.z;
+    if (far > uAo.w) return;
+    // Which way the surface faces, from its neighbours: of each pair the one on the same surface, not the one across an edge.
+    vec3 l = at(vUv - vec2(uTexel.x, 0.0)), r = at(vUv + vec2(uTexel.x, 0.0)), d = at(vUv - vec2(0.0, uTexel.y)), t = at(vUv + vec2(0.0, uTexel.y));
+    vec3 dx = abs(l.z - p.z) < abs(r.z - p.z) ? p - l : r - p, dy = abs(d.z - p.z) < abs(t.z - p.z) ? p - d : t - p;
+    vec3 n = normalize(cross(dx, dy));
+    float reach = min(uAo.x * uAo.y / far, 0.09);
+    vec2 cell = floor(mod(gl_FragCoord.xy, 4.0));
+    float turn = 6.2831853 * fract((cell.x + cell.y * 4.0) * 0.4375), sum = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float a = turn + float(i) * 2.3999632, k = sqrt((float(i) + 0.5) / 8.0);
+      vec3 q = at(vUv + vec2(cos(a) / uAo.z, sin(a)) * (reach * k)) - p;
+      float dd = dot(q, q);
+      sum += max(dot(n, q) - 0.01 - 0.004 * far, 0.0) / (dd + 0.0004) * (1.0 - smoothstep(0.5, 1.0, dd / (uAo.x * uAo.x)));
+    }
+    float ao = clamp(1.0 - sum * uAo.x * 0.25, 0.0, 1.0);
+    gl_FragColor = vec4(vec3(mix(ao, 1.0, smoothstep(uAo.w * 0.5, uAo.w, far))), 1.0);
+  }
+`;
+
 const quad = (frag: string, uniforms: Record<string, THREE.IUniform>, blending: THREE.Blending = THREE.NoBlending) =>
   new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: frag, uniforms, blending, toneMapped: false, depthTest: false, depthWrite: false });
 
@@ -245,9 +296,11 @@ export class FilmKit {
   readonly up = quad(UP, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uGain: { value: 1 } }, THREE.AdditiveBlending);
   /** (only for looks with depth of field) */
   readonly apart = quad(APART, { tSrc: { value: null }, tDepth: { value: null }, uTexel: { value: new THREE.Vector2() }, uLensZ: { value: new THREE.Vector3() } });
+  /** (only for looks with soft shade) */
+  readonly shade = quad(SHADE, { tDepth: { value: null }, uProjInv: { value: new THREE.Matrix4() }, uTexel: { value: new THREE.Vector2() }, uAo: { value: new THREE.Vector4() } });
   readonly disc = quad(DISC, { tSrc: { value: null }, uReach: { value: new THREE.Vector2() }, uTaps: { value: 18 } });
   readonly mat = quad(FRAG, {
-    tDiffuse: { value: null }, tDepth: { value: null }, tBloom: { value: null }, uInv: { value: new THREE.Matrix4() }, uPrev: { value: new THREE.Matrix4() },
+    tDiffuse: { value: null }, tDepth: { value: null }, tBloom: { value: null }, tAo: { value: null }, uAoK: { value: new THREE.Vector3() }, uInv: { value: new THREE.Matrix4() }, uPrev: { value: new THREE.Matrix4() },
     uBodies: { value: 0 }, uBodyInv: { value: list(() => new THREE.Matrix4()) }, uBodyPrev: { value: list(() => new THREE.Matrix4()) }, uBodyC: { value: list(() => new THREE.Vector3()) }, uBodyH: { value: list(() => new THREE.Vector3()) },
     uGrade: { value: new THREE.Vector4() }, uLo: { value: new THREE.Vector3() }, uHi: { value: new THREE.Vector3() }, uFade: { value: 0 }, uShaft: { value: new THREE.Vector4() }, uShaftC: { value: new THREE.Vector3(1, 1, 1) }, uGrain: { value: 0 }, uShutter: { value: 0 }, uTime: { value: 0 }, uSpeed: { value: 0 }, uBloom: { value: 0 }, uPaint: { value: 0 }, uLens: { value: 1 }, toneMappingExposure: { value: 1 },
   });
@@ -263,6 +316,8 @@ export class FilmPipeline {
   private readonly up: THREE.ShaderMaterial;
   /** The soft background, and the image it is made through. */
   private soft: THREE.WebGLRenderTarget[] = [];
+  /** The soft shade where things meet, at half size (null: none). */
+  private shade: THREE.WebGLRenderTarget | null = null;
   private screen = new FullScreenQuad();
   private prev = new THREE.Matrix4();
   private prevBody = new WeakMap<MovingBody, THREE.Matrix4>();
@@ -283,18 +338,24 @@ export class FilmPipeline {
       this.target.depthTexture ??= new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
       for (let i = 0; i < 2; i++) this.soft.push(new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false }));
     }
+    // Soft shade reads the depth in every frame.
+    if (look.ao && o.samples > 0) {
+      this.target.depthTexture ??= new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
+      this.target.resolveDepthBuffer = true;
+      this.shade = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false });
+    }
     if (o.bloom) for (let i = 0; i < (look.smallGlow ? 5 : 6); i++) this.glow.push(new THREE.WebGLRenderTarget(4, 4, { ...packed, depthBuffer: false }));
     this.down = kit.down; this.up = kit.up; this.mat = kit.mat;
   }
 
   /** Can this pipeline show another look, or does that need other images? */
-  fits(look: FinishLook, o: FilmOptions) { return !!look.smallGlow === !!this.look.smallGlow && !!look.motionBlur === !!this.look.motionBlur && !!look.steady === !!this.look.steady && !!look.dof === !!this.look.dof && o.samples === this.o.samples && o.bloom === this.o.bloom; }
+  fits(look: FinishLook, o: FilmOptions) { return !!look.smallGlow === !!this.look.smallGlow && !!look.motionBlur === !!this.look.motionBlur && !!look.steady === !!this.look.steady && !!look.dof === !!this.look.dof && !!look.ao === !!this.look.ao && o.samples === this.o.samples && o.bloom === this.o.bloom; }
 
   /** Have the shaders of the passes made in the background (`lens`: those of depth of field too). Resolves when they are ready. */
   async compile(r: THREE.WebGLRenderer, lens = false) {
     // (a mesh without normals, like the quad the passes are drawn with: normals would make them other shaders)
     const cam = new THREE.PerspectiveCamera(), geo = new THREE.PlaneGeometry(2, 2).deleteAttribute('normal'), before = r.getRenderTarget(), jobs: Promise<unknown>[] = [];
-    for (const [m, to] of [[this.down, this.glow[0]], [this.up, this.glow[0]], [this.mat, null], [this.kit.apart, lens ? this.target : undefined], [this.kit.disc, lens ? this.target : undefined]] as const) {
+    for (const [m, to] of [[this.down, this.glow[0]], [this.up, this.glow[0]], [this.mat, null], [this.kit.apart, lens ? this.target : undefined], [this.kit.disc, lens ? this.target : undefined], [this.kit.shade, this.shade ?? undefined]] as const) {
       if (to === undefined) continue;
       r.setRenderTarget(to);
       jobs.push(r.compileAsync(new THREE.Scene().add(new THREE.Mesh(geo, m)), cam));
@@ -314,6 +375,7 @@ export class FilmPipeline {
     const s = this.look.smallGlow ? 2 : 1;
     this.glow.forEach((g, i) => g.setSize(Math.max(2, w >> (i + s)), Math.max(2, h >> (i + s))));
     for (const g of this.soft) g.setSize(Math.max(2, w >> 2), Math.max(2, h >> 2));
+    this.shade?.setSize(Math.max(2, w >> 1), Math.max(2, h >> 1));
   }
 
   private pass(r: THREE.WebGLRenderer, mat: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null) {
@@ -330,6 +392,14 @@ export class FilmPipeline {
     if (lens) this.focused(r, scene, cam, lens); else r.render(scene, cam);
     const auto = r.autoClear;
     r.autoClear = false;
+
+    const shade = this.shade, ak = this.look.ao ?? 0;
+    if (shade && ak > 0) {
+      const s = this.kit.shade.uniforms;
+      s.tDepth.value = this.target.depthTexture; s.uProjInv.value.copy(cam.projectionMatrixInverse); s.uTexel.value.set(1 / shade.width, 1 / shade.height);
+      s.uAo.value.set(0.55, cam.projectionMatrix.elements[5] * 0.5, cam.aspect, 28);
+      this.pass(r, this.kit.shade, shade);
+    }
 
     if (this.glow.length) {
       let src = this.target;
@@ -354,6 +424,7 @@ export class FilmPipeline {
     u.tDiffuse.value = this.target.texture;
     u.tDepth.value = this.target.depthTexture;
     u.tBloom.value = this.glow[0]?.texture ?? null;
+    u.tAo.value = shade?.texture ?? null; u.uAoK.value.set(shade ? ak : 0, shade ? 1 / shade.width : 0, shade ? 1 / shade.height : 0);
     u.uBloom.value = this.glow.length ? k.bloom : 0;
     u.uGrade.value.set(k.saturation, k.contrast, k.warmth, k.vignette);
     u.uGrain.value = k.grain;
@@ -428,6 +499,7 @@ export class FilmPipeline {
 
   dispose() {
     for (const g of this.soft) g.dispose();
+    this.shade?.dispose();
     this.target.depthTexture?.dispose();
     this.target.dispose();
     for (const g of this.glow) g.dispose();

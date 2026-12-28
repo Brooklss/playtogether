@@ -241,6 +241,16 @@ bend = mix(bend, exp(-pow((ax - elX) * 11.0, 2.0)) + exp(-pow((ax - shX - 0.03) 
 bend = min(1.0, bend) * (1.0 - onHead);
 float weave = sin((P.x + P.y) * 1250.0) * sin((P.y - P.x + P.z) * 1250.0);
 cloth *= 1.0 + 0.09 * weave * fineK;
+// What can be seen from where a fight is watched (the twill is far too fine for that): the main cloth is pressed into
+// diamonds a thumb wide, the panels are left smooth, and gloves and boots are leather. Three materials on one body.
+float hide = max(glove, boot);
+vec2 cq = vec2(cu.x + cu.y * 0.82, cu.x - cu.y * 0.82) * 30.0, cf = abs(fract(cq) - 0.5);
+float emboss = smoothstep(0.5, 0.34, max(cf.x, cf.y));
+float embK = (1.0 - smoothstep(0.0056, 0.0105, pxm)) * (1.0 - max(panel, hide)) * (1.0 - onHead) * (1.0 - 0.7 * uSuitMetal);
+cloth *= 1.0 - 0.16 * (1.0 - emboss) * embK;
+// Cloth gathers in rings where a joint bends.
+float gather = sin((onArm > 0.5 ? ax : y) * 96.0 + wr.g * 9.0 + wr.r * 5.0) * bend * (1.0 - smoothstep(0.012, 0.024, pxm));
+cloth *= 1.0 + 0.07 * gather;
 cloth *= 1.0 - 0.6 * seam;
 cloth *= (0.70 + 0.52 * wr.b) * (0.86 + 0.28 * wf.g) * (0.82 + 0.3 * mix(0.6, wr.r, 0.35 + 0.65 * bend));
 { float cl = dot(cloth, vec3(0.3, 0.55, 0.15)); cloth = mix(vec3(cl), cloth, 0.86) + 0.004; }
@@ -255,6 +265,8 @@ vec3 skinC = diffuseColor.rgb * uSkinTint; skinC *= 0.9 + 0.2 * wf.b; skinC.r *=
 #endif
 diffuseColor.rgb = mix(skinC, cloth, suitM);
 suitH = (wr.r * (0.0022 + 0.0072 * bend) + wf.g * 0.00035) * suitM + wf.g * 0.00022 * (1.0 - suitM) + 0.0011 * (1.0 - seam) * suitM;
+// (the relief itself stops sooner than its colour: smaller than a dot of the picture it would only glitter)
+suitH += (emboss * 0.0011 * embK * (1.0 - smoothstep(0.0026, 0.0052, pxm)) + gather * 0.0021 * (1.0 - 0.5 * hide)) * suitM;
 // Parts of the body that face each other see little of the sky.
 { float inner = smoothstep(0.25, -0.7, RN.x * sign(P.x)), legs = sAA(pelvisY + 0.02 - y) * (1.0 - onArm); suitAO = 1.0 - 0.55 * inner * legs - 0.45 * smoothstep(0.1, -0.9, RN.y) * (1.0 - legs * 0.6) - 0.35 * exp(-pow((y - collar) * 22.0, 2.0)) * (1.0 - onArm); suitAO *= 0.72 + 0.28 * smoothstep(0.0, 0.9, y); }
 #if SUIT_PATTERN == 3 || SUIT_PATTERN == 4 || SUIT_PATTERN == 7
@@ -271,7 +283,7 @@ ${DAMAGE_BODY}`;
 
 const FRAG_ROUGH = /* glsl */ `
 #include <roughnessmap_fragment>
-roughnessFactor = mix(clamp(roughnessFactor * (0.92 + 0.35 * wf.g + 0.2 * wr.b) - 0.10 * smoothstep(0.35, 0.8, wr.g), 0.46, 0.9), clamp((uSuitRough * 0.9 + 0.06 + 0.1 * panel + 0.12 * seam) * (0.74 + 0.42 * wr.b), 0.34, 1.0), suitM);
+roughnessFactor = mix(clamp(roughnessFactor * (0.92 + 0.35 * wf.g + 0.2 * wr.b) - 0.10 * smoothstep(0.35, 0.8, wr.g), 0.46, 0.9), mix(clamp((uSuitRough * 0.9 + 0.06 + 0.1 * panel + 0.12 * seam + 0.14 * (1.0 - emboss) * embK) * (0.74 + 0.42 * wr.b), 0.34, 1.0), 0.36 + 0.22 * wr.b + 0.1 * wf.g, hide), suitM);
 // Rain: a film that runs down in streaks; it lies on what looks up.
 { float film = uHk.x * clamp(0.45 + 0.45 * RN.y + 0.7 * smoothstep(0.35, 0.65, texture2D(uWear, vec2((ax + P.z) * 5.0, y * 0.7)).g), 0.0, 1.0); roughnessFactor = mix(roughnessFactor, 0.24 + 0.12 * wf.g, film * 0.75); diffuseColor.rgb *= 1.0 - (0.10 + 0.16 * suitM) * film; }
 `;
@@ -285,7 +297,7 @@ const FRAG_NORMAL = /* glsl */ `
   vec3 r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1);
   normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (dH.x * r1 + dH.y * r2)); }
 // (what the shared light needs to know, see rim.ts)
-hAO = suitAO; hSkin = (1.0 - suitM) * (SUIT_CLAY == 1 ? 0.12 : 1.0); hSoft = suitM * smoothstep(0.42, 0.7, uSuitRough);
+hAO = suitAO; hSkin = (1.0 - suitM) * (SUIT_CLAY == 1 ? 0.12 : 1.0); hSoft = suitM * smoothstep(0.42, 0.7, uSuitRough) * (1.0 - 0.8 * hide);
 `;
 const FRAG_EMIT = /* glsl */ `
 #include <emissivemap_fragment>

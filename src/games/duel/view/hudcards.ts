@@ -14,8 +14,8 @@ export type MoveTable = Partial<Record<MoveSlot, MoveDef>> | null;
 
 // ------------------------------------------------------------------ title cards
 
-/** How a card looks: silver plate, lit amber, red, or the small quick one for a clash. */
-type Kind = 'plate' | 'lit' | 'red' | 'quick';
+/** How a card looks: silver plate, lit amber, red, the small quick one for a clash, a plate low in the picture for whoever has won a round (their face is not to be covered), or the big one there for the match. */
+type Kind = 'plate' | 'lit' | 'red' | 'quick' | 'low' | 'champ';
 const KIND: Record<string, Kind> = { 'Fight!': 'lit', 'Begin!': 'lit', 'K.O.': 'red', 'Time up': 'red', 'Clash!': 'quick' };
 
 export class TitleCard {
@@ -34,9 +34,9 @@ export class TitleCard {
     this.el = h('div', { class: 'dl-title', role: 'status' }, this.band, this.box, h('div', { class: 'subclip' }, this.sub));
   }
 
-  show(big: string, sub: string, colour: string, ms: number) {
+  show(big: string, sub: string, colour: string, ms: number, as?: Kind) {
     this.stop();
-    const kind = KIND[big] ?? 'plate';
+    const kind = as ?? KIND[big] ?? 'plate';
     this.el.className = `dl-title on ${kind}${sub ? ' has-sub' : ''}`;
     this.el.style.setProperty('--tc', colour);
     this.el.style.setProperty('--len', String(Math.max(5, big.length)));
@@ -176,6 +176,7 @@ export const CARDS_CSS = `${MARK_CSS}
 .dl-title .subclip { overflow:hidden; } .dl-title .sub { display:none; padding:3px 26px 5px; background:#0a0c10; color:#fff; font-family:var(--display); font-weight:700; font-size:24px; line-height:1.15; letter-spacing:.12em; text-transform:uppercase; border-bottom:3px solid var(--tc); } .dl-title.has-sub .sub { display:block; }
 .dl-title.lit .slab { border-left-color:#fff; background:radial-gradient(ellipse 80% 120% at 50% 125%, #fff6d8, transparent 70%), linear-gradient(180deg, #ffd978, #ffb000 35%, #e08a00); box-shadow:inset 0 2px 0 rgba(255,255,255,.8), inset 0 -3px 0 rgba(90,40,0,.4); } .dl-title.lit .lead { background:#fff; }
 .dl-title.red .slab { border-left-color:#fff; color:#fff; background:radial-gradient(ellipse 80% 120% at 50% 130%, #ff8d80, transparent 70%), linear-gradient(180deg, #f3404f, #cf1428 45%, #94081a); box-shadow:inset 0 2px 0 rgba(255,255,255,.55), inset 0 -3px 0 rgba(0,0,0,.35); } .dl-title.red .lead { background:#fff; }
+.dl-title.low, .dl-title.champ { top:auto; bottom:max(7%, 34px); } .dl-title.champ { --fs:min(132px, 18vh, calc(158vw / var(--len, 7))); } .dl-title.champ .slab { border-left-width:.16em; }
 .dl-title.quick { --fs:min(40px, 7vh); } .dl-title.quick .band { display:none; } .dl-title.quick .slab { padding:0 .5em .06em; }
 
 .dl-tale { position:absolute; left:50%; bottom:max(18px, 3.4vh); z-index:1; transform:translate(-50%, 0); width:min(980px, calc(100vw - 24px)); pointer-events:none; font-family:var(--display); text-transform:uppercase; text-shadow:none; filter:none; }
@@ -204,7 +205,7 @@ export const CARDS_CSS = `${MARK_CSS}
   .dl-result { grid-template-columns:1fr; top:52%; } .dl-result > .pic { height:min(210px, 24vh); border-right:0; border-bottom:6px solid var(--wc); } .dl-result > .pic .dl-figure { --h:247%; } .dl-result .info { padding:0 12px 14px; gap:10px; } .dl-result .tabs { margin:0 -12px; } .dl-result .won { margin:-10px -12px 0; } .dl-result .by-round, .dl-result .keys { padding-left:0; } .dl-result .table { margin-left:0; } .dl-result .keys button { min-height:50px; font-size:21px; padding:8px 14px; }
 }
 @media (max-height: 520px) and (min-width: 560px) {
-    .dl-title { top:88px; } .touch-ui .dl-title { top:109px; } .dl-title { --fs:min(56px, calc(150vw / var(--len, 7))); } .dl-title .sub { font-size:17px; padding:1px 18px 3px; } .dl-title.has-sub .band { bottom:calc(14% + 18px); } .dl-title.quick { --fs:34px; }
+    .dl-title { top:88px; } .touch-ui .dl-title { top:109px; } .dl-title { --fs:min(56px, calc(150vw / var(--len, 7))); } .dl-title .sub { font-size:17px; padding:1px 18px 3px; } .dl-title.has-sub .band { bottom:calc(14% + 18px); } .dl-title.quick { --fs:34px; } .dl-title.low, .dl-title.champ { top:auto; bottom:12px; } .dl-title.champ { --fs:min(72px, calc(150vw / var(--len, 7))); }
   .dl-tale { bottom:8px; width:min(780px, calc(100vw - 24px)); } .dl-tale .tab { font-size:14px; padding:1px 16px 2px; } .dl-tale .body { height:128px; } .dl-tale .rows b { font-size:17px; } .dl-tale .rows span { font-size:13px; } .dl-tale .id b { font-size:min(23px, calc(210px / var(--len))); } .dl-tale .body { grid-template-columns:minmax(0, 1fr) 236px minmax(0, 1fr); } .dl-tale .id span { font-size:14px; } .dl-tale .id small { font-size:13px; margin-top:4px; }
   .dl-result { top:50%; width:min(720px, calc(100vw - 20px)); grid-template-columns:27% minmax(0, 1fr); } .dl-result .info { gap:6px; padding:8px 12px 10px 0; } .dl-result .won div { font-size:min(44px, calc(700px / var(--len))); padding:1px 14px 4px; } .dl-result .won { margin-top:-6px; } .dl-result .tabs { font-size:15px; line-height:22px; } .dl-result .score { font-size:21px; line-height:28px; } .dl-result .by-round { font-size:14px; padding-left:12px; } .dl-result .by-round span { line-height:22px; } .dl-result .table { margin-left:12px; } .dl-result .table > div { padding:0 12px; } .dl-result .table b { font-size:17px; } .dl-result .table .head b { font-size:15px; } .dl-result .table span { font-size:13px; } .dl-result .mini { width:22px; height:22px; } .dl-result .keys { padding-left:12px; } .dl-result .keys button { min-height:42px; font-size:19px; padding:6px 14px; }
 }

@@ -15,7 +15,7 @@
  */
 import * as THREE from 'three';
 import type { RenderCore } from '../../../platform/render/renderCore';
-import { ROSTER as FIGHTERS, type FighterId } from '../config/fighters';
+import { ROSTER as FIGHTERS, moveKey, type FighterId, type MoveKey } from '../config/fighters';
 import { MOVES } from '../sim/moves';
 import type { FighterState, MoveDef, MoveSlot } from '../sim/types';
 import { Bin } from './bin';
@@ -35,7 +35,7 @@ const GREY = new THREE.Color('#7f93ad');
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 const ease = (t: number) => { const u = clamp(t, 0, 1); return u * u * (3 - 2 * u); };
-const moveOf = (id: FighterId, slot: MoveSlot) => (MOVES as Record<string, Record<string, MoveDef> | undefined>)[id]?.[slot];
+const moveOf = (id: MoveKey, slot: MoveSlot) => (MOVES as Record<string, Record<string, MoveDef> | undefined>)[id]?.[slot];
 
 type Act = { state: 'taunt' | 'win'; ticks: number } | { state: 'attack'; slot: MoveSlot; chain: boolean };
 
@@ -190,7 +190,7 @@ class Hero {
       if (!a) return;
       this.ticks = 0; fs.stateTicks = 0;
       if (a.state === 'attack') {
-        this.def = moveOf(this.id, a.slot);
+        this.def = moveOf(moveKey(this.model.info), a.slot);
         if (!this.def) { this.acts.shift(); return; }
         fs.state = 'attack'; fs.move = a.slot;
       } else fs.state = a.state as FighterState['state'];
@@ -203,7 +203,7 @@ class Hero {
     if (!def) { this.acts.shift(); this.calm(); return; }
     const next = this.acts[1];
     if (a.chain && next?.state === 'attack' && this.ticks >= (def.hitTicks?.[def.hitTicks.length - 1] ?? def.startup) + 5) {
-      this.acts.shift(); this.ticks = 0; fs.stateTicks = 0; fs.move = next.slot; this.def = moveOf(this.id, next.slot);
+      this.acts.shift(); this.ticks = 0; fs.stateTicks = 0; fs.move = next.slot; this.def = moveOf(moveKey(this.model.info), next.slot);
     } else if (this.ticks > def.startup + def.active + def.recovery + 6) { this.acts.shift(); this.calm(); }
   }
 

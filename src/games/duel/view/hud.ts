@@ -136,7 +136,8 @@ export class DuelHud {
 
   constructor(parent: HTMLElement, onMovesButton: () => void) {
     const top = h('div', { class: 'dl-top' });
-    this.root = h('div', { class: 'dl-hud' }, h('style', {}, HUD_CSS + KEY_CSS + CARDS_CSS + PLUS_CSS + PRACTICE_CSS + INPUTLOG_CSS), this.rec, top);
+    this.root = h('div', { class: 'dl-hud' }, h('style', {}, HUD_CSS + KEY_CSS + CARDS_CSS + PLUS_CSS + PRACTICE_CSS + INPUTLOG_CSS), this.rec, top,
+      h('div', { class: 'dl-rotate', 'aria-hidden': 'true' }, h('i', {}), 'Turn your phone sideways'));
     this.plus = new HudPlus(this.root, (side, text, dim) => this.callout(side, text, dim));
     const mkSide = (i: 0 | 1) => {
       const p = `p${i + 1}`;
@@ -314,7 +315,7 @@ export class DuelHud {
   private hush(ui: SideUi) { ui.callLeft = 0; ui.next = null; ui.call.classList.remove('is-up'); }
 
   /** A title card. `sub` is an optional line under it. */
-  announce(big: string, sub = '', color = '#fff', ms = 1400) {
+  announce(big: string, sub = '', color = '#fff', ms = 1400, as?: 'low' | 'champ') {
     if (this.endless) { if (big === 'Round 1') { big = 'Training'; sub = 'Take all the time you need'; } else if (big === 'Fight!') return; }
     else if (big === 'Round 1') {
       this.dropTale();
@@ -325,7 +326,7 @@ export class DuelHud {
     }
     // One message at a time: the card takes over from whatever was being called.
     if (big !== 'Clash!') for (const ui of this.sides) this.hush(ui);
-    this.title.show(big, sub, color, ms);
+    this.title.show(big, sub, color, ms, as);
   }
 
   clearAnnounce() {
@@ -414,6 +415,7 @@ export class DuelHud {
   showMatchEnd(o: ResultInfo) {
     this.hidePanel();
     this.hideHint();
+    this.title.stop();
     for (const ui of this.sides) { ui.comboTimer = 0; this.hush(ui); }
     this.panel = resultCard(o, this.stats, this.names, this.fighters);
     this.root.appendChild(this.panel);

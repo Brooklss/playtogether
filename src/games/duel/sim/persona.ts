@@ -3,7 +3,7 @@
  * and how each hero likes to fight (`PERSONAS`). Only numbers; `ai.ts` reads
  * them the same way for everybody.
  */
-import type { FighterId } from '../config/fighters';
+import type { MoveKey } from '../config/fighters';
 
 /** Ways to open an exchange. */
 export type Opener =
@@ -56,9 +56,11 @@ export interface Persona {
   /** The Crown Art reaches this far; `crownRaw` = good to use without a hit first. */
   crown: number;
   crownRaw: number;
+  /** For whoever has a stance that answers a blow: how likely it is to take one it saw coming that way. */
+  answer?: number;
 }
 
-export const PERSONAS: Record<FighterId, Persona> = {
+export const PERSONAS: Record<MoveKey, Persona> = {
   // Walks forward and trades: he will take one to give one.
   ironroot: {
     range: 1.9, sway: 0.35, tempo: 34, novice: 1.15, press: 0.75, flit: 0.02, trade: 0.55, punish: 1, guard: 0.7, agile: 0.4, tools: 1.3, flair: 0.6,
@@ -106,6 +108,30 @@ export const PERSONAS: Record<FighterId, Persona> = {
     range: 3.3, sway: 0.9, tempo: 28, novice: 0.85, press: 0.35, flit: 0.4, trade: 0.1, punish: 1, guard: 0.85, agile: 1.6, tools: 0.8, flair: 1.2,
     open: { jabs: 1.6, step: 1.7, low: 1, heavy: 1.4, rise: 0.8, breaker: 0.5, rush: 1.3, jump: 0.8, throw: 1, power1: 1.5, power2: 0.9 },
     power1: [2.2, 5.2], power2: [1.6, 5], ender: 'special1', antiAir: 'heavy', crown: 7, crownRaw: 0.4,
+  },
+  // Stands just inside your reach and waits for it; when it does not come, three to the body.
+  strait: {
+    range: 1.8, sway: 0.4, tempo: 28, novice: 1.1, press: 0.6, flit: 0.08, trade: 0.15, punish: 1.1, guard: 1, agile: 0.8, tools: 0.8, flair: 0.6,
+    open: { jabs: 2.2, step: 1.2, low: 0.7, heavy: 1.6, rise: 0.6, breaker: 1.1, rush: 0.7, jump: 0.25, throw: 1.9, power1: 1.3, power2: 1.7 },
+    power1: [0.95, 2.3], power2: [0.95, 2.4], ender: 'special2', antiAir: 'crouchHeavy', crown: 3, crownRaw: 0.4, answer: 0.6,
+  },
+  // Never quite where the knife is. Half of what he starts is a joke, and he follows the joke in.
+  quip: {
+    range: 3.4, sway: 1, tempo: 24, novice: 1, press: 0.35, flit: 0.55, trade: 0.1, punish: 1, guard: 0.7, agile: 1.8, tools: 1.2, flair: 2,
+    open: { jabs: 1.8, step: 2.2, low: 1, heavy: 1.1, rise: 0.7, breaker: 0.5, rush: 1.8, jump: 1.3, throw: 1.2, power1: 2, power2: 1.5, airshot: 0.8 },
+    power1: [2.2, 6], power2: [2, 5], ender: 'special1', antiAir: 'crouchHeavy', crown: 6, crownRaw: 0.6,
+  },
+  // Through you, round, and at you again from the other side.
+  raze: {
+    range: 2.4, sway: 0.7, tempo: 28, novice: 1.3, press: 0.6, flit: 0.2, trade: 0.3, punish: 1, guard: 0.7, agile: 1, tools: 0.8, flair: 0.6,
+    open: { jabs: 1.8, step: 1.3, low: 0.7, heavy: 1.9, rise: 0.5, breaker: 0.8, rush: 1.1, jump: 0.6, throw: 1.3, power1: 1.1, power2: 2 },
+    power1: [0, 1.6], power2: [1.7, 3.9], ender: 'special1', antiAir: 'crouchHeavy', crown: 3.2, crownRaw: 0.3,
+  },
+  // Comes on, and keeps coming.
+  kiln: {
+    range: 2, sway: 0.3, tempo: 34, novice: 1.35, press: 0.75, flit: 0.02, trade: 0.6, punish: 0.9, guard: 0.7, agile: 0.3, tools: 1.4, flair: 0.5,
+    open: { jabs: 1.4, step: 1, low: 0.6, heavy: 2.2, rise: 0.6, breaker: 1.2, rush: 0.5, jump: 0.2, throw: 2.4, power1: 1.8, power2: 1.5 },
+    power1: [2, 6.8], power2: [0.8, 2.5], ender: 'special1', antiAir: 'crouchHeavy', crown: 2.4, crownRaw: 0.8,
   },
 };
 

@@ -11,7 +11,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
-import { PRESETS, detectQuality, gpuName, lowerQuality, type QualityPreset } from './quality';
+import { PRESETS, detectQuality, gpuName, isMobile, lowerQuality, type QualityPreset } from './quality';
 import { SpeedBlurShader } from './speedBlurShader';
 import { FilmKit, FilmPipeline, LENS_SHEET, type FinishLook, type MovingBody } from './film';
 import { StatsOverlay } from './stats';
@@ -96,7 +96,11 @@ export class RenderCore {
     const probe = document.createElement('canvas').getContext('webgl2');
     this.gpu = gpuName(probe);
     probe?.getExtension('WEBGL_lose_context')?.loseContext();
-    if (!settings.autoDetected) settings.autoDetected = detectQuality(this.gpu);
+    // (also once for settings saved before the chip was remembered: they may have been made on the slower one)
+    // (the number is the detection's own: raise it when the rules change, and everyone is looked at again once)
+    const seen = `2 ${this.gpu}`;
+    if (!settings.autoDetected || settings.autoDetectedFor !== seen) settings.autoDetected = detectQuality(this.gpu);
+    settings.autoDetectedFor = seen;
     this.preset = PRESETS[this.resolveQualityName()];
 
     this.renderer = new THREE.WebGLRenderer({
@@ -309,13 +313,22 @@ export class RenderCore {
   pixelHeight = 1;
   private readonly sized = new THREE.Vector2();
 
+  /**
+   * On phones and tablets, draw with up to this many pixels to the point even where the preset allows fewer
+   * (null: as the preset says). For a game whose picture is small and cheap enough; dynamic resolution still
+   * lowers it when frames are slow. Call `resize()` after changing it.
+   */
+  phoneSharpness: number | null = null;
+
   resize() {
     const w = Math.max(1, innerWidth);
     const h = Math.max(1, innerHeight);
     // The film pass draws into an image of its own, so dynamic resolution can
     // change just that: the canvas keeps its size, which is far quicker and
     // sharper. Only for looks that ask for it (`steady`).
-    const inner = !!this.film?.look.steady, full = Math.min(devicePixelRatio || 1, this.preset.maxPixelRatio);
+    // A phone's screen has two or three pixels to the point: a picture drawn at one looks soft beside the sharp buttons over it.
+    const most = this.phoneSharpness && isMobile() ? Math.max(this.preset.maxPixelRatio, this.phoneSharpness) : this.preset.maxPixelRatio;
+    const inner = !!this.film?.look.steady, full = Math.min(devicePixelRatio || 1, most);
     const dpr = inner ? full : full * this.scale;
     if (this.renderer.getPixelRatio() !== dpr || this.sized.x !== w || this.sized.y !== h) {
       this.sized.set(w, h);

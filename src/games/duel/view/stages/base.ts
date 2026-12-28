@@ -1,5 +1,6 @@
 /** What every stage is put together from: shared materials, particle styles, and the plumbing between mood, wind and set. */
 import * as THREE from 'three';
+import { dress, farView, type DressLook, type Placed, type View, type ViewLook } from '../scans';
 import type { RenderCore } from '../../../../platform/render/renderCore';
 import type { FinishLook } from '../../../../platform/render/film';
 import { STAGE_HALF } from '../../sim/types';
@@ -39,7 +40,7 @@ export const SIDES = [-1, 1] as const;
 export const times = (rate: number, dt: number) => { const v = rate * dt, n = Math.floor(v); return n + (Math.random() < v - n ? 1 : 0); };
 export const between = (a: number, b: number) => a + Math.random() * (b - a);
 export const step01 = (a: number, b: number, v: number) => { const k = Math.max(0, Math.min(1, (v - a) / (b - a))); return k * k * (3 - 2 * k); };
-export const finish = (o: Partial<FinishLook> = {}): FinishLook => ({ saturation: 1.3, contrast: 1.38, warmth: 0, vignette: 0.5, grain: 0.03, motionBlur: 0, bloom: 0.2, steady: true, curve: 'soft', smallGlow: true, ...o });
+export const finish = (o: Partial<FinishLook> = {}): FinishLook => ({ saturation: 1.16, contrast: 1.24, warmth: 0, vignette: 0.34, grain: 0.03, motionBlur: 0, bloom: 0.2, steady: true, curve: 'soft', smallGlow: true, ...o });
 
 /** Matrices of the moving parts of a set, and a cheap way to write them. */
 export class Parts {
@@ -66,6 +67,8 @@ export abstract class Base implements Arena {
   protected kick = [{ value: 0 }, { value: 0 }];
   protected bits: Drift[] = [];
   protected flash = 0;
+  /** Seconds since what stands at the left and at the right end went off; 99 = not lately. A stage draws the second after it in `live`. */
+  protected went = [99, 99];
   protected beams: Beams;
   protected lamps: Beacons | null = null;
   /** Things that fall when the place shakes: from how high, how far back, and whether sparks come with it. */
@@ -84,6 +87,10 @@ export abstract class Base implements Arena {
     return this.light;
   }
   protected put<T extends THREE.Object3D>(o: T): T { this.group.add(o); return o; }
+  /** Real things: props scanned from real objects, lit like the fighters (`scans.ts`). */
+  protected dress(list: Placed[], look: DressLook = {}) { return this.put(dress(this.bin, list, look)); }
+  /** The far end of the place, from a photograph. */
+  protected far(name: View, o: ViewLook) { const v = farView(this.bin, this.u, name, o); if (v) this.put(v); return v; }
   private fogs = [new THREE.Color(), new THREE.Color()];
   /** `hot`: the colour of the haze at the climax. */
   protected fog(c: string, start: number, k: number, hot = c) { this.fogs[0].set(c); this.fogs[1].set(hot); this.u.uFog.value.set(c); this.u.uFogK.value.set(start, k); }
@@ -104,6 +111,7 @@ export abstract class Base implements Arena {
     const k = m.crown * 0.3; u.uCrown.value.set(m.crownC.r * k, m.crownC.g * k, m.crownC.b * k, m.crownR); u.uCrownO.value.set(m.crownX, 1);
     for (const q of this.kick) q.value = Math.max(0, q.value - f.dt * 2.2);
     this.flash = Math.max(0, this.flash - f.dt * 3.2);
+    for (let i = 0; i < 2; i++) if (this.went[i] < 99) this.went[i] = this.went[i] > 3 ? 99 : this.went[i] + f.dt;
     for (const b of this.bits) b.step(f.dt, f.camX, h);
     if (this.lamps) this.lamps.px.value = h;
     this.beams.begin();
@@ -123,6 +131,12 @@ export abstract class Base implements Arena {
     this.kick[side < 0 ? 0 : 1].value = 1;
     f.glow.emit(BURST, side * (WALL - 0.3), Math.max(0.6, y), 0.2, this.low ? 14 : 30, this.shed.spark, side < 0 ? 0.3 : Math.PI - 0.3);
     f.soft.emit(FALL, side * (WALL - 0.4), Math.max(0.8, y), 0.3, this.low ? 5 : 11, this.shed.dust, Math.PI / 2, 1.7);
+  }
+  /** What all of them share: the end shudders, dust comes off it, and the ground is felt. */
+  hazard(side: number, f: ArenaFrame) {
+    const i = side < 0 ? 0 : 1;
+    this.went[i] = 0; this.kick[i].value = 1; this.rumble = Math.max(this.rumble, 0.4);
+    f.soft.emit(FALL, side * (WALL - 0.5), 1.4, 0.2, this.low ? 4 : 9, this.shed.dust, Math.PI / 2, 1.5);
   }
   dispose() { this.group.removeFromParent(); this.group.clear(); this.bin.dispose(); }
 }

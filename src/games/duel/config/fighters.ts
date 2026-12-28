@@ -11,6 +11,12 @@ import type { LookGroup } from '../../../platform/types';
 
 export type FighterId = 'ironroot' | 'zephyra' | 'helia' | 'foldwalker' | 'tessel' | 'ramjack' | 'thunderhead' | 'highwire';
 
+/** The four guests: fighters who share another's stance, build and rig but have moves of their own. */
+export type GuestId = 'strait' | 'quip' | 'raze' | 'kiln';
+/** Whose moves: every fighter on the roster has a table of their own (sim/moves.ts) under this name. */
+export type MoveKey = FighterId | GuestId;
+export const moveKey = (f: { id: FighterId; variant?: GuestId }): MoveKey => f.variant ?? f.id;
+
 /** What a special does; the simulation implements it, the view draws it. */
 export interface SpecialInfo {
   name: string;
@@ -59,10 +65,10 @@ export interface Costume {
 }
 
 export interface FighterInfo {
-  /** The fighting style shared by the original fighter and any guest using their moves. */
+  /** The fighting style (stance, build of the body, plain blows) shared by the original fighter and a guest who grew out of it. */
   id: FighterId;
-  /** Guests have their own cut and colours on the same combat rig. */
-  variant?: 'strait' | 'quip' | 'raze' | 'kiln';
+  /** Guests have their own cut and colours on the same combat rig, and their own powers (see `moveKey`). */
+  variant?: GuestId;
   name: string;
   /** Their epithet, shown under the name. */
   title: string;
@@ -110,6 +116,10 @@ export const STYLES: Record<FighterId, { name: string; blurb: string }> = {
  *   Ramjack    power armour: palm cannon, pistons, back-mounted rockets
  *   Thunderhead a storm hammer: lightning called down on marked ground
  *   Highwire   steel cable off two hip drums: she hooks a rival, or the roof, and swings
+ *   Strait     bare hands and patience: he waits behind a cocked right and answers what lands on it
+ *   Quip       knives that come back, knives that never left, and a great deal of talk
+ *   Raze       ice-blue crystal talons, and a rift he runs through his rivals by
+ *   Kiln       fired clay: slow, hard to stop, and hotter the more of him is broken
  */
 export const FIGHTERS: FighterInfo[] = [
   {
@@ -200,31 +210,43 @@ export const ROSTER: FighterInfo[] = [
   ...FIGHTERS,
   {
     ...FIGHTERS[5], variant: 'strait', flies: false, name: 'Strait', title: 'The Counterpuncher',
-    blurb: 'A bare-handed boxer with a crushing clinch and a four-hit rush. Shares moves with Ramjack.',
+    blurb: 'A bare-handed boxer who lets you hit first. Quick hands, a crushing clinch, and an answer for everything you throw.',
     prop: 'a cropped-haired boxer in a short jade fight jacket wrapped to one hip, a brick-red sash with two uneven tails, and linen wound from elbow to knuckles',
     palette: { primary: '#0a5c4a', secondary: '#1a2230', accent: '#ffc35a', skin: '#855035', glow: '#61ffb8' },
+    special1: { name: 'Short Answer', blurb: 'Waits behind a cocked right. A strike or shot that lands on it is shrugged off and answered with one heavy straight. Throws and guard breaks beat it.' },
+    special2: { name: 'Rent Day', blurb: 'Steps in with three blows to the body; the last one folds the rival up on the spot.' },
+    crownArt: { name: 'Closing Argument', blurb: 'Seven body blows without a breath between them, and one right hand to finish.' },
     costume: { ...FIGHTERS[5].costume, height: 1.025, bulk: 1.22, hair: 'buzzed', hairColor: '#171519', skin: 'dark', mask: 'none', gear: 'none', armor: 'none', boots: 'ankle', sleeves: false },
   },
   {
     ...FIGHTERS[1], variant: 'quip', name: 'Quip', title: 'The Heckler',
-    blurb: 'A masked mercenary with twin blades, a diving strike and a habit of talking through fights. Shares moves with Zephyra.',
+    blurb: 'A masked mercenary with a knife that comes back, throws that never happen and a habit of talking through fights.',
     prop: 'a lopsided mercenary in a cropped graphite jacket with one armoured shoulder, a bandolier of throwing knives, a long scarlet hip cloth, and a blank mask with a thin mint visor and a single orange mark',
     palette: { primary: '#3b414d', secondary: '#a8251a', accent: '#ff7e26', skin: '#a46246', glow: '#55ffe1' },
+    special1: { name: 'Callback', blurb: 'A knife that flies out, turns round and comes home, cutting both ways. From the air it goes straight down at an angle.' },
+    special2: { name: 'Made You Look', blurb: 'The wind-up of a throw with no knife in it. Break off into anything at once, or take the bow for a little Crown meter.' },
+    crownArt: { name: 'Tough Crowd', blurb: 'Everything on the bandolier, one after another, right across the stage.' },
     costume: { ...FIGHTERS[1].costume, height: 1.02, bulk: 0.98, trunk: 0.94, head: 0.94, hair: 'none', mask: 'helmet', armor: 'light' },
   },
   {
     ...FIGHTERS[0], variant: 'raze', name: 'Raze', title: 'The Rift Claw',
-    blurb: 'A pit fighter with crystal talons, a charging shoulder and ground-shattering strikes. Shares moves with Ironroot.',
+    blurb: 'A pit fighter with crystal talons who rakes rivals off their feet and runs through a rift to come out behind them.',
     prop: 'a heavyweight welded into charcoal plate with copper bands, a flat helm with one straight slit, ice-blue crystal talons growing from both forearms and more of it bursting through one shoulder',
     palette: { primary: '#575e6b', secondary: '#23272f', accent: '#d07a3e', skin: '#96573a', glow: '#5eefff' },
+    special1: { name: 'Icebreaker', blurb: 'Both talons dragged up from the floor: two cuts, and the rival is in the air.' },
+    special2: { name: 'Through the Seam', blurb: 'Runs into a rift and out of it behind the rival, cutting them on the way. Shots along the stage pass him by.' },
+    crownArt: { name: 'Every Facet', blurb: 'Nine cuts from both sides at once, stepping through the rift between them.' },
     costume: { ...FIGHTERS[0].costume, height: 1.1, bulk: 1.38, head: 0.97, hair: 'none', beard: false, mask: 'helmet', weapon: 'none', sleeves: true, pattern: 'plates' },
   },
   {
     // An original giant: fired clay, not flesh. Every blow he takes opens another crack, and the kiln inside shows through.
-    ...FIGHTERS[0], variant: 'kiln', name: 'Kiln', title: 'The Unbroken', health: 1.2, walk: 2.5, jump: 2.0,
+    ...FIGHTERS[0], variant: 'kiln', name: 'Kiln', title: 'The Unbroken', health: 1.1, /* (a fifth more had him win two fights in three; a tenth, about half) */ walk: 2.5, jump: 2.0,
     prop: 'a bald colossus with porcelain-white skin crazed with glowing cracks and mended with seams of gold, in torn indigo work trousers, a leather apron and broken iron shackles',
-    blurb: 'Fired too hot and never cooled. The more he breaks, the brighter he burns.',
+    blurb: 'Fired too hot and never cooled. Slow, very hard to stop, and the more he breaks, the hotter he burns.',
     palette: { primary: '#27324a', secondary: '#11131a', accent: '#d9a441', skin: '#e9e2d4', glow: '#ff6a1f' },
+    special1: { name: 'Hearthquake', blurb: 'Both fists into the floor. A low shock runs along it: guard it crouching, or jump.' },
+    special2: { name: 'Load Bearer', blurb: 'Walks through two hits with both arms raised and brings them down. Slow; the rival bounces off the floor.' },
+    crownArt: { name: 'Fired Again', blurb: 'Throws out his broken chain, guard or no guard, and brings the rival down four times, each harder than the last. Nearly beaten, he makes it five. Jump to avoid it.' },
     costume: { ...FIGHTERS[0].costume, height: 1.23, bulk: 1.62, head: 0.91, hands: 1.27, skin: 'light', hair: 'none', beard: false, mask: 'none', weapon: 'none', armor: 'none', boots: 'ankle' },
   },
 ];

@@ -7,7 +7,7 @@
  * (for blocks, parries and dodges).
  */
 import { h } from '../../../platform/ui/dom';
-import { ROSTER as FIGHTERS } from '../config/fighters';
+import { ROSTER as FIGHTERS, moveKey } from '../config/fighters';
 import { MOVES } from '../sim/moves';
 import { NO_INPUT, type DuelEvent, type DuelState, type FighterInput, type PropSkin } from '../sim/types';
 import { calm, play, sweep } from './hudfx';
@@ -182,7 +182,7 @@ export class Practice {
     const gap = you.x - me.x, far = Math.abs(gap), dir = (Math.sign(gap) || 1) as 1 | -1;
     // Step up to the player, count down in plain sight, then one slow heavy.
     if (far > 1.25 && this.clock < SWING - SOON) { this.clock = Math.min(this.clock, SWING - SOON - 30); return { ...NO_INPUT, x: dir }; }
-    if (this.clock >= SWING) { this.clock = 0; this.hold = 3; this.swung = 0; this.startup = MOVES[FIGHTERS[me.fighter]?.id]?.heavy.startup ?? 14; }
+    if (this.clock >= SWING) { this.clock = 0; this.hold = 3; this.swung = 0; this.startup = MOVES[moveKey(FIGHTERS[me.fighter] ?? FIGHTERS[0])]?.heavy.startup ?? 14; }
     if (this.hold > 0) { this.hold--; return { ...NO_INPUT, heavy: true }; }
     return NO_INPUT;
   }

@@ -8,7 +8,7 @@
  * standing foot turns out on its ball, the leg opens at the target, folds
  * again, and is put down.
  */
-import type { FighterId } from '../config/fighters';
+import type { FighterId, GuestId, MoveKey } from '../config/fighters';
 import { SHAFT, SLIDE_SHAFT } from './katashaft';
 import { MOVES } from '../sim/moves';
 import type { MoveSlot } from '../sim/types';
@@ -257,16 +257,22 @@ const KICKS: Partial<Record<FighterId, Moves>> = {
   },
 };
 
+/** What a guest does otherwise than the hero they grew out of. */
+const GUESTS: Partial<Record<MoveKey, Moves>> = {
+  // both talons dragged up from the floor, and he goes up on his toes after them
+  raze: { special1: { steps: risingFist({ deep: 0.18, both: true }), limb: HandR } },
+} satisfies Partial<Record<GuestId, Moves>>;
+
 /** Every move of a hero that has a technique of its own; `again` = the second light of an air string. */
 export interface Katas extends Partial<Record<MoveSlot, Kata>> { again?: Kata }
 
-/** Work out every technique of one hero. `bases`: what each kind of move comes home to. */
-export function buildKatas(id: FighterId, d: Dims, bases: { stand: Pose; crouch: Pose; air: Pose }): Katas {
+/** Work out every technique of one hero. `bases`: what each kind of move comes home to; `whose`: whose moves they have (a guest's differ from the hero's). */
+export function buildKatas(id: FighterId, d: Dims, bases: { stand: Pose; crouch: Pose; air: Pose }, whose: MoveKey = id): Katas {
   const make = (q: Technique, slot: MoveSlot) => {
-    const m = MOVES[id][slot], s = m.hitTicks?.[0] ?? m.startup, base = slot.startsWith('crouch') ? bases.crouch : slot.startsWith('air') ? bases.air : bases.stand;
+    const m = MOVES[whose][slot], s = m.hitTicks?.[0] ?? m.startup, base = slot.startsWith('crouch') ? bases.crouch : slot.startsWith('air') ? bases.air : bases.stand;
     return buildKata(q, base, d, s, m.startup + m.active - s, m.recovery);
   };
-  const out: Katas = {}, all = { ...KICKS[id], ...SHAFT[id], ...AIR[id] };
+  const out: Katas = {}, all = { ...KICKS[id], ...SHAFT[id], ...AIR[id], ...GUESTS[whose] };
   for (const k in all) out[k as MoveSlot] = make(all[k as MoveSlot]!, k as MoveSlot);
   out.again = make(AIR_AGAIN[id], 'airLight');
   return out;

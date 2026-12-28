@@ -41,6 +41,14 @@ describe('the wire', () => {
     expect(seen.size).toBeGreaterThan(22);
   });
 
+  it('tells a guest which end of the stage has gone off', () => {
+    for (const end of [0, 1]) {
+      const w = new BinWriter(), e = { type: 'hazard' as const, id: 100 + end, x: end ? 9 : -9, stage: 'active' as const };
+      writeEvent(w, e);
+      expect(readEvent(new BinReader(w.finish()))).toEqual(e);
+    }
+  });
+
   it('sends a state as its difference to any other, exactly', () => {
     const r = rng(5);
     for (let k = 0; k < 200; k++) {

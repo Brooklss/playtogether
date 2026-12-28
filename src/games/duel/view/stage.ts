@@ -10,13 +10,16 @@
 import * as THREE from 'three';
 import type { AssetLoader } from '../../../platform/assets/loader';
 import type { RenderCore } from '../../../platform/render/renderCore';
-import { ROSTER as FIGHTERS } from '../config/fighters';
+import { ROSTER as FIGHTERS, moveKey } from '../config/fighters';
 import { STAGE_LIST } from '../config/stages';
 import { MOVES, flung } from '../sim/moves';
+import { endOf } from '../sim/ends';
 import { STAGE_HALF, type DuelEvent, type DuelState, type DuelViewOptions, type FighterState, type AnimId, type IDuelView, type MoveDef, type MoveSlot } from '../sim/types';
 import type { AnchorName, HasAnchors } from './anchors';
 import { loadLight } from './ahead';
 import { loadStages, placeLight } from './realkit';
+import { loadScans } from './scans';
+import { Chain } from './chain';
 import { arenaLight, buildArena, type Arena, type ArenaFrame } from './arena';
 import { depthOfField, type DepthOfField } from '../../../platform/render/film';
 import { Bin } from './bin';
@@ -39,13 +42,14 @@ import { Limb } from './poses';
 import { PropsView, propMiddle } from './props';
 import { PROP_TIMES } from './proptimes';
 import type { ReplayShot } from './replay';
+import { FROZEN, LAST_BLOW, ROUND_BLOW, blowPace, type Beat } from './lastblow';
 
 /** The stages, in the same order as the lobby's STAGE_LIST (the option is an index into it). */
 export const STAGES: { name: string; blurb: string }[] = STAGE_LIST.map((s) => ({ name: s.name, blurb: s.blurb }));
 
 /** Fetch what a stage is made of, before a DuelView of it is built (it can be built without, slowly and in grey). Quick when it is all there. */
 export async function loadStage(core: RenderCore, assets: AssetLoader, stage: number): Promise<void> {
-  const [light] = await Promise.all([loadLight(stage, core.preset.name), loadStages(assets)]);
+  const [light] = await Promise.all([loadLight(stage, core.preset.name), loadStages(assets), loadScans(assets)]);
   arenaLight.set(stage, light?.pieces ?? null);
   // The captured light, graded for this stage, is kept too.
   if (light) { await pause(); placeLight(core, light.place, light.grade); }
@@ -121,6 +125,7 @@ export class DuelView implements IDuelView {
   private forces: Forces;
   /** Highwire's lines. */
   private cables: Cables;
+  private chains: Chain[] = [];
   private props: PropsView;
   private frame: ArenaFrame;
   private hemi: THREE.HemisphereLight;
@@ -159,6 +164,12 @@ export class DuelView implements IDuelView {
   private slowT = 0; private slowK = 1;
   /** Set by the shell every frame: how fast the match (or the replay) runs, 1 = normal. The camera keeps real time. */
   pace = 1;
+  /** Somebody else is in the match, so its clock cannot slow down for the last blow: the picture does it alone. Set by the shell. */
+  shared = false;
+  /** The blow that ends a round: seconds since (as the slowed picture counts them, and real ones), what it is worth, and where it landed; the tick and place of the last blow of all. */
+  private blowT = 99; private blowAge = 99; private beat: Beat = ROUND_BLOW; private blowX = 0; private blowY = 1; private metTick = -1; private metX = 0; private metY = 1;
+  /** Rounds it takes to win. */
+  private need: number;
   /** Online the match cannot slow down: seconds for which only the picture's own movement does. Set by the shell, taken here. */
   hang = 0;
   /** A knockout replay is on: `update` gets states from the tape, and `film` has the camera. */
@@ -200,6 +211,7 @@ export class DuelView implements IDuelView {
     const scene = this.scene;
     scene.add(this.camera);
     const glows = glowsOf(options);
+    this.need = Math.max(1, options.roundsToWin ?? 2);
     this.mood = new Mood(glows, options.roundsToWin ?? 2);
     this.arena = parts.arena;
     const look = this.arena.look;
@@ -252,6 +264,9 @@ export class DuelView implements IDuelView {
     this.props = new PropsView(this.bin, this.arena.u, look, this.fx, this.carry, options.stage);
     this.cables = new Cables(this.bin, [this.models[0].id === 'highwire', this.models[1].id === 'highwire'], [this.models[0].colours.trim, this.models[1].colours.trim], this.anchor);
     scene.add(this.forces.group, this.props.group, this.cables.group);
+    // Kiln's chain, where he is in the fight (see chain.ts).
+    this.chains = this.models.flatMap((m, i) => (m.info.variant === 'kiln' ? [new Chain(this.bin, i, this.anchor)] : []));
+    for (const c of this.chains) scene.add(c.mesh);
     this.trails = [new Trail(this.bin, this.power[0], keys[0]), new Trail(this.bin, this.power[1], keys[1])];
     scene.add(this.trails[0].mesh, this.trails[1].mesh);
     const images = core.preset.name === 'low' ? 1 : core.preset.name === 'medium' ? 2 : 3;
@@ -265,12 +280,16 @@ export class DuelView implements IDuelView {
 
     if (look.shaft) { const c = new THREE.Color(look.shaft.c); look.finish.shafts = { x: 0.5, y: 1.2, k: 0, c: [c.r, c.g, c.b] }; }
     this.dof = look.finish.dof = depthOfField(this.part);
+    // Soft shade where things meet: it is what stands a fighter on the floor. (A phone's graphics chip is spared it.)
+    look.finish.ao = this.phone ? 0 : 0.85;
     scene.add(this.dof.sheet);
     this.solid.add(this.dof.sheet).add(this.camera).add(this.arena.group).add(this.props.group).add(this.key.target).add(this.back.target);
     for (const m of this.models) this.solid.add(m.root).add(m.world);
     // Floors that shine show the stage in them (not on Low: it is a second drawing of everything).
     if (core.preset.name !== 'low' && !this.phone && this.arena.floor && (this.arena.floor.userData.shine as number) > 0.1) this.mirror = new FloorMirror(core, this.arena.u, [this.arena.floor]);
     core.finish = look.finish;
+    // Two fighters and one room: a phone can draw that sharply (the Low preset alone would give a third of an iPhone's pixels each way).
+    core.phoneSharpness = core.preset.name === 'low' ? 1.5 : 2;
     core.renderer.toneMappingExposure = look.exposure;
     core.setView(scene, this.camera);
     if (import.meta.env.DEV) {
@@ -327,14 +346,16 @@ export class DuelView implements IDuelView {
     for (let i = 0; i < 4; i++) this.pos[i] = this.prev[i] + (this.cur[i] - this.prev[i]) * this.alpha;
 
     // The hit that ends the round plays out slowly: almost still at first, then easing back.
-    // (offline and in a replay the clock of the match itself is slow, which is enough)
-    const slow = this.pace !== 1 || this.shot ? 1 : this.koT > 0 ? 0.34 + 0.5 * Math.min(1, (KO_TIME - this.koT) / KO_TIME) : 1;
+    // (offline and in a replay the clock of the match itself is slow, which is enough; with reduced motion nothing is)
+    const hung = state.hitstop > 0, slow = !this.shared || this.shot || this.core.reducedMotion || this.blowT > 9 ? 1 : hung ? FROZEN : blowPace(this.blowT, this.beat);
+    if (!hung && !this.still) this.blowT += dt;
     // A parry or a broken guard hangs in the air for a blink.
     this.slowT = Math.max(0, this.slowT - dt);
     const vdt = dt * (this.shot ? this.pace : Math.min(this.pace, slow * (this.slowT > 0 ? this.slowK : 1)));
     this.time += vdt;
     const frozen = state.hitstop > 0;
     for (let i = 0; i < 2; i++) {
+      this.models[i].small = fs[i].wins < this.need;
       this.facing[i] = fs[i].facing;
       this.updateFighter(i, fs[i], fs[1 - i], vdt, frozen);
     }
@@ -344,7 +365,7 @@ export class DuelView implements IDuelView {
     this.fx.begin(vdt, state);
     this.watchThrow(state); this.watchFinale(state, dt);
     for (const e of events) { this.mood.event(e, state); this.onEvent(e, state); }
-    this.bleedOut(frozen ? 0 : vdt);
+    this.bleedOut(frozen ? 0 : vdt); this.offHands(frozen ? 0 : vdt);
     this.blood?.update(frozen ? 0 : vdt);
     if (this.blood) for (let i = 0; i < 2; i++) this.models[i].damage?.update(frozen ? 0 : vdt, fs[i].health / Math.max(1, fs[i].maxHealth));
     this.watchClash(state, vdt);
@@ -360,6 +381,7 @@ export class DuelView implements IDuelView {
     if (this.shot) this.film(this.shot, dt); else this.updateCamera(state, dt);
     this.lens(state, dt);
     this.cables.update(state, this.heroX, frozen ? 0 : vdt, this.time);
+    for (const c of this.chains) c.update(state);
     this.forces.update(vdt); this.fx.finaleLight(this.heroX);
     this.fx.end(vdt, this.camX);
     this.lights();
@@ -423,7 +445,7 @@ export class DuelView implements IDuelView {
 
   private moveOf(i: number, f: FighterState): MoveDef | undefined {
     if (f.state !== 'attack' || !f.move) return undefined;
-    const table = (MOVES as Record<string, Record<string, MoveDef> | undefined> | undefined)?.[this.models[i].id];
+    const table = (MOVES as Record<string, Record<string, MoveDef> | undefined> | undefined)?.[moveKey(this.models[i].info)];
     return table?.[f.move];
   }
 
@@ -472,7 +494,7 @@ export class DuelView implements IDuelView {
       if (was < STRUCK && t >= STRUCK && t < STRUCK + 20) { this.fx.strike(this.pos[i * 2] + f.facing * 0.1, i, 0.9); this.models[i].flare(2); this.shake(0.5); this.arena.shake(f.x, 0.9, this.frame); }
       if (t < STRUCK + 2) return;
     }
-    if (f.state === 'win' && was < RUNG && t >= RUNG && t < RUNG + 20) { this.fx.hail(i, 1.2); this.fx.dustPuff(f.x + f.facing * 0.4, 8, 1.1); this.shake(0.35); }
+    if (f.state === 'win' && !this.models[i].small && was < RUNG && t >= RUNG && t < RUNG + 20) { this.fx.hail(i, 1.2); this.fx.dustPuff(f.x + f.facing * 0.4, 8, 1.1); this.shake(0.35); }
     const swing = f.state === 'attack' && !(f.move && THROWS.has(f.move)) ? this.models[i].anim.swing : 0;
     const big = f.state === 'attack' && !!f.move && (BIG_SLOTS.has(f.move) || f.move === 'light3');
     this.fx.vane(i, Math.min(1, big ? 0.6 + 0.4 * swing : f.state === 'win' && t < RUNG + 30 ? 0.75 : 0.1 + 0.55 * swing), dt);
@@ -592,7 +614,7 @@ export class DuelView implements IDuelView {
       // (a blow is felt on the tick the match freezes on it, where the limb that threw it is drawn)
       while (still && hits && this.hitsSeen < hits.length - 1 && f.stateTicks > hits[this.hitsSeen]) {
         const b = this.finPlan!.beats[this.hitsSeen++], k = b.k, x = this.struckAt(who).x, y = this.v1.y;
-        this.fx.finisherHit(x, y, dir, who, k, b.fx); this.blood?.hit(this.models[1 - who], x, y, dir, !!b.cut, k > 0.6, 0.7 + 0.8 * k); this.wound(1 - who, this.v2.set(x, y, 0.3), { cut: !!b.cut, heavy: k > 0.6, k: 0.8 + 0.5 * k });
+        this.fx.finisherHit(x, y, dir, who, k, b.fx); this.wound(1 - who, this.v2.set(x, y, 0.3), { cut: !!b.cut, heavy: k > 0.6, k: 0.8 + 0.5 * k }, dir, 0.7 + 0.8 * k);
         this.models[who].flare(0.5 + k * 0.6); this.shake(0.25 + 0.35 * k); this.punchIn(0.03 + 0.04 * k); this.knock(dir * (0.05 + 0.1 * k), 0.02); this.arena.shake(x, 0.35 + 0.4 * k, this.frame);
       }
       if ((still && f.stateTicks > this.lastHit) || !still || state.phase === 'ko') { const x = this.struckAt(who).x, y = this.v1.y; this.lastBlow(x, y, dir, who); }
@@ -613,8 +635,57 @@ export class DuelView implements IDuelView {
   }
 
   /** The mark a blow leaves on body and costume (damage.ts). A replay shows those of the match again and adds none to them. */
-  private wound(who: number, at: THREE.Vector3, blow: Blow) { if (this.blood) this.models[who].damage?.hit(this.models[who].meshes, at, blow, this.lastTick, !this.shot); }
+  private wound(who: number, at: THREE.Vector3, blow: Blow, dir = 0, gush = 1) {
+    if (!this.blood) return;
+    const model = this.models[who];
+    const hit = model.damage?.hit(model.meshes, at, blow, this.lastTick, !this.shot);
+    if (dir) this.blood.hit(hit, at, dir, blow.cut, blow.heavy, gush);
+  }
 
+  /** The last clean blow: whom it struck, whether it was a cut or a heavy one, how high and which way. */
+  private struckLast: { who: number; hard: boolean; y: number; dir: number; tick: number } | null = null;
+  private limbP = new THREE.Vector3();
+  /**
+   * A round that ends on a hard blow costs them a part: a hand, a forearm, an arm at the shoulder or a leg below the knee,
+   * by where the blow landed. The head and the body are kept for the finisher, and so is the last round of a match:
+   * whoever wins it may still want one. They are whole again when the next round starts.
+   */
+  private maim(loser: number, state: DuelState) {
+    const b = this.struckLast;
+    if (!this.blood || this.shot || !b || b.who !== loser || !b.hard || state.tick - b.tick > 45) return;
+    if (state.fighters[1 - loser].wins + 1 >= this.need) return;
+    // (a hand that went earlier in the round is gone already: the other side, then)
+    const tall = this.models[loser].info.costume.height, c = this.anchor(loser, 'chest', this.limbP), r = Math.random(), s = this.models[loser].lostHand ? 'R' : Math.random() < 0.5 ? 'L' : 'R';
+    const fits: Cut[] = b.y < 0.72 * tall ? [`leg${s}`] : b.y > c.y + 0.1 * tall ? [`shoulder${s}`] : r < 0.45 ? [`hand${s}`] : r < 0.8 ? [`arm${s}`] : [`shoulder${s}`];
+    this.dismember(loser, 1 - loser, b.y, b.dir, fits);
+  }
+  /** How long each side's wrist still drips where a hand was lost in the middle of a round (s). */
+  private drip = [0, 0];
+  /**
+   * Once a round, somebody nearly beaten can lose the hand they hold nothing in to a hard blow. They fight on with
+   * all they could do before: it is only for the look of it, and tells at a glance who is nearly done.
+   */
+  private offHand(who: number, hard: boolean, dir: number, state: DuelState) {
+    const f = state.fighters[who], m = this.models[who], blood = this.blood;
+    if (!blood || this.shot || !hard || f.health <= 0 || f.health > f.maxHealth * 0.25 || state.phase !== 'fight') return;
+    if (typeof m.severHand !== 'function' || !m.severHand(dir)) return;
+    const lost = m.lostHand!;
+    this.wound(who, lost.stump(this.v2), { cut: true, heavy: true, k: 1.6 });
+    lost.stump(this.v2); blood.spurt(this.v2, dir * 1.6, 2.6, 0.3, 16, 1.8);
+    this.drip[who] = 6;
+  }
+  /** The lost hand flies, lands and lies there; the wrist it left drips for a while. */
+  private offHands(dt: number) {
+    const blood = this.blood;
+    for (let i = 0; i < 2; i++) {
+      const lost = this.models[i].lostHand;
+      if (!lost) { this.drip[i] = 0; continue; }
+      const was = lost.landed; lost.update(dt);
+      if (!blood || dt <= 0) continue;
+      if (lost.landed && !was) { lost.end(this.v3); blood.pool(this.v3.x, this.v3.z, 0.2); }
+      if (this.drip[i] > 0) { const before = this.drip[i]; this.drip[i] -= dt; if (Math.floor(before * 7) !== Math.floor(this.drip[i] * 7)) { lost.stump(this.v3); blood.spurt(this.v3, 0, 0.5 + 1.2 * Math.max(0, this.drip[i] - 4), 0.15, 1, 0.9); } }
+    }
+  }
   /** Seconds the stump still pumps, and whose it is (-1: nobody's). */
   private bleed = 0; private cutWho = -1;
   /**
@@ -631,8 +702,6 @@ export class DuelView implements IDuelView {
     if (!m.sever(cut, dir)) return;
     const lost = m.lost!; this.wound(loser, lost.stump(this.v2), { cut: true, heavy: true, k: 2 }); // (both ends are soaked)
     this.cutWho = loser; this.bleed = cut === 'half' ? 3.4 : 2.6;
-    blood.rawEnd((o) => lost.stump(o), cut === 'half' ? 0.3 : cut === 'head' ? 0.15 : 0.1);
-    blood.rawEnd((o) => lost.end(o), cut === 'half' ? 0.28 : cut === 'head' ? 0.14 : 0.09);
   }
   /** The stump pumps in beats and the piece trails blood; where it lands, and under what is left, pools form. */
   private bleedOut(dt: number) {
@@ -656,14 +725,31 @@ export class DuelView implements IDuelView {
   /** The last blow of the match: the biggest thing that happens in this game. */
   private lastBlow(x: number, y: number, dir: number, who: number) {
     if (this.blown) return;
-    this.blown = true; this.wide = 2.2; this.finWho = -1; this.fx.hush *= 0.4;
-    this.blood?.hit(this.models[1 - who], x, y, dir, true, true, 3); this.wound(1 - who, this.v2.set(x, y, 0.3), { cut: true, heavy: true, k: 1.6 });
+    this.blown = true; this.wide = this.core.reducedMotion ? 2.2 : 2.4; this.finWho = -1; this.metTick = this.lastTick; this.metX = x; this.metY = y; this.fx.hush *= 0.4;
+    this.wound(1 - who, this.v2.set(x, y, 0.3), { cut: true, heavy: true, k: 1.6 }, dir, 3);
     this.dismember(1 - who, who, y, dir, this.finPlan?.cuts);
-    this.fx.lastBlow(x, y, dir, who); this.fx.finaleBurst(this.finPlan?.beats[this.finPlan.beats.length - 1].fx, x, y, dir, who, 1); this.models[who].flare(2); this.shake(1); this.knock(dir * 0.34, 0.08); this.slowly(0.45, 0.3);
+    this.fx.lastBlow(x, y, dir, who); this.fx.finaleBurst(this.finPlan?.beats[this.finPlan.beats.length - 1].fx, x, y, dir, who, 1); this.models[who].flare(2); this.shake(1); this.knock(dir * 0.34, 0.08); if (!this.core.reducedMotion) this.slowly(0.45, 0.3);
     this.arena.shake(x, 1.8, this.frame); this.arena.cue('crown', x, this.frame); this.arena.cue('ko', x, this.frame); this.mood.erupt(who, x);
     this.panelWait = PANEL_GAP;
     this.koT = KO_TIME + 0.7; this.koWho = 1 - who;
     // (the camera holds the blow while the match hangs on it, then goes out to the whole stage: `finaleCamera`)
+  }
+
+  /** The blow that ends a round, or (its heavier sort) the match: time and the camera hang on the place where it landed. */
+  private ending(loser: 0 | 1, state: DuelState) {
+    if (this.shot || this.blowAge < 0.1) return;
+    const f = state.fighters[loser], met = Math.abs(state.tick - this.metTick) < 3, last = state.roundWinner === 1 - loser && state.fighters[1 - loser].wins + 1 >= this.need;
+    this.blowT = this.blowAge = 0; this.beat = last ? LAST_BLOW : ROUND_BLOW;
+    this.blowX = met ? this.metX : f.x; this.blowY = Math.max(0.6, Math.min(2.2, met ? this.metY : f.y + 1.2));
+  }
+  /**
+   * The push-in on that blow: in within a sixth of a second, held for as long as
+   * time is slow, and let go again. 0…1; it only ever goes a part of the way, so
+   * the lens stays metres in front of the two of them (`updateCamera`).
+   */
+  private pushIn(dt: number) {
+    const t = this.blowAge += this.still ? 0 : dt, hold = this.beat === LAST_BLOW ? 0.85 : 0.45;
+    return this.core.reducedMotion || t > hold + 0.75 ? 0 : smooth(t / 0.17) * (1 - smooth((t - hold) / 0.75));
   }
 
   /**
@@ -737,7 +823,7 @@ export class DuelView implements IDuelView {
         // Straight through a guard: the 'guardBreak' that comes with it draws the picture.
         if (slot === 'forwardHeavy' && !e.blocked && fs[1 - e.by].state === 'stagger') break;
         // Everything starts from where it was struck.
-        const at = this.contact(e, state, dir), ex = at.x, ey = at.y;
+        const at = this.contact(e, state, dir), ex = at.x, ey = at.y; this.metTick = state.tick; this.metX = ex; this.metY = ey;
         this.models[1 - e.by].struck(ey, (e.heavy ? 1 : 0.55) * (e.blocked ? 0.5 : 1));
         if (this.blood && !e.blocked && e.damage > 0) {
           const attacker = this.models[e.by], anim = def?.anim;
@@ -745,10 +831,11 @@ export class DuelView implements IDuelView {
             : anim === 'stab' || anim === 'slash' || anim === 'vanish'
               || (attacker.id === 'zephyra' && anim === 'dive')
               || (attacker.info.variant === 'raze' && (attacker.anim.limb === Limb.HandL || attacker.anim.limb === Limb.HandR));
-          // Every clean blow draws blood: a little for a jab, a lot for an edge or a heavy one.
-          if (sharp || !e.projectile || flung(attacker.id, by)) this.blood.hit(this.models[1 - e.by], ex, ey, dir, sharp, e.heavy, sharp || e.heavy ? 1 : 0.45);
+          const spray = sharp || !e.projectile || flung(attacker.id, by);
           const burn = e.projectile && !sharp && !attacker.info.variant && (attacker.id === 'helia' || attacker.id === 'ramjack' || attacker.id === 'foldwalker' || attacker.id === 'thunderhead');
-          this.wound(1 - e.by, at, { cut: sharp, heavy: e.heavy, burn });
+          this.wound(1 - e.by, at, { cut: sharp, heavy: e.heavy, burn }, spray ? dir : 0, sharp || e.heavy ? 1 : 0.45);
+          this.struckLast = { who: 1 - e.by, hard: sharp || e.heavy, y: ey, dir, tick: state.tick };
+          this.offHand(1 - e.by, sharp || e.heavy, dir, state);
         }
         const ender = !e.blocked && !!slot && ENDERS.has(slot), counter = !e.blocked && !!e.counter, low = !e.projectile && (ey < 0.7 || def?.level === 'low');
         fx.hit(ex, ey, dir, tilt, (e.heavy ? HIT.heavy : 0) | (e.blocked ? HIT.blocked : 0) | (big && !e.blocked ? HIT.big : 0) | (ender ? HIT.ender : 0) | (counter ? HIT.counter : 0) | (low && !e.blocked ? HIT.low : 0) | this.struck(1 - e.by), this.c1);
@@ -844,11 +931,16 @@ export class DuelView implements IDuelView {
         } else { fx.smash(e.x, Math.max(e.y, 0.35), skin); this.shake(0.45); this.arena.shake(e.x, 0.5, f); }
         break;
       }
-      case 'hazard': if (e.stage === 'active') { this.shake(0.3); this.rumble = Math.max(this.rumble, 0.35); fx.dustPuff(e.x, 8, 1.2); } break;
-      case 'finale': this.finaleT = 0; this.blown = false; this.finWho = -1; this.finShot = -1; this.finKey = this.finPlan = null; this.slowly(0.6, 0.25); this.shake(0.5); this.punchIn(0.06); break;
+      case 'hazard':
+        // One of the two at the ends of the stage (sim/ends.ts): the stage itself shows it.
+        if (endOf(e)) { this.arena.hazard(endOf(e), f); this.arena.shake(e.x * 0.8, 1.3, f); this.arena.cue('blow', e.x, f); this.shake(0.9); this.knock(-endOf(e) * 0.2, 0.05); break; }
+        if (e.stage === 'active') { this.shake(0.3); this.rumble = Math.max(this.rumble, 0.35); fx.dustPuff(e.x, 8, 1.2); } break;
+      case 'finale': this.finaleT = 0; this.blown = false; this.finWho = -1; this.finShot = -1; this.finKey = this.finPlan = null; if (!this.core.reducedMotion) this.slowly(0.6, 0.25); this.shake(0.5); this.punchIn(0.06); break;
       case 'ko':
+        this.ending(e.loser, state);
         // The finisher has already brought the house down.
         if (this.blown) { this.koWho = e.loser; break; }
+        this.maim(e.loser, state);
         // The K.O. has a flash of its own: never both.
         this.panelT = 0; this.panelWait = PANEL_GAP;
         if (!this.core.reducedMotion && !this.shot) fx.whiteFlash();
@@ -976,10 +1068,19 @@ export class DuelView implements IDuelView {
     }
     // Two ways in, and the stronger one counts: they never add up. The general one stops short of the edges too.
     const most = state.phase === 'fight' && !cine ? Math.max(0, Math.min(1 - (gap + 1.25) / aspect / this.view, 1 - (high - low + 2.1) / this.view)) : 1, push = this.pushed < 0 ? this.pushed + into : Math.max(into, Math.min(this.pushed, most));
-    const d = this.view / 2 / TAN * (1 - push) * fit;
+    let d = this.view / 2 / TAN * (1 - push) * fit;
     // Swing round towards a three-quarter view through the throw, keeping the distance.
     const yaw = (this.core.reducedMotion ? 0 : this.cine * this.cine * 0.4 * this.orbit) + this.turn;
-    cam.position.set(this.camX + sx + aside + Math.sin(yaw) * d, Math.max(0.35, this.eyeY + sy + this.cine * 0.1), Math.cos(yaw) * d);
+    let camX = this.camX + sx + aside + Math.sin(yaw) * d;
+    // The last blow: closer still, and over towards the place itself; never nearer than a body's height of picture, nor out past the ends of the stage.
+    const deep = this.pushIn(dt);
+    if (deep > 0) {
+      const last = this.beat === LAST_BLOW, go = deep * Math.max(0, Math.min(last ? 0.24 : 0.12, 1 - 1.9 / (this.view * fit))), over = deep * (last ? 0.5 : 0.25), most = Math.max(STAGE_HALF - 0.4, Math.abs(camX));
+      const ox = (this.blowX - this.camX) * over, oy = (this.blowY - this.midY) * over;
+      d *= 1 - go; hx += ox / 0.4; hy += oy * 1.75; sy += oy * 0.5; // (what it looks at takes 0.4 of hx and hy, and 0.6 of sy)
+      camX = Math.max(-most, Math.min(most, this.camX + sx + ox + aside + Math.sin(yaw) * d));
+    }
+    cam.position.set(camX, Math.max(0.35, this.eyeY + sy + this.cine * 0.1), Math.cos(yaw) * d);
     this.v1.set(this.camX + sx * 0.6 + hx * 0.4 + aside, this.midY * fit + sy * 0.6 + hy * 0.4, 0);
     this.open(state, dt);
     // (steady while the winner's card is up)
@@ -1087,6 +1188,7 @@ export class DuelView implements IDuelView {
   private calmDown() {
     this.koT = this.crownT = this.combo = this.snap = this.pushed = this.kickX = this.kickY = this.slowT = this.panelT = this.panelWait = this.cine = this.lean = 0;
     this.press = this.lastPush = this.finaleT = this.wide = this.turn = 0; this.blown = false; this.finWho = this.finShot = -1; this.finKey = this.finPlan = null; this.finRoll = 0; this.forces.clear();
+    this.blowT = this.blowAge = 99; this.metTick = -1;
     this.hitT = 9; this.hitK = 0; this.hitLeft = 1; this.thr = -1; this.thrTick = 0; this.landed = this.tossed = -99;
     for (const g of this.ghosts) g.clear();
   }
@@ -1161,6 +1263,7 @@ export class DuelView implements IDuelView {
     this.scene.environment = null;
     this.scene.clear();
     this.core.finish = null;
+    this.core.phoneSharpness = null;
     this.core.setView(null, null);
   }
 }

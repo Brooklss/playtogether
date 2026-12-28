@@ -462,9 +462,9 @@ export function buildPoses(id: FighterId, d: Dims, whose: FinaleKey = id): PoseS
     : big ? { ...plain, aLx: 1.3, eL: 2.0, aLz: 0.28, aLy: -0.35, aRx: 1.2, eR: 2.05, aRz: 0.28, aRy: -0.35, chX: 0.1 }
       : { ...plain, aLx: 1.35, eL: 2.2, aLz: 0.26, aLy: -0.45, aRx: 1.2, eR: 2.25, aRz: 0.24, aRy: -0.45, chX: 0.08 };
   const loose: PoseSpec = { ...plain, grL: 0 };
-  const fin = MOVES[id].finisher;
+  const fin = MOVES[whose].finisher;
   const fall = mkA({ tLx: 0.5, kL: 0.6, tRx: 0.05, kR: 0.7, fL: 0.2, fR: 0.4, spX: 0.02, ...(spear ? { spP: 0.35 } : { aLz: 0.75, aRz: 0.8, aLx: 0.5, aRx: 0.3, eL: 0.9, eR: 0.9 }) });
-  const katas = buildKatas(id, d, { stand: makePose(S, d), crouch: makePose(C, d), air: fall });
+  const katas = buildKatas(id, d, { stand: makePose(S, d), crouch: makePose(C, d), air: fall }, whose);
   // Finishers, clinches and Crown Arts are put together from single blows: give them the trained ones.
   const learn = (k: KeyId, slot: MoveSlot, load: number) => { const q = katas[slot]; if (q) keys[k] = { a: q.p[load].slice(), h: q.p[q.hit].slice(), f: q.p[q.hit + 1].slice(), h2: q.p[q.hit].slice() }; };
   if (id === 'helia') { learn('knee', 'light3', 2); learn('spinkick', 'heavy2', 2); }
@@ -702,8 +702,12 @@ export function targetPose(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: F
       break;
     }
     case 'thrown': {
+      // On the end of a chain (a throw has poses of its own and writes over this): hauled off their feet, flat on the floor
+      // whenever they are down on it, and thrown about by the swing in between.
       out.set(ps.thrown);
-      out[P.tumble] = -Math.min(2.6, t * 0.1);
+      out[P.tumble] = -Math.PI / 2 - 0.35 * Math.sin(Math.min(1, fs.y) * Math.PI / 2);
+      lerpPose(out, ps.down, out, ease(fs.y / 0.7));
+      if (t < 13) lerpPose(out, ps.pulled, out, ease((t - 3) / 9));
       out[P.aLz] += 0.35 * Math.sin(time * 11); out[P.aRz] += 0.35 * Math.sin(time * 10 + 2);
       info.rate = 20; info.planted = false; info.look = 0;
       break;
@@ -913,12 +917,40 @@ const GHOST = {} as FighterState;
 const FIRST: Pose = new Float32Array(POSE_N);
 const NO_REACTION: Reaction = { side: 1, heavy: 0, reel: 'none', lying: false, tip: 0 };
 
+/**
+ * Kiln's Fired Again, blow by blow: both hands shot out after the chain; hand over hand; up over his head and down with
+ * everything he has, turned right round for the one behind him. `mask`: whether the chain has caught anybody (bit 0; on the
+ * turntable, where nobody can say, it has). He glows a little more with each one.
+ */
+function chained(out: Pose, ps: PoseSet, from: Pose, def: MoveDef, t: number, mask: number | undefined, info: AnimInfo) {
+  const K = ps.keys, hit = def.hitTicks!, S = def.startup, end = S + def.active + def.recovery, held = mask === undefined || !!(mask & 1);
+  // tick, pose, how far he has turned round (half turns), and whether it is a blow (it arrives at speed)
+  const row: [number, Pose, number, boolean?][] = [[0, from, 0], [S - 7, K.throw.a, 0], [S, K.throw.h, 0, true]];
+  if (held || t <= S + 1) {
+    row.push([S + 4, K.throw.f, 0], [S + 9, K.haul.h, 0], [hit[0] - 6, K.slam.a, 0], [hit[0], K.slam.h, 0, true], [hit[0] + 5, K.slam.f, 0]);
+    row.push([hit[1] - 11, K.slam.a, 0], [hit[1] - 5, K.slam.a, 0.6], [hit[1], K.slam.h, 1, true], [hit[1] + 5, K.slam.f, 1]);
+    row.push([hit[1] + 11, K.haul.a, 0.8], [hit[2] - 9, K.haul.h, 0.15], [hit[2] - 5, K.slam.a, 0], [hit[2], K.slam.h, 0, true]);
+    row.push([hit[3] - 7, K.slam.a, 0], [hit[3], K.slam.h, 0, true], [hit[4] - 6, K.overhead.a, 0], [hit[4], K.slam.h, 0, true], [hit[4] + 8, K.slam.f, 0], [end, ps.stance, 0]);
+  } else row.push([S + 8, K.throw.f, 0], [S + 20, K.overhead.f, 0], [S + 40, ps.stance, 0]);
+  let k = 0;
+  while (k < row.length - 2 && t >= row[k + 1][0]) k++;
+  const a = row[k], b = row[k + 1], v = clamp01((t - a[0]) / Math.max(1, b[0] - a[0])), u = b[3] ? v * v * (1.4 - 0.4 * v) : ease(v), turn = a[2] + (b[2] - a[2]) * ease(v);
+  lerpPose(out, a[1], b[1], u);
+  out[P.yaw] += Math.PI * turn;
+  let n = 0;
+  if (held) for (const x of hit) if (t > x) n++;
+  info.glow = 0.25 + 0.32 * n;
+  info.limb = Limb.HandR; info.swing = b[3] ? v : 0; info.rate = 70; info.planted = turn === 0 || turn === 1;
+  info.look = turn > 0.05 ? 0 : 0.7; info.handL = info.handR = t < S ? Hand.Spread : t < end - 14 ? Hand.Fist : ps.hands[1]; info.handRate = 30;
+  if (!held && t > S + 6) info.handL = info.handR = Hand.Relaxed;
+}
+
 function attack(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState, def: MoveDef, k: AnimKeys, tick: number, time: number, info: AnimInfo, from: Pose | null) {
   if (fs.move === 'finisher') {
     const F = ps.finale;
     info.phase = tick < F.hits[0] ? 0 : tick <= F.hits[F.hits.length - 1] ? 1 : 2; info.u = clamp01(tick / F.len);
     // The moves in it are the hero's own, each on its own clock.
-    finale(out, F, id, tick, info, (slot, at, up, was) => { Object.assign(GHOST, fs, { move: slot, stateTicks: at, y: up, vx: 0 }); targetPose(out, id, ps, d, GHOST, MOVES[id][slot], time, 0, info, NO_REACTION, was); }, from);
+    finale(out, F, tick, info, (slot, at, up, was) => { Object.assign(GHOST, fs, { move: slot, stateTicks: at, y: up, vx: 0 }); targetPose(out, id, ps, d, GHOST, MOVES[ps.who][slot], time, 0, info, NO_REACTION, was); }, from);
     return;
   }
   // The blow lands on the tick the simulation says it can.
@@ -945,6 +977,7 @@ function attack(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState
     info.handRate = on ? 40 : tick < s ? 24 : 15;
   }
   info.life = 0;
+  if (ps.who === 'kiln' && slot === 'crownArt') { chained(out, ps, from ?? base, def, tick, (fs as FighterState & { hitMask?: number }).hitMask, info); return; }
   const own = info.other && slot === 'airLight' ? ps.katas.again : ps.katas[slot];
   if (own) {
     playKata(out, own, from ?? base, tick, info);
@@ -965,7 +998,7 @@ function attack(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState
     storm(out, anim, slot, tick, s, a, info);
   }
   if (more && info.phase === 1 && slot !== 'light3') again(out, k, t, more);
-  const body = ps.clips && !air ? bodyOf(id, slot, anim) : undefined;
+  const body = ps.clips && !air ? bodyOf(ps.who, slot, anim) : undefined;
   if (body && ps.clips) {
     strikeBody(out, ps.clips, body, tick + (info.phase === 2 ? 0.8 : 1.1), s, a, r, d, info);
     if (info.phase < 2) info.rate = settling(tick, from);
@@ -974,12 +1007,14 @@ function attack(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState
   const y = tick - s; // ticks since it first could hit
   switch (anim) {
     case 'flurry': {
-      if (info.phase === 0) { if (id === 'zephyra' && tick > 5) { out[P.spX] += 0.25; gait(out, ps, d, time * 24, 0.32, 0.16); info.legs = 90; } break; }
+      if (info.phase === 0) { if (ps.who === 'zephyra' && tick > 5) { out[P.spX] += 0.25; gait(out, ps, d, time * 24, 0.32, 0.16); info.legs = 90; } break; }
       if (info.phase === 2) break;
-      const beat = id === 'ramjack' ? a / 4 : 5, n = Math.floor(y / beat), u = (y / beat) % 1;
+      const beat = id === 'ramjack' ? a / (def.hitTicks?.length ?? 4) : 5, n = Math.floor(y / beat), u = (y / beat) % 1;
       const to = n % 2 ? k.h2 : k.h, from = n % 2 ? k.h : k.h2;
       // each blow winds out of the one before it
       for (let i = 0; i < POSE_N; i++) { const v = clamp01(u * 1.9 - DELAY[i] * 0.16 - 0.12); out[i] = from[i] + (to[i] - from[i]) * v * v * (3 - 2 * v); }
+      // Strait works downstairs: the same straights, sunk to the ribs
+      if (ps.who === 'strait') { out[P.aLx] -= 0.34; out[P.aRx] -= 0.34; out[P.spX] += 0.12; out[P.py] -= 0.07; }
       if (y > a - 7) for (let i = 0; i < POSE_N; i++) out[i] += ((id === 'zephyra' ? ps.keys.slashHeavy.h[i] : k.h[i]) - out[i]) * ease((y - a + 7) / 4);
       if (fs.y > 0.3) { copyLegs(out, ps.rise); out[P.py] = 0; }
       info.limb = n % 2 ? Limb.HandL : Limb.HandR;
@@ -1062,7 +1097,7 @@ function attack(out: Pose, id: FighterId, ps: PoseSet, d: Dims, fs: FighterState
     case 'lunge':
       if (info.phase === 1 || (info.phase === 0 && info.u > 0.5)) { gait(out, ps, d, time * 22, 0.34, 0.17); info.legs = 90; }
       break;
-    case 'toss': info.thrown = info.phase === 1 || (info.phase === 2 && info.u < 0.7); break;
+    case 'toss': info.thrown = !(ps.who === 'quip' && slot === 'special2') && (info.phase === 1 || (info.phase === 2 && info.u < 0.7)); break;
     case 'uppercut': info.lookX = info.phase === 0 ? 0 : -0.35; break;
     case 'summon': info.lookX = info.phase === 0 ? -0.55 * ease(info.u * 1.6) : 0.05; break;
     case 'rise': info.lookX = info.phase === 0 ? 0 : -0.7 * (1 - info.u * (info.phase === 2 ? 1 : 0)); break;

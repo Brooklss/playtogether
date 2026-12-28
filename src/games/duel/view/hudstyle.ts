@@ -167,6 +167,14 @@ export const HUD_CSS = `
 .dl-stick, .dl-tbtns { transition:opacity .16s; } .dl-stick.thin, .dl-tbtns.thin { opacity:.42; }
 .touch-ui .dl-demo { pointer-events:none; }
 /* Upright: the Moves button and the counter go above the thumbs. */
+/* A side-on fight needs a wide picture: a hint that goes away by itself, for a phone held upright. */
+.dl-rotate { display:none; }
+@media (max-width: 700px) and (orientation: portrait) {
+  .dl-rotate { display:flex; position:absolute; left:50%; top:34%; transform:translateX(-50%); align-items:center; gap:12px; padding:10px 16px; white-space:nowrap; background:rgba(8,10,22,.88); border:1px solid rgba(255,255,255,.28); border-radius:6px; color:#fff; font-family:var(--display); font-weight:600; font-size:15px; letter-spacing:.05em; text-transform:uppercase; pointer-events:none; z-index:6; animation:dlRotateGo 8s ease forwards; }
+  .dl-rotate i { display:block; width:18px; height:30px; border:2px solid #fff; border-radius:4px; animation:dlRotateTurn 1.8s ease-in-out infinite; }
+}
+@keyframes dlRotateGo { 0%, 82% { opacity:1; } 100% { opacity:0; } }
+@keyframes dlRotateTurn { 0%, 25% { transform:rotate(0deg); } 60%, 100% { transform:rotate(90deg); } }
 @media (max-width: 700px) and (orientation: portrait) { .touch-ui .dl-btns { left:auto; right:14px; bottom:176px; transform:none; } .touch-ui .fps-chip { left:14px; bottom:180px; transform:none; } .touch-ui .dl-demo { bottom:216px; } }
 .dl-tbtn.on, .dl-seam.on { background:rgba(214,220,228,.92); color:#0c0f14; } .dl-tbtn.on { transform:scale(.95); }
 

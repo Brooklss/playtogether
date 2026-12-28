@@ -11,8 +11,9 @@
  */
 import type { FinaleKey } from './finaleplan';
 import { Hand } from './hands';
+import type { Occasion } from './moments';
 import type { AnimInfo } from './poses';
-import { P, makePose, type Dims, type Pose, type PoseSpec } from './rig';
+import { P, legIK, makePose, type Dims, type Pose, type PoseSpec } from './rig';
 import { play, type Key } from './track';
 
 type Mk = (o: PoseSpec) => Pose;
@@ -102,7 +103,7 @@ export function flicker(time: number, info: AnimInfo): number {
 
 // ------------------------------------------------------------------ the guests' three moments
 
-export interface Own { intro: Key[]; taunt: Key[]; win: Key[] }
+export interface Own { intro: Key[]; taunt: Key[]; win: Key[]; /** For a round that is won when the match is not. */ nod: Key[]; d: Dims }
 
 export function buildOwn(who: Guest, d: Dims): Own {
   const S = GUEST_STANCE[who], leg = (d.L1 + d.L2) / 0.83, low = -0.38 * leg;
@@ -122,20 +123,27 @@ export function buildOwn(who: Guest, d: Dims): Own {
           { t: 0, p: over, l: Ready, r: Claw, look: 0.05 }, { t: 9, p: under, l: Ready, r: Claw, look: 0.05 }, { t: 18, p: over, r: Claw, look: 0.05 }, { t: 26, p: under, r: Claw, look: 0.05 },
           // pulled tight, tried once in the palm
           { t: 33, p: mk({ ...wrap, aLx: 0.95, eL: 1.3, aLy: -0.3, aRx: 0.42, aRz: 0.55, aRy: -0.1, eR: 1.55 }), l: Carry, r: Fist, look: 0.2 }, { t: 37, p: mk({ ...wrap, aLx: 0.95, eL: 1.35, aLy: -0.42, aRx: 1.0, aRz: 0.26, aRy: -0.52, eR: 1.42 }), hit: true, l: Carry, r: Fist, look: 0.3 },
-          // a look at the rival, a sigh through the shoulders, and up
-          { t: 50, p: mk({ ...easy, ...hang, chX: -0.05, hdZ: 0.14 }), l: Relaxed, r: Relaxed, look: 0.8, rate: 18 }, { t: 58, p: mk({ ...easy, ...hang, py: -0.035, chX: 0.07, hdZ: -0.05 }), l: Relaxed, r: Relaxed, rate: 18 }, { t: 74, p: stance, l: Ready, r: Ready, rate: 22 },
+          // lets a blow that nobody has thrown go past his chin, and answers it; looks along the arm to see whether it is straight
+          { t: 47, p: mk({ py: -0.09, px: -0.12, pelY: -0.75, spX: -0.36, chX: -0.12, hdX: -0.05, aLx: 0.5, aLz: 0.3, aLy: -0.25, eL: 1.2, aRx: 0.7, aRz: 0.3, aRy: -0.2, eR: 2.15 }), l: Ready, r: Fist, look: 1, rate: 30 },
+          { t: 53, p: mk({ py: -0.09, px: 0.08, pelY: 0.1, chY: 0.4, spX: 0.16, aLx: 0.6, aLz: 0.3, aLy: -0.3, eL: 1.9, aRx: 1.62, aRz: 0.14, aRy: 0.6, eR: 0.06, fl: [0.3, 0], fr: [-0.26, 0.05] }), hit: true, l: Ready, r: Fist, look: 1, rate: 55 },
+          { t: 62, p: mk({ py: -0.085, px: 0.07, pelY: 0.1, chY: 0.38, spX: 0.14, hdZ: 0.16, aLx: 0.6, aLz: 0.3, aLy: -0.3, eL: 1.9, aRx: 1.6, aRz: 0.15, aRy: 0.58, eR: 0.1, fl: [0.3, 0], fr: [-0.26, 0.05] }), l: Ready, r: Fist, look: 1 }, { t: 76, p: stance, l: Ready, r: Ready, rate: 24 },
         ],
         // The back of a hand to a long yawn, shaken off; then the hands come up again because they have to.
         taunt: [
           { t: 0, p: stance }, { t: 11, p: mk({ ...yawn, hdX: -0.1 }), l: Relaxed, r: Guard, look: 0.3 }, { t: 25, p: mk({ ...yawn, py: -0.005, spX: -0.17, chX: -0.16, hdX: -0.28, hdZ: 0.1, aLz: 0.34 }), l: Spread, r: Guard, look: 0.05, rate: 16 },
           { t: 33, p: mk({ ...easy, spX: 0.05, hdX: 0.1, hdZ: -0.12, aRx: 0.55, aRz: 0.62, aRy: 0.1, eR: 1.1, aRb: 0.6, aLx: 0.06, aLz: 0.18, aLy: 0, eL: 0.35 }), l: Relaxed, r: Relaxed, look: 0.6, rate: 34 }, { t: 40, p: mk({ ...easy, ...hang, hdZ: 0.12 }), l: Relaxed, r: Relaxed, look: 1 }, { t: 50, p: stance, l: Ready, r: Ready },
         ],
-        // Drops his hands, one nod across the ring, and starts to unwind the wrap: work is over. (The pulling goes on: see `own`.)
+        // Leaves the right hand out where it landed, looks at it, shakes the sting out of the fingers; then both hands go behind his back and he waits, as he has all night. (One foot taps: see `own`.)
         win: [
-          { t: 0, p: stance }, { t: 18, p: mk({ ...easy, ...hang }), l: Relaxed, r: Relaxed, look: 0.9, rate: 16 }, { t: 34, p: mk({ ...easy, ...hang, py: -0.03, spX: 0.1, chX: 0.1, hdX: 0.4 }), look: 0.2, rate: 16 }, { t: 48, p: mk({ ...easy, ...hang }), look: 0.7, rate: 16 },
-          { t: 68, p: mk({ ...off, aRx: 0.7, aRz: 0.28, aRy: -0.6, eR: 1.3, aRt: 0.3 }), l: Guard, r: Claw, look: 0.12, rate: 18 }, { t: 90, p: mk({ ...off, aRx: 0.35, aRz: 0.6, aRy: -0.15, eR: 1.15, aRt: 0.3 }), l: Guard, r: Claw, look: 0.12, rate: 16 },
-          { t: 112, p: mk({ ...off, roll: 0.03, aRx: 0.7, aRz: 0.28, aRy: -0.58, eR: 1.3, aRt: 0.3 }), l: Guard, r: Claw, look: 0.12, rate: 14 },
+          { t: 0, p: stance }, { t: 9, p: mk({ py: -0.09, px: 0.08, pelY: 0.1, chY: 0.4, spX: 0.16, aLx: 0.6, aLz: 0.3, aLy: -0.3, eL: 1.9, aRx: 1.55, aRz: 0.14, aRy: 0.6, eR: 0.06, fl: [0.3, 0], fr: [-0.26, 0.05] }), hit: true, l: Ready, r: Fist, look: 0.8, rate: 50 }, { t: 30, p: mk({ py: -0.08, px: 0.06, pelY: 0.05, chY: 0.35, spX: 0.1, hdZ: 0.14, aLx: 0.5, aLz: 0.3, aLy: -0.3, eL: 1.7, aRx: 1.5, aRz: 0.16, aRy: 0.55, eR: 0.12, fl: [0.3, 0], fr: [-0.26, 0.03] }), l: Ready, r: Fist, look: 0.6 },
+          { t: 48, p: mk({ ...easy, spX: 0.05, hdX: 0.25, aLx: 0.06, aLz: 0.2, aLy: 0, eL: 0.35, aRx: 0.85, aRz: 0.35, aRy: -0.25, eR: 1.35, aRb: 0.3 }), l: Relaxed, r: Spread, look: 0.05, rate: 20 }, { t: 66, p: mk({ ...easy, spX: 0.03, hdX: 0.2, aLx: 0.06, aLz: 0.2, aLy: 0, eL: 0.35, aRx: 0.7, aRz: 0.45, aRy: 0, eR: 1.2 }), l: Relaxed, r: Relaxed, look: 0.05, rate: 20 },
+          { t: 96, p: mk({ ...easy, py: 0, pelY: -0.35, spX: -0.12, chX: -0.16, hdX: -0.08, aLx: -0.8, aLz: 0.24, aLy: -0.95, eL: 0.75, aRx: -0.8, aRz: 0.24, aRy: -0.95, eR: 0.75, fl: [0.15, 0], fr: [-0.1, 0] }), l: Relaxed, r: Relaxed, look: 0.15, rate: 15 },
         ],
+        // One nod across the ring, and a turn of the wrap taken in: it is not over yet.
+        nod: [
+          { t: 0, p: stance }, { t: 16, p: mk({ ...easy, ...hang }), l: Relaxed, r: Relaxed, look: 0.9, rate: 18 }, { t: 28, p: mk({ ...easy, ...hang, py: -0.03, spX: 0.1, chX: 0.1, hdX: 0.4 }), look: 0.2, rate: 18 }, { t: 42, p: mk({ ...easy, ...hang }), look: 0.7, rate: 18 },
+          { t: 60, p: mk({ ...off, aRx: 0.7, aRz: 0.28, aRy: -0.6, eR: 1.3, aRt: 0.3 }), l: Guard, r: Claw, look: 0.12, rate: 18 }, { t: 78, p: mk({ ...off, aRx: 0.35, aRz: 0.65, aRy: -0.1, eR: 1.1, aRt: 0.3 }), l: Guard, r: Claw, look: 0.12, rate: 18 }, { t: 96, p: mk({ ...off, aRx: 0.7, aRz: 0.28, aRy: -0.58, eR: 1.3, aRt: 0.3 }), l: Guard, r: Fist, look: 0.12, rate: 14 },
+        ], d,
       };
     }
     case 'quip': {
@@ -163,6 +171,12 @@ export function buildOwn(who: Guest, d: Dims): Own {
           { t: 50, p: mk({ ...bow, pelY: -0.75, chY: -0.3 }), look: 0 }, { t: 62, p: mk({ ...stroll, spX: -0.16, hdX: -0.2, ...both(0.5, 1.7, 0, 0.3), flL: 1, flR: 1 }), look: 0.1, rate: 34 }, { t: 74, p: mk({ ...bow, pelY: -0.2 }), look: 0, rate: 34 },
           { t: 98, p: mk({ py: -0.03, px: 0, pelY: -0.35, chY: 0.05, spX: -0.08, chX: -0.02, roll: 0.09, spZ: -0.24, hdZ: 0.22, aLx: -0.3, aLz: 0.8, aLy: -0.4, eL: 1.55, flL: 0, aRx: 2.35, aRz: 0.45, aRy: 0.1, eR: 0.75, flR: 1, fl: [-0.09, 0], fr: [0.1, 0], fL: 0.3, tLz: -0.12, tRz: -0.12 }), look: 0.35, rate: 18 },
         ],
+        // A knife pointed at the one on the floor, a look round for witnesses, and the largest shrug in the city.
+        nod: [
+          { t: 0, p: stance }, { t: 10, p: mk({ py: -0.06, pelY: -0.45, spX: 0.12, aLx: 1.2, aLz: 0.2, aLy: 0.3, eL: 0.15, flL: 1, hdZ: 0.15 }), hit: true, look: 0.8, rate: 34 }, { t: 26, p: mk({ py: -0.06, pelY: -0.4, spX: 0.1, aLx: 1.15, aLz: 0.22, aLy: 0.3, eL: 0.2, flL: 1, hdY: -0.9, hdZ: -0.12 }), look: 0, rate: 26 },
+          { t: 44, p: mk({ ...stroll, pelY: -0.3, spX: -0.1, ...both(0.3, 0.42, 0.65, 1.25), aLt: -1.1, aRt: -1.1, cLz: 0.3, cRz: 0.3, flL: 1, flR: 1, hdZ: 0.26 }), look: 0.1, rate: 30 }, { t: 62, p: mk({ ...stroll, pelY: -0.3, spX: -0.1, ...both(0.3, 0.42, 0.65, 1.25), aLt: -1.1, aRt: -1.1, cLz: 0.26, cRz: 0.26, flL: 1, flR: 1, hdZ: -0.22 }), look: 0.1 },
+          { t: 84, p: mk({ ...hipL, aLx: -0.3, aLz: 0.8, aLy: -0.4, eL: 1.55, flL: 0, aRx: 0.1, aRz: 0.35, aRy: 0, eR: 0.5, flR: 1, hdZ: 0.18 }), look: 0.4, rate: 18 },
+        ], d,
       };
     }
     case 'raze': {
@@ -187,37 +201,72 @@ export function buildOwn(who: Guest, d: Dims): Own {
           { t: 0, p: stance }, { t: 16, p: mk({ ...stalk, py: -0.3, chY: 0.35, hdZ: 0.1 }), l: Fist, r: Fist, look: 0.1 }, { t: 34, p: mk({ ...stalk, py: -0.3, chY: -0.4, hdZ: -0.1 }), l: Spread, r: Spread, look: 0.1 }, { t: 52, p: mk({ ...rear, spX: -0.06, chX: -0.08, hdX: -0.2, ...both(-0.2, 1.0, 0, 0.7) }), l: Fist, r: Fist, look: 0.1 },
           { t: 66, p: mk({ ...rear, spX: 0, chX: 0.04, ...both(-0.1, 0.8, 0, 0.6) }), l: Claw, r: Claw, look: 0.2 }, { t: 94, p: mk(haunch), l: Relaxed, r: Relaxed, look: 0, rate: 15 },
         ],
+        // Draws the talons of one hand down across those of the other, as one hones a knife; and stays low.
+        nod: [
+          { t: 0, p: stance }, { t: 16, p: mk({ ...stalk, py: -0.2, spX: 0.3, hdX: -0.2, aLx: 1.2, aLz: 0.2, aLy: -0.3, eL: 1.0, aRx: 1.7, aRz: 0.2, aRy: -0.35, eR: 0.95 }), l: Spread, r: Spread, look: 0.2, rate: 24 }, { t: 26, p: mk({ ...stalk, py: -0.24, spX: 0.36, hdX: -0.25, aLx: 1.35, aLz: 0.25, aLy: -0.2, eL: 1.0, aRx: 0.45, aRz: 0.75, aRy: 0.1, eR: 0.4 }), hit: true, l: Spread, r: Spread, look: 0.2, rate: 45 },
+          { t: 44, p: mk({ ...stalk, py: -0.2, spX: 0.3, hdX: -0.2, aLx: 1.7, aLz: 0.2, aLy: -0.35, eL: 0.95, aRx: 1.2, aRz: 0.2, aRy: -0.3, eR: 1.0 }), l: Spread, r: Spread, look: 0.2, rate: 24 }, { t: 54, p: mk({ ...stalk, py: -0.24, spX: 0.36, hdX: -0.25, aLx: 0.45, aLz: 0.75, aLy: 0.1, eL: 0.4, aRx: 1.35, aRz: 0.25, aRy: -0.2, eR: 1.0 }), hit: true, l: Spread, r: Spread, look: 0.2, rate: 45 },
+          { t: 78, p: mk({ py: -0.2, spX: 0.36, hdZ: 0.16, ...both(0.4, 0.8, 0.1, 0.8) }), l: Claw, r: Claw, look: 0.6, rate: 16 },
+        ], d,
       };
     }
     case 'kiln': {
       const trudge: PoseSpec = { py: -0.06, pelY: -0.2, chY: 0, spX: 0.24, chX: 0.16, hdX: 0.25, ...both(0.12, 0.26, 0, 0.35), fl: [0.18, 0], fr: [-0.18, 0] };
       const full: PoseSpec = { py: -0.045, pelY: -0.3, chY: 0, spX: -0.1, chX: -0.16, hdX: -0.15, ...both(0.0, 0.52, 0, 0.55), cLz: 0.2, cRz: 0.2, fl: [0.27, 0], fr: [-0.27, 0] };
+      const irons = both(0.85, 0.12, -0.5, 1.15);
       const empty: PoseSpec = { py: -0.12, pelY: -0.35, chY: 0, spX: 0.36, chX: 0.22, hdX: 0.1, ...both(0.35, 0.34, 0, 0.5), fl: [0.28, 0], fr: [-0.28, 0] };
       const offer: PoseSpec = { py: -0.06, pelY: -0.25, chY: 0, spX: -0.1, chX: -0.14, ...both(0.25, 0.95, 0.1, 0.5), aLt: -1.1, aRt: -1.1, fl: [0.28, 0], fr: [-0.28, 0] };
       const palm: PoseSpec = { py: -0.04, pelY: -0.35, chY: 0.05, spX: 0.05, chX: 0.06, aLx: 0.06, aLz: 0.3, aLy: 0, eL: 0.3, aRx: 0.66, aRz: 0.22, aRy: -0.42, eR: 1.5, aRt: -1.4, fl: [0.23, 0], fr: [-0.23, 0] };
       return {
         intro: [
-          // two heavy steps, head down (the walking is in `own`); one breath like a furnace door opening; the head comes up last
-          { t: 0, p: mk({ ...trudge, spZ: 0.08 }), l: Relaxed, r: Relaxed, look: 0 }, { t: 17, p: mk({ ...trudge, spZ: -0.08 }), l: Relaxed, r: Relaxed, look: 0 }, { t: 33, p: mk(trudge), l: Relaxed, r: Relaxed, look: 0 },
-          { t: 48, p: mk(full), l: Spread, r: Spread, look: 0.2, rate: 15 }, { t: 60, p: mk(empty), l: Carry, r: Carry, look: 0.4, rate: 22 }, { t: 76, p: stance, l: Relaxed, r: Relaxed, look: 0.9, rate: 18 },
+          // two heavy steps, head down, wrists together as if the irons still held them (the walking is in `own`); they do not: he opens like a furnace door, and the head comes up last
+          { t: 0, p: mk({ ...trudge, ...irons, spZ: 0.08 }), l: Fist, r: Fist, look: 0 }, { t: 17, p: mk({ ...trudge, ...irons, spZ: -0.08 }), l: Fist, r: Fist, look: 0 }, { t: 34, p: mk({ ...trudge, ...irons, spX: 0.34, aLx: 1.0, aRx: 1.0 }), l: Fist, r: Fist, look: 0 },
+          { t: 42, p: mk({ ...full, spX: -0.18, chX: -0.2, hdX: -0.25, ...both(0.35, 1.25, 0.2, 0.45) }), hit: true, l: Fist, r: Fist, look: 0.1, rate: 40 }, { t: 56, p: mk({ ...full, spX: -0.16, chX: -0.2, hdX: -0.2, ...both(0.3, 1.15, 0.2, 0.5) }), l: Spread, r: Spread, look: 0.2, rate: 18 }, { t: 76, p: stance, l: Relaxed, r: Relaxed, look: 0.9, rate: 20 },
         ],
         // Opens his arms and offers the whole of his chest. Waits. Nobody? The arms come down again.
         taunt: [
           { t: 0, p: stance }, { t: 13, p: mk(offer), l: Spread, r: Spread, look: 0.7 }, { t: 24, p: mk({ ...offer, py: -0.05, spX: -0.15, chX: -0.18, hdZ: 0.16, ...both(0.25, 1.05, 0.1, 0.4), aLt: -1.1, aRt: -1.1 }), l: Spread, r: Spread, look: 0.7, rate: 16 },
           { t: 33, p: mk({ ...offer, spX: -0.12, hdZ: -0.12 }), l: Carry, r: Carry, look: 0.8, rate: 18 }, { t: 41, p: mk({ py: -0.06, spX: 0.12, chX: 0.1, ...both(0.2, 0.42, 0, 0.6) }), l: Relaxed, r: Relaxed, look: 0.8 }, { t: 50, p: stance, l: Relaxed, r: Relaxed },
         ],
-        // Holds a hand up before his eyes and watches the cracks in it cool; closes it; opens it again to see.
+        // Throws his arms and his head back and lets the heat out at the top, like a chimney; then holds a hand up before his eyes and watches the cracks in it cool; closes it; opens it again to see.
         win: [
-          { t: 0, p: stance }, { t: 22, p: mk(empty), l: Relaxed, r: Relaxed, look: 0.3, rate: 14 }, { t: 44, p: mk({ ...full, hdX: -0.25 }), l: Relaxed, r: Relaxed, look: 0, rate: 12 }, { t: 74, p: mk(palm), l: Relaxed, r: Carry, look: 0, rate: 12 },
-          { t: 100, p: mk({ ...palm, hdX: 0.28, hdZ: 0.1 }), l: Relaxed, r: Carry, look: 0, rate: 12 },
+          { t: 0, p: stance }, { t: 22, p: mk(empty), l: Relaxed, r: Relaxed, look: 0.3, rate: 14 }, { t: 46, p: mk({ ...full, spX: -0.2, chX: -0.22, hdX: -0.45, ...both(0.15, 0.95, 0.1, 0.45) }), l: Spread, r: Spread, look: 0, rate: 13 }, { t: 56, p: mk({ ...full, spX: -0.2, chX: -0.22, hdX: -0.45, ...both(0.15, 0.95, 0.1, 0.45) }), l: Spread, r: Spread, look: 0, rate: 13 }, { t: 82, p: mk(palm), l: Relaxed, r: Carry, look: 0, rate: 12 },
+          { t: 106, p: mk({ ...palm, hdX: 0.28, hdZ: 0.1 }), l: Relaxed, r: Carry, look: 0, rate: 12 },
         ],
+        // Claps the dust off his hands, twice, slowly, like a man who has set down something heavy.
+        nod: [
+          { t: 0, p: stance }, { t: 20, p: mk({ ...full, spX: 0.04, chX: 0.04, ...both(0.95, 0.5, 0, 0.95) }), l: Guard, r: Guard, look: 0.1, rate: 18 }, { t: 28, p: mk({ ...full, spX: 0.1, chX: 0.08, hdX: 0.12, ...both(0.95, 0.12, -0.45, 1.0) }), hit: true, l: Guard, r: Guard, look: 0.1, rate: 40 }, { t: 44, p: mk({ ...full, spX: 0.04, chX: 0.04, ...both(0.95, 0.42, 0, 0.95) }), l: Guard, r: Guard, look: 0.1, rate: 18 },
+          { t: 52, p: mk({ ...full, spX: 0.1, chX: 0.08, hdX: 0.12, ...both(0.95, 0.12, -0.45, 1.0) }), hit: true, l: Guard, r: Guard, look: 0.1, rate: 40 }, { t: 80, p: mk({ ...full, spX: -0.06, chX: -0.08 }), l: Relaxed, r: Relaxed, look: 0.5, rate: 13 },
+        ], d,
       };
     }
   }
 }
 
+/**
+ * Legs for a body that comes in from `D` metres away: `u` 0…1 of the way, in so many
+ * steps. The foot on the floor stays where it was set down. `w` = how much of the
+ * walk is left in them.
+ */
+function march(out: Pose, d: Dims, D: number, u: number, steps: number, lift: number, w: number, info: AnimInfo) {
+  if (w <= 0) return;
+  const s = D / steps, was = [out[P.tLx], out[P.kL], out[P.fL], out[P.tRx], out[P.kR], out[P.fR]], at = [P.tLx, P.kL, P.fL, P.tRx, P.kR, P.fR];
+  for (const i of [0, 1] as const) {
+    const p = (u * steps + i) % 2, q = p - 1;
+    legIK(out, i, out[P.px] + (p < 1 ? s * (0.5 - p) : s * (ease(q) - 0.5)), p < 1 ? 0 : lift * Math.sin(q * Math.PI), d);
+  }
+  for (let k = 0; k < 6; k++) out[at[k]] = was[k] + (out[at[k]] - was[k]) * w;
+  info.planted = false; info.rate = Math.max(info.rate, 38);
+}
+
 /** Play one of a guest's moments; `t` in ticks, `time` in seconds for whatever goes on in the last pose. */
-export function own(out: Pose, who: Guest, o: Own, what: keyof Own, t: number, time: number, info: AnimInfo) {
+export function own(out: Pose, who: Guest, o: Own, what: 'intro' | 'taunt' | 'win', t: number, time: number, info: AnimInfo & Occasion) {
+  if (what === 'win' && info.small) {
+    play(out, o.nod, t, info);
+    info.life = 0.4; out[P.yaw] -= 0.45 * ease((t - 10) / 40); out[P.chX] -= 0.02 * RHYTHM[who].deep * Math.sin(time * RHYTHM[who].breath);
+    if (who === 'raze') info.glow = 0.7 * (pulse(t, 16, 22, 26, 40) + pulse(t, 44, 50, 54, 72));
+    if (who === 'kiln') info.glow = 0.6 * (pulse(t, 26, 28, 30, 44) + pulse(t, 50, 52, 54, 74));
+    return;
+  }
   play(out, o[what], t, info);
   info.life = what === 'taunt' ? 0.5 : 0.4;
   if (what === 'win') {
@@ -229,18 +278,20 @@ export function own(out: Pose, who: Guest, o: Own, what: keyof Own, t: number, t
   switch (who) {
     case 'strait':
       if (what === 'intro' && t < 28) { const w = t * 0.36; out[P.aRx] += 0.1 * Math.sin(w); out[P.wR] += 0.3 * Math.cos(w); }
-      if (hold > 0) { // hand under hand, a yard at a time
-        const u = (time * 0.62) % 1, pull = ease(u / 0.55) * (1 - ease((u - 0.72) / 0.28));
-        out[P.aRx] -= 0.36 * pull * hold; out[P.aRz] += 0.36 * pull * hold; out[P.aRy] += 0.36 * pull * hold; out[P.eR] -= 0.18 * pull * hold; out[P.aLt] += 0.5 * hold * Math.sin(u * TAU); out[P.spZ] += 0.03 * pull * hold;
+      if (what === 'win' && t > 46 && t < 66) { const w = pulse(t, 46, 50, 58, 66); out[P.wR] += 0.55 * w * Math.sin(t * 1.5); out[P.aRt] += 0.3 * w * Math.sin(t * 1.5 + 1); } // that stung
+      if (hold > 0) { // two taps of the front foot, a pause; up and down on his heels in between
+        const u = (time * 0.4) % 1, tap = pulse(u, 0.1, 0.15, 0.16, 0.21) + pulse(u, 0.26, 0.31, 0.32, 0.37);
+        out[P.fL] -= 0.32 * tap * hold; out[P.hdZ] += 0.07 * Math.sin(time * 0.8) * hold; out[P.spX] += 0.02 * Math.sin(time * 1.3) * hold;
       }
       break;
     case 'quip':
-      if (what === 'intro') { out[P.px] -= 1.15 * (1 - ease(t / 34) * 0.6 - clamp01(t / 34) * 0.4); if (t < 30) { out[P.py] += 0.02 * Math.abs(Math.sin(t * 0.3)); out[P.aRy] += 0.2 * Math.sin(t * 0.5); } }
+      if (what === 'intro') { const u = ease(t / 34) * 0.6 + clamp01(t / 34) * 0.4; march(out, o.d, 1.15, u, 3, 0.1, 1 - ease((t - 31) / 6), info); out[P.px] -= 1.15 * (1 - u); if (t < 30) { out[P.py] += 0.02 * Math.abs(Math.sin(t * 0.3)); out[P.aRy] += 0.2 * Math.sin(t * 0.5); } }
       if (hold > 0) { const c = (time * 0.55) % 1; out[P.flR] += 2 * ease(c / 0.6) * (hold >= 1 ? 1 : 0); out[P.wR] += 0.3 * Math.sin(time * 3.4) * hold; out[P.hdZ] += 0.12 * Math.sin(time * 1.3) * hold; out[P.spZ] += 0.03 * Math.sin(time * 1.3 + 1) * hold; }
       break;
     case 'raze':
       if (what === 'intro') {
-        out[P.px] -= 1.35 * (1 - ease(t / 36) * 0.5 - clamp01(t / 36) * 0.5);
+        const u = ease(t / 36) * 0.5 + clamp01(t / 36) * 0.5; march(out, o.d, 1.35, u, 3, 0.09, 1 - ease((t - 33) / 7), info);
+        out[P.px] -= 1.35 * (1 - u);
         const shake = pulse(t, 42, 45, 52, 60); // like a wet dog: from the head down
         out[P.hdZ] += 0.34 * shake * Math.sin(t * 1.25); out[P.chY] += 0.26 * shake * Math.sin(t * 1.25 - 0.9); out[P.spZ] += 0.1 * shake * Math.sin(t * 1.25 - 1.6);
         info.glow = 0.9 * pulse(t, 38, 44, 50, 66);
@@ -250,13 +301,14 @@ export function own(out: Pose, who: Guest, o: Own, what: keyof Own, t: number, t
       break;
     case 'kiln':
       if (what === 'intro') {
-        out[P.px] -= 1.05 * (1 - (ease(t / 15) * 0.5 + ease((t - 17) / 15) * 0.5));
+        const u = ease(t / 15) * 0.5 + ease((t - 17) / 15) * 0.5; march(out, o.d, 1.05, u, 2, 0.12, 1 - ease((t - 32) / 6), info);
+        out[P.px] -= 1.05 * (1 - u);
         out[P.py] -= 0.05 * (pulse(t, 11, 15, 16, 22) + pulse(t, 28, 32, 33, 39)); // every step goes down through him
-        info.glow = 1.7 * pulse(t, 36, 50, 54, 74);
+        info.glow = 1.9 * pulse(t, 36, 42, 54, 76);
       }
       if (what === 'taunt') info.glow = 1.1 * pulse(t, 6, 20, 32, 46);
       if (what === 'win') {
-        info.glow = 1.2 * pulse(t, 24, 44, 60, 120) + 0.2 * hold * (0.5 + 0.5 * Math.sin(time * 1.05));
+        info.glow = 1.8 * pulse(t, 24, 46, 62, 124) + 0.2 * hold * (0.5 + 0.5 * Math.sin(time * 1.05));
         if (hold > 0) { const c = (time * 0.17) % 1; info.handR = c > 0.35 && c < 0.7 ? Hand.Fist : Hand.Carry; info.handRate = 3; out[P.aRt] += 0.3 * hold * Math.sin(time * 0.9); }
       }
   }

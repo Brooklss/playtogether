@@ -80,6 +80,8 @@ export interface GameModule {
     note?: string;
     /** Hint over the live preview (default 'Drag to turn'). */
     hint?: string;
+    /** Why this player cannot pick a choice yet (how to earn it), or null. Only asked where they choose: whatever a look holds is always shown. */
+    locked?(look: number, group: number, choice: number): string | null;
   };
   /** Optional live picture of a look for the garage; loaded on demand. */
   preview?: () => Promise<LookPreviewFactory>;
@@ -93,7 +95,7 @@ export interface GameModule {
    */
   training?: { label?: string; options: GameOptions };
   /** More ways to play alone that deserve a button of their own on the home page. They start like `training`. */
-  soloEntries?: { label: string; icon?: string; options: GameOptions }[];
+  soloEntries?: { label: string; icon?: string; options: GameOptions; /** How far the player has got: for the button, for a small one, and in full. */ progress?(): { text: string; short: string; full: string } }[];
   /**
    * Set by a game that draws its newest simulation step as it is and ignores the `alpha` given
    * to `render`: the platform then steps it evenly on 60 Hz screens (see `App.steadySteps`).

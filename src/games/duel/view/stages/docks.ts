@@ -14,7 +14,7 @@ import type { ArenaFrame, ArenaLook, Cast, Cue } from '../arena';
 import { BLINK, haze, type Beacon } from '../scenery';
 import { CELL, rng, type Style } from '../sprites';
 import { SetKit, sky, tex, type Bake, type Lamp } from '../stagekit';
-import { Base, C, FAR_DUST, P, Parts, SIDES, between, finish, step01, times } from './base';
+import { Base, C, FAR_DUST, MIST, P, Parts, SIDES, WALL, between, finish, step01, times } from './base';
 import { BOOM, SEA, SHIP, SHIP_LAMPS, TOWER, bollard, can, coast, coil, crane, letters, mast, ship } from './docksparts';
 import { seaWall, water, type Glow, type Wall, type Water } from './dockswater';
 
@@ -108,6 +108,16 @@ export class Docks extends Base {
     points.push({ p: [BOOM.x1 + 3, BOOM.y + 2.2, BOOM.z], c: '#ff3b30', s: 1.8, k: 1, mode: BLINK.beacon }, { p: [10.4, BOOM.y + 9.5, BOOM.z], c: '#ff3b30', s: 2.2, k: 1, mode: BLINK.beacon }, { p: [-45, 46, -100], c: '#ff3b30', s: 2.4, k: 1, mode: BLINK.beacon });
     this.put(k.build(bake));
 
+    // ---- real things on the quay (scanned, see scans.ts), and the far bank from a photograph of one
+    const H = Math.PI / 2;
+    this.dress([
+      { n: 'old_military_crate', p: [3.4, 0, -4.7], ry: 0.2 }, { n: 'old_military_crate', p: [3.5, 0.3, -4.75], ry: -0.1, s: 0.92 }, { n: 'old_military_crate', p: [5.2, 0, -5.4], ry: 1.3 },
+      { n: 'barrel_03', p: [7.0, 0, -5.3] }, { n: 'barrel_03', p: [7.7, 0, -5.1], ry: 2 }, { n: 'barrel_03', p: [7.3, 0, -5.9], ry: 1 },
+      { n: 'old_tyre', p: [-1.3, 0.09, -5.5], rx: H }, { n: 'old_tyre', p: [-1.25, 0.25, -5.45], rx: H, ry: 0.7 }, { n: 'old_tyre', p: [-1.3, 0.41, -5.5], rx: H, ry: 1.9 }, { n: 'old_tyre', p: [0.1, 0.3, -5.9], rz: 0.2, ry: 0.3 },
+      { n: 'concrete_road_barrier', p: [10.4, 0, -4.6], ry: 0.3 }, { n: 'metal_trash_can', p: [1.6, 0, -6.2], ry: -0.3 }, { n: 'cardboard_box_01', p: [-3.6, 0, -5.8], ry: 0.5, s: 1.5 },
+    ], { k: 0.85, tint: '#e6eef8' });
+    this.far('harbour', { z: -210, w: 470, h: 120, y: -6, k: 0.2, sat: 0.6, tint: '#a8bcd8', top: 0.5, key: 0.8 });
+
     // ---- what moves
     const m = new SetKit(bin, u, low), rope = P('#6f6750', 'plain');
     m.now = HOIST; m.box(P('#50565a', 'steel'), 0, -0.9, -0.5, 3.4, 0.9, 3.2); m.box(P('#8f9088', 'steel'), 2.6, -2.6, 0.6, 1.5, 1.9, 1.5); m.box(P('#ffe6bc', 'plain', 1.2), 2.6, -1.9, 1.37, 1.2, 0.7, 0.03); for (const a of [-1.3, 1.3]) for (const b of [-1, 0.8]) m.bar(black, [a, -0.8, b], [a * 1.5, -5.6, b], 0.045, 3); m.box(yellow, 0, -6, 0, 6.1, 0.42, 2.3); m.box(P('#7a2f1e', 'corr'), 0, -8.7, 0, 6.05, 2.6, 2.44); letters(m, P('#b0ada0', 'plain'), 'BRINMOOR', 0, -7.35, 1.24, 0.8); for (const a of [-2.4, 2.4]) m.box(P('#fff0d0', 'plain', 5), a, -6.1, 1.2, 0.4, 0.14, 0.1);
@@ -176,6 +186,14 @@ export class Docks extends Base {
     this.lighthouse(f, storm);
     this.seas(f, tense, storm);
     this.lightning(f, storm);
+    for (const s of SIDES) if (this.went[s < 0 ? 0 : 1] < 0.9) this.flood(f, s, this.went[s < 0 ? 0 : 1]);
+  }
+
+  /** The sea comes round the boxes: a wall of it at first, then a sheet that runs in along the quay. */
+  private flood(f: ArenaFrame, side: number, t: number) {
+    const { soft, glow, dt } = f, n = this.low ? 0.4 : 1, k = 1 - t / 0.9, dir = side < 0 ? 0.75 : Math.PI - 0.75, x = side * (WALL - 0.4 - 3.4 * t);
+    soft.emit(SURGE, side * (WALL - 0.3), 0.3, -0.5, times(44 * k * n, dt), this.foam, dir, 0.75); glow.emit(DROPS, side * (WALL - 0.4), 0.5, 0.1, times(130 * k * n, dt), this.bright, dir, 0.85);
+    soft.emit(MIST, x, 0.15, 0.1, times(26 * k * n, dt), this.foam, side < 0 ? 0.2 : Math.PI - 0.2, 1.1); glow.emit(DRIP, x, 0.25, 0.3, times(60 * k * n, dt), this.bright, dir, 1.6);
   }
 
   /** The ship on the swell, and the two lines that hold her. */
@@ -257,5 +275,12 @@ export class Docks extends Base {
   }
   shake(x: number, s: number, f: ArenaFrame) { super.shake(x, s, f); for (let i = 0; i < 3; i++) this.swingV[i] += (x < HANG[i][0] ? 1 : -1) * s * 2.6; }
   bump(side: number, y: number, f: ArenaFrame) { super.bump(side, y, f); for (let i = 0; i < 3; i++) this.swingV[i] += side * 3; for (let i = 0; i < 6; i++) f.glow.emit(DRIP, side * 9.6, 5.1 - (i % 2) * 2.5, -4 + i, this.low ? 2 : 5, this.bright, 1.57, 1.3); }
+  hazard(side: number, f: ArenaFrame) {
+    super.hazard(side, f);
+    // And the sea it comes from breaks over the edge behind.
+    const s = this.surge[side < 0 ? 0 : 1]; s.k = 1; s.t = 0.6; s.age = 0; s.x = side * 6.8; s.next = Math.max(s.next, 3);
+    f.soft.emit(SURGE, side * (WALL - 0.3), 0.4, -0.3, this.low ? 5 : 12, this.foam, side < 0 ? 0.9 : Math.PI - 0.9, 1); f.glow.emit(DROPS, side * (WALL - 0.4), 0.8, 0.1, this.low ? 14 : 40, this.bright, side < 0 ? 0.7 : Math.PI - 0.7, 1.1);
+    for (let i = 0; i < 3; i++) this.swingV[i] += side * 4;
+  }
   play(i: number) { if (i === 0) { this.trolley.x = -14; this.trolley.to = 6; this.trolley.wait = 0; } else if (i === 1) this.crash(1.1); else if (i === 2) this.strike(); else if (i === 3) for (const g of this.gulls) g.x = -4 + g.s * 2; }
 }

@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three';
 import type { RenderCore } from '../../../platform/render/renderCore';
-import { ROSTER as FIGHTERS, type FighterId, type FighterInfo } from '../config/fighters';
+import { ROSTER as FIGHTERS, moveKey, type FighterId, type FighterInfo, type MoveKey } from '../config/fighters';
 import { GRAB } from '../sim/props';
 import { MOVES } from '../sim/moves';
 import { hurtSpan } from '../sim/duel';
@@ -27,6 +27,7 @@ import { Motion } from './motion';
 import { P, POSE_N, Rig, dimsFor, legFK, legReach, type Dims } from './rig';
 import { cycleOf } from './clipmap';
 import { shuffleCycle } from './katasteps';
+import type { Occasion } from './moments';
 import { Limb, SHUFFLE, STRIDE, buildPoses, newAnimInfo, targetPose, type AnimInfo, type PoseSet } from './poses';
 import { BUTT } from './katashaft';
 import type { Rim } from './rim';
@@ -80,7 +81,7 @@ const DRAWN_BY = new WeakMap<FighterState, FighterModel>();
 /** Rough radius of the body where it is gripped. */
 const THICK: Record<Grip, number> = { neck: 0.05, chest: 0.13, waist: 0.12, thigh: 0.07, wrist: 0.02 };
 /** How far a blow of each fighter carries at the moment it lands, drawn at the origin: ahead, up, and how far the hips go with it, in metres (worked out once per hero). */
-const REACH = new Map<FighterId, Partial<Record<MoveSlot, readonly [number, number, number]>>>();
+const REACH = new Map<MoveKey, Partial<Record<MoveSlot, readonly [number, number, number]>>>();
 /** The same for finishing sequences: metres to the rival at each blow. */
 const MEET = new Map<FinaleKey, number[]>();
 /** Blows that must meet the rival, and how high on a standing body (share of their height). */
@@ -113,7 +114,9 @@ export class FighterModel implements HasAnchors {
   readonly poses: PoseSet;
   readonly colours: Colours;
   readonly meshes: THREE.Mesh[] = [];
-  readonly anim: AnimInfo = newAnimInfo();
+  readonly anim: AnimInfo & Occasion = newAnimInfo();
+  /** They have won a round, not the match: the small gesture instead of the whole celebration. Set by the view. */
+  small = false;
   /** Where specials come from (the right fist). */
   readonly tip = new THREE.Object3D();
   private readonly bin = new Bin();
@@ -244,16 +247,16 @@ export class FighterModel implements HasAnchors {
   }
 
   /** Does this move have to land on the rival, wherever they stand? */
-  private meets(slot: MoveSlot) { return MEETS.has(slot) || MOVES[this.id][slot].anim === 'rise' || (!!this.poses.katas[slot] && !slot.startsWith('air') && slot !== 'special2' && !MOVES[this.id][slot].projectile); }
+  private meets(slot: MoveSlot) { return MEETS.has(slot) || MOVES[moveKey(this.info)][slot].anim === 'rise' || (!!this.poses.katas[slot] && !slot.startsWith('air') && slot !== 'special2' && !MOVES[moveKey(this.info)][slot].projectile); }
 
   /** Strike each blow once at the origin and see how far it carries. */
   private measure() {
-    if (!this.hero || REACH.has(this.id)) return;
+    if (!this.hero || REACH.has(moveKey(this.info))) return;
     const out: Partial<Record<MoveSlot, readonly [number, number, number]>> = {}, a = this.anim;
     const fs: FighterState = { fighter: 0, x: 0, y: 0, vx: 0, vy: 0, facing: 1, health: 1, maxHealth: 1, meter: 0, state: 'attack', move: null, stateTicks: 0, combo: 0, reel: 'none', recharge: [0, 0], style: 0, holding: -1, wins: 0 };
     for (const slot of MOVE_SLOTS) {
       if (!this.meets(slot) && !AIRBORNE.has(slot)) continue;
-      const def = MOVES[this.id][slot];
+      const def = MOVES[moveKey(this.info)][slot];
       fs.move = slot; fs.stateTicks = def.hitTicks?.[0] ?? def.startup;
       targetPose(this.target, this.id, this.poses, this.d, fs, def, 0, 0, a, this.motion.react);
       this.rig.apply(this.target); this.hero.pose(this.rig, this.target);
@@ -262,7 +265,7 @@ export class FighterModel implements HasAnchors {
       if (BUTT[this.id]?.includes(slot)) { this.anchor('weaponButt', _ahead); if (this.id === 'foldwalker') _ahead.x += 0.62; }
       out[slot] = [_ahead.x, _ahead.y, this.target[P.px] * this.info.costume.height];
     }
-    REACH.set(this.id, out);
+    REACH.set(moveKey(this.info), out);
   }
 
   /** Where each blow of the finishing sequence reaches, so that it can be thrown from there. */
@@ -270,7 +273,7 @@ export class FighterModel implements HasAnchors {
     const F = this.poses.finale, key = F.key, known = MEET.get(key);
     if (known) { F.meet.splice(0, F.meet.length, ...known); return; }
     if (!this.hero) return;
-    const a = this.anim, def = MOVES[this.id].finisher;
+    const a = this.anim, def = MOVES[moveKey(this.info)].finisher;
     const fs: FighterState = { fighter: 0, x: 0, y: 0, vx: 0, vy: 0, facing: 1, health: 1, maxHealth: 1, meter: 0, state: 'attack', move: 'finisher', stateTicks: 0, combo: 0, reel: 'none', recharge: [0, 0], style: 0, holding: -1, wins: 0 };
     F.hits.forEach((h, k) => {
       const act = F.plan.acts.find((q) => q.k === k);
@@ -292,7 +295,7 @@ export class FighterModel implements HasAnchors {
 
   /** Bring a blow to the rival: how far off its mark it would land, taken up by the step into it. */
   private meeting(fs: FighterState, def: MoveDef | undefined, x: number, dt: number, frozen: boolean) {
-    const f = fs.facing === -1 ? -1 : 1, slot = fs.state === 'attack' ? fs.move : null, r = this.rival, far = slot && this.meets(slot) ? REACH.get(this.id)?.[slot] : undefined;
+    const f = fs.facing === -1 ? -1 : 1, slot = fs.state === 'attack' ? fs.move : null, r = this.rival, far = slot && this.meets(slot) ? REACH.get(moveKey(this.info))?.[slot] : undefined;
     let to = 0, rate = 9;
     if (def && far && r && slot && fs.y < 0.3 && r.y < 2.6 && r.state !== 'down' && r.state !== 'getup' && r.state !== 'thrown') {
       const s = def.hitTicks?.[0] ?? def.startup, t = fs.stateTicks, D = (this.rivalX - x) * f, tall = FIGHTERS[r.fighter]?.costume.height ?? 1, armed = this.poses.shaft, give = 0.6; // (how far they step into a blow that would fall short)
@@ -325,7 +328,7 @@ export class FighterModel implements HasAnchors {
    * somebody below) is brought up or down to the body, as far as a shoulder or a hip gives, for the ticks in which it can land.
    */
   private level(fs: FighterState, def: MoveDef | undefined) {
-    const slot = fs.state === 'attack' ? fs.move : null, r = this.rival, far = slot ? REACH.get(this.id)?.[slot] : undefined, limb = this.anim.limb;
+    const slot = fs.state === 'attack' ? fs.move : null, r = this.rival, far = slot ? REACH.get(moveKey(this.info))?.[slot] : undefined, limb = this.anim.limb;
     if (!def || !far || !slot || !r || limb === Limb.None || (fs.y < 0.3 && r.y < 0.3) || r.state === 'down' || r.state === 'thrown') return;
     const s = def.hitTicks?.[0] ?? def.startup, t = fs.stateTicks, on = clamp01((t - s + 4) / 3) * (1 - clamp01((t - s - def.active - 1) / 6));
     if (on <= 0) return;
@@ -492,7 +495,7 @@ export class FighterModel implements HasAnchors {
     if (slot !== this.lastSlot || (slot && fs.stateTicks < this.lastTicks)) this.holding = false;
     this.lastSlot = slot; this.lastTicks = fs.stateTicks;
     if (y > 0.25) { this.anim.land = 0; this.fell = Math.max(this.fell, y); } else if (y < 0.03 && !frozen) { this.anim.land = Math.min(1, this.anim.land + (dt * 60) / (12 + 5 * Math.min(2, this.fell))); if (this.anim.land >= 1) this.fell = 0; }
-    this.situation(fs, x); this.anim.foe = (this.rival && FIGHTERS[this.rival.fighter]?.costume.height) || 1;
+    this.situation(fs, x); this.anim.foe = (this.rival && FIGHTERS[this.rival.fighter]?.costume.height) || 1; this.anim.small = this.small;
     targetPose(this.target, this.id, this.poses, this.d, fs, def, time, this.walk, this.anim, m.react, this.chained ? this.from : null);
     this.followUp(fs, dt, frozen);
     this.throwing(fs, def, x, y, dt, frozen);
@@ -548,7 +551,7 @@ export class FighterModel implements HasAnchors {
       this.hero.cape.mesh.visible = this.root.visible && v * this.thin > 0.6 && this.lost?.cut !== 'half';
       this.hero.cape.update(frozen ? 0 : dt, time, fs.facing || 1);
     }
-    this.lost?.apply();
+    this.lostHand?.apply(); this.lost?.apply();
   }
 
   /** How far the eyes are open (0…1). */
@@ -570,11 +573,23 @@ export class FighterModel implements HasAnchors {
     if (this.lost || !this.hero) return false;
     this.lost = Severed.make(this.world, this.meshes, cut, dir);
     // Hands that are gone hold nothing.
-    if (this.lost && cut !== 'head') this.hero.disarm(true);
+    if (this.lost && cut !== 'head' && cut !== 'legL' && cut !== 'legR') this.hero.disarm(true);
     return !!this.lost;
+  }
+  /** The hand they hold nothing in, lost in the middle of a round (null: still theirs). */
+  lostHand: Severed | null = null;
+  /**
+   * Lose that hand to a blow travelling towards `dir`, and fight on: what the other hand holds stays in it, and
+   * nothing they can do is taken away. Once a round, and only while nothing else is gone.
+   */
+  severHand(dir: number): boolean {
+    if (this.lostHand || this.lost || !this.hero) return false;
+    this.lostHand = Severed.make(this.world, this.meshes, 'handL', dir);
+    return !!this.lostHand;
   }
   /** Whole again (a new round). */
   mend() {
+    if (this.lostHand) { this.lostHand.dispose(); this.lostHand = null; }
     if (!this.lost) return;
     this.lost.dispose(); this.lost = null;
     this.hero?.disarm(false);
@@ -754,7 +769,7 @@ export class FighterModel implements HasAnchors {
   snap() { this.started = false; this.settled = false; this.holding = false; this.carry.on = false; this.lunge = 0; this.clear = 0; this.sunk = 0; this.off.set(0, 0, 0); this.motion.snap(); this.hero?.cape?.reset(); this.hero?.dangle.reset(); }
 
   dispose() {
-    this.lost?.dispose();
+    this.lost?.dispose(); this.lostHand?.dispose();
     this.root.removeFromParent();
     this.world.removeFromParent();
     this.hero?.dispose();

@@ -11,11 +11,12 @@
  * allocated once the stage stands.
  */
 import * as THREE from 'three';
-import type { DuelState, PropSkin, StageProp } from '../sim/types';
+import { STAGE_HALF, type DuelState, type PropSkin, type StageProp } from '../sim/types';
 import type { ArenaLook } from './arena';
 import type { Bin } from './bin';
 import type { Fx } from './fx';
 import { PROP_TIMES } from './proptimes';
+import { CELL } from './sprites';
 import { clothTexture } from './realkit';
 import { FX_LIGHTS, REFLECT, type StageUniforms } from './stagekit';
 
@@ -367,6 +368,12 @@ export class Signs {
 
 interface Slot { id: number; seen: boolean; skin: PropSkin; state: StageProp['state']; x: number; y: number; z: number; rot: number; turn: number; near: number; pop: number; since: number; vx: number }
 
+/**
+ * The lamp that says the hazard at an end of the stage is ready, by stage: how high it sits on what stands there, how far
+ * towards the camera, and its colour. (On the rail, a road block, a post of the mesh, the barrier, the container's amber lamp, its door.)
+ */
+const END_LAMP: [number, number, string][] = [[1.88, 0, '#9fd0ff'], [1.04, 1.1, '#ff8a2a'], [3.28, 1.6, '#7cc4ff'], [1.2, 0.25, '#ff9a40'], [2.82, 0.55, '#ff8a1e'], [2.3, 0.6, '#8fe0d8']];
+
 /** Where a carried object sits: written into `out`; false if there is nothing to go by. */
 export type CarryFn = (who: number, out: THREE.Vector3) => boolean;
 
@@ -381,11 +388,13 @@ export class PropsView {
   private m = new THREE.Matrix4(); private p = new THREE.Vector3(); private q = new THREE.Quaternion(); private q2 = new THREE.Quaternion(); private e = new THREE.Euler(); private s = new THREE.Vector3(); private v = new THREE.Vector3(); private o = new THREE.Vector3();
   private quiet = new THREE.Color('#ffb84a'); private steam: THREE.Color; private sparks = new THREE.Color('#ffab3a'); private live = new THREE.Color('#8fc4ff');
   private time = 0;
+  private lamp: readonly [number, number, THREE.Color];
 
   constructor(private bin: Bin, private u: StageUniforms, private look: ArenaLook, private fx: Fx, private carry: CarryFn, stage: number) {
     this.signs = new Signs(bin, u); this.group.add(this.signs.mesh);
     this.steam = new THREE.Color(look.sky).lerp(new THREE.Color('#ffffff'), 0.72);
     for (const s of BY_STAGE[((stage % BY_STAGE.length) + BY_STAGE.length) % BY_STAGE.length]) this.body(s);
+    const [y, z, c] = END_LAMP[((stage % END_LAMP.length) + END_LAMP.length) % END_LAMP.length]; this.lamp = [y, z, new THREE.Color(c)];
     for (let i = 0; i < 10; i++) this.slots.push({ id: -1, seen: false, skin: 'dish', state: 'broken', x: 0, y: 0, z: 0, rot: 0, turn: 0, near: 0, pop: 0, since: 0, vx: 0 });
   }
 
@@ -410,8 +419,24 @@ export class PropsView {
       this.draw(s, p, state, dt, frozen);
     }
     for (const s of this.slots) if (!s.seen) s.id = -1;
+    this.ends(state);
     for (const b of Object.values(this.bodies)) b!.end();
     this.signs.end();
+  }
+
+  /**
+   * Whether what stands at each end of the stage is ready (sim/ends.ts): a lamp that glows and a marked strip of floor in
+   * front of it. Used up, the lamp is out and the strip hardly there; in the last two seconds before it is back the lamp blinks.
+   */
+  private ends(state: DuelState) {
+    if (state.phase !== 'fight' && state.phase !== 'intro') return;
+    const [y, z, c] = this.lamp, x = STAGE_HALF + 0.6;
+    for (let i = 0; i < 2; i++) {
+      const left = state.ends?.[i] ?? 0, s = i ? 1 : -1, ready = left <= 0;
+      this.signs.put(SIGN.zone, s * (STAGE_HALF - 0.3), 0.03, 0.05, 0.42, 0.7, 0, ready ? 1.5 : 0.25, c);
+      const k = ready ? 0.8 + 0.2 * Math.sin(this.time * 2.6) : left < 120 && Math.sin(this.time * 12) > 0 ? 0.6 : 0;
+      if (k) { this.fx.glow.put(CELL.dot, s * x, y, z, 0.22, 0.22, 0, c, k, 4); this.fx.glow.put(CELL.dot, s * x, y, z, 1.3, 1.3, 0, c, 0.32 * k, 1.2); }
+    }
   }
 
   private change(s: Slot, p: StageProp) {
