@@ -1,9 +1,10 @@
 /**
- * What is "on air": the game that is up, its light colour, and pictures of the
- * two competitors. Shared by the home page's video board, the lobby and the
- * loading screen, so that all of them show the same bout.
+ * What is "on air": the game that is up, its accent colour, and the picture that
+ * fills the screen behind the home page, the lobby and the loading screen, so
+ * that all of them show the same bout.
  */
 import { h } from './dom';
+import { gamePicture } from './background';
 import { getPart } from './looks';
 import type { GameModule } from '../types';
 
@@ -28,8 +29,8 @@ export function cutoutSrc(gameId: string, n: number): string | null {
 
 const hasCutouts = (gameId: string) => gameId in CUTOUTS;
 
-/** A look that makes a good opponent for `n` on a poster: a tall one, seen over the title. */
-export const rivalOf = (n: number) => (n === 0 ? 2 : n === 2 ? 5 : 0);
+/** A look that makes a good opponent for `n` on a poster; for -1 (not picked), one to show on their own. */
+export const rivalOf = (n: number) => (n < 0 ? 5 : n === 0 ? 2 : n === 2 ? 5 : 0);
 
 /** A look's cut-out, or `stand`'s as a dark figure when `n` is not known (or has no picture yet). */
 function cutout(gameId: string, n: number | null, stand: number, cls: string): HTMLImageElement {
@@ -43,12 +44,6 @@ function cutout(gameId: string, n: number | null, stand: number, cls: string): H
 export function portrait(gameId: string, n: number): HTMLImageElement | null {
   // Always the picture taken of the real model (scripts/duel-pictures.mjs), never a painting of it.
   return hasCutouts(gameId) ? cutout(gameId, n, 0, 'portrait') : null;
-}
-
-/** Two cut-outs facing each other. `null` in place of a number shows a dark figure: not known yet. */
-export function faceOff(gameId: string, a: number | null, b: number | null): HTMLElement | null {
-  if (!hasCutouts(gameId)) return null;
-  return h('div', { class: 'faceoff', 'aria-hidden': 'true' }, cutout(gameId, a, 0, 'fo-a'), cutout(gameId, b, 5, 'fo-b'));
 }
 
 /** Dark or white lettering, whichever reads better on `hex`. */
@@ -77,17 +72,56 @@ export function putOnAir(game: GameModule, a: number | null = null, b: number | 
   st.setProperty('--game-ink', inkOn(accent));
 }
 
-/** Red "live" light with the time of day, as in the corner of a broadcast. */
-export function liveBug(text = 'Live'): HTMLElement {
-  const time = h('time');
-  const el = h('div', { class: 'live-bug' }, h('b', {}, text), time);
-  const tick = () => {
-    const d = new Date();
-    time.textContent = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+/**
+ * A picture, far out of focus, on a small canvas. A CSS blur would be worked out again for every frame in which
+ * anything moves on the page; this is done once.
+ */
+function outOfFocus(src: string): HTMLElement {
+  const c = h('canvas', { class: 'scene-pic far', width: 256, height: 144 }) as HTMLCanvasElement, img = new Image();
+  img.decoding = 'async';
+  img.onload = () => {
+    const g = c.getContext('2d');
+    if (!g) return;
+    const small = document.createElement('canvas'), s = small.getContext('2d')!;
+    small.width = 256; small.height = 144;
+    s.imageSmoothingQuality = 'high'; g.imageSmoothingQuality = 'high';
+    s.drawImage(img, 0, 0, 256, 144);
+    // Many faint copies side by side make a soft blur, in every browser (Safari has no canvas filter).
+    let n = 0;
+    for (let y = -4; y <= 4; y += 1) for (let x = -4; x <= 4; x += 1) { if (x * x + y * y > 18) continue; g.globalAlpha = 1 / ++n; g.drawImage(small, x * 1.1 - 6, y * 1.1 - 4, 268, 152); }
+    g.globalAlpha = 0.2; g.fillStyle = '#000'; g.fillRect(0, 0, 256, 144);
   };
-  tick();
-  const timer = setInterval(() => { if (el.isConnected) tick(); else clearInterval(timer); }, 5000);
-  return el;
+  img.src = src;
+  return c;
+}
+
+/** Stage pictures per game (`public/hero/<id>-stage-<n>.webp`), for games that stand their cut-outs in one. */
+const STAGES: Record<string, number> = { duel: 6 };
+
+/**
+ * The picture behind a screen: the game's own, or, where there are cut-outs of
+ * the players, one or two of them standing in one of its stages. `show` changes
+ * it; the new picture fades in over the old one.
+ */
+export class Scene {
+  readonly el = h('div', { class: 'scene', 'aria-hidden': 'true' });
+  private key = '';
+  constructor(cls = '') { if (cls) this.el.classList.add(cls); }
+
+  /** `who`: main looks to show, null for a dark figure. */
+  show(game: GameModule, who: (number | null)[]) {
+    const key = `${game.id}|${who.join()}`;
+    if (key === this.key) return;
+    this.key = key;
+    const first = who.find((n): n is number => n !== null && n >= 0) ?? 3, stages = STAGES[game.id];
+    const figures = !hasCutouts(game.id) ? [] : who.map((n, i) => cutout(game.id, n, i ? 5 : 0, `fig fig-${who.length > 1 ? 'ab'[i] : 'one'}`));
+    const layer = h('div', { class: 'scene-layer' },
+      stages ? outOfFocus(`${base}hero/${game.id}-stage-${first % stages}.webp`) : h('div', { class: 'scene-pic' }, gamePicture(game)),
+      ...figures);
+    const old = [...this.el.children];
+    this.el.append(layer);
+    setTimeout(() => old.forEach((e) => e.remove()), 450);
+  }
 }
 
 const GENERAL_TIPS = [

@@ -10,6 +10,7 @@
  * Q/C = tertiary, Space/V = camera, T = repair, R = reset, Esc = pause.
  * Players can change all but Esc in Settings (see bindings.ts).
  */
+import { touchScreen } from './touch';
 import { connectedPads } from './pads';
 import { PadNav } from './padnav';
 import { ACTIONS, boundTo, hintFor, type BindAction, type Binds, type Button, type Device, type Dir } from './bindings';
@@ -194,6 +195,9 @@ export class Input {
     this.nav.update(pads, !!choosing || !!this.onPad);
   }
 
+  /** A menu is in front, not a game being played. */
+  get inMenu() { return this.nav.inMenu; }
+
   /** Press a button from code (a pulled gamepad opens the menu). */
   press(b: Button) { this.latched.add(b); }
 
@@ -240,7 +244,7 @@ export class Input {
   private touchWanted() {
     if (this.touchMode === 'on') return true;
     if (this.touchMode === 'off') return false;
-    return matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 && !matchMedia('(pointer: fine)').matches;
+    return touchScreen();
   }
 
   private renderTouch() {

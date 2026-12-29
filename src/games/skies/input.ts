@@ -9,6 +9,7 @@
  *            Ⓑ/Ⓨ power, LB swap. With one pad in split-screen it is P2's.
  *  Touch: left thumb moves, right thumb turns the camera, buttons on the right.
  */
+import { touchScreen } from '../../platform/input/touch';
 export interface PlayerControls {
   /** Movement relative to the camera: x right, y forward. */
   mx: number;
@@ -246,5 +247,5 @@ export class SkiesInput {
 }
 
 export function wantsTouch() {
-  return matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && !matchMedia('(pointer: fine)').matches);
+  return touchScreen();
 }

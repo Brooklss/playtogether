@@ -36,16 +36,18 @@ export async function shareInvite(code: string, toast: (m: string) => void) {
   toast((await copyText(url)) ? 'Link copied. Paste it to your friends!' : url);
 }
 
-/** A QR code of the invite link, drawn as one SVG path. */
-export async function inviteQr(code: string): Promise<HTMLElement> {
+export const inviteQr = (code: string) => qrOf(inviteLink(code), 'QR code of the invite link');
+
+/** A QR code, drawn as one SVG path. */
+export async function qrOf(text: string, label: string): Promise<HTMLElement> {
   const { default: qrcode } = await import('qrcode-generator');
   const qr = qrcode(0, 'M');
-  qr.addData(inviteLink(code));
+  qr.addData(text);
   qr.make();
   const n = qr.getModuleCount();
   let d = '';
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (qr.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
-  const el = h('div', { class: 'qr', role: 'img', 'aria-label': 'QR code of the invite link' });
+  const el = h('div', { class: 'qr', role: 'img', 'aria-label': label });
   el.innerHTML = `<svg viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges"><rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/><path d="${d}" fill="#0a0d14"/></svg>`;
   return el;
 }

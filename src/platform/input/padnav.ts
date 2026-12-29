@@ -68,6 +68,9 @@ export class PadNav {
     this.focus(i >= 0 ? all[i] : cur);
   }
 
+  /** Is there a menu in front? */
+  get inMenu() { return !!this.scope(); }
+
   /** The menu in front, or null while somebody is playing. */
   private scope(): HTMLElement | null {
     const modals = this.root.querySelectorAll<HTMLElement>('.modal-back');

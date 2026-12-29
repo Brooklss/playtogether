@@ -33,7 +33,7 @@ interface Link { pc: RTCPeerConnection; dc: RTCDataChannel | null; seen: number 
 interface Signal { sdp?: RTCSessionDescriptionInit | null; ice?: RTCIceCandidateInit }
 
 /** What the local server writes into the page it serves. */
-export interface LanInfo { url: string }
+export interface LanInfo { url: string; /** This page is the screen of the television app (android/). */ tv?: boolean }
 export const lanInfo = (): LanInfo | null => (globalThis as { __LAN__?: LanInfo }).__LAN__ ?? null;
 
 const enc = new TextEncoder(), dec = new TextDecoder();

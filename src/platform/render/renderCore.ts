@@ -81,6 +81,16 @@ export class RenderCore {
   private trial: { fps: number; scale: number } | null = null;
   /** Until then the browser sets the pace and resolution stays put. */
   private paced = 0;
+  /**
+   * 30 while this computer cannot keep up with 60 and fewer pixels do not help: every second frame of the
+   * screen, evenly, instead of now one and now two. Uneven frames look far worse than fewer.
+   */
+  private calm = 0;
+  private calmFor = '';
+  /** 60 is tried again after this long, and every time it fails after three times as long: a laptop that was busy or hot may have recovered. */
+  private calmWait = 0;
+  /** Frames per second to draw at. The page's loop asks before every frame. */
+  get rate() { return this.calm && this.calmFor === `${this.preset.name} ${this.settings.targetFps}` && performance.now() - this.calm < this.calmWait ? 30 : this.settings.targetFps; }
   /** Frames of this window that came late; when resolution last went up, and until when it may not (going up was too much). */
   private late = 0;
   private lastRaise = -1e9;
@@ -482,6 +492,15 @@ export class RenderCore {
     this.renderer.info.reset();
   }
 
+  private goCalm() {
+    const key = `${this.preset.name} ${this.settings.targetFps}`;
+    this.calmWait = key === this.calmFor ? Math.min(600_000, this.calmWait * 3) : 20_000;
+    this.calm = performance.now();
+    this.calmFor = key;
+    this.lowStreak = 0;
+    console.info('[render] an even 30 frames a second');
+  }
+
   /**
    * Dynamic resolution: lower the render scale if we miss the target frame
    * rate, raise it slowly when there is headroom. If even the minimum scale is
@@ -497,7 +516,7 @@ export class RenderCore {
     }
     this.frameTimes.push(dt);
     this.workTimes.push(this.frameWork);
-    const target = this.settings.targetFps;
+    const target = this.rate;
     if (dt > 1.4 / target) this.late++;
     // Look once a second, or after half of one when most frames come late.
     const now = performance.now(), since = now - this.lastAdjust;
@@ -520,14 +539,15 @@ export class RenderCore {
     const trial = this.trial;
     this.trial = null;
     if (trial && fps < trial.fps * 1.06) {
-      // Our own work fits the frame easily, so the browser is pacing us (a
-      // battery saver's 30 fps, a window in the background): stay sharp and
-      // leave the quality alone. Otherwise the processor is the limit, and
-      // only a simpler scene helps.
+      // Either our own work fills the frame and only a simpler scene helps; or
+      // the graphics chip needs a little over a frame whatever the size, or the
+      // browser is pacing us (a battery saver's 30 fps). In both of those an
+      // even 30 is right: it costs nothing where 30 is all there is anyway.
       const busy = work[work.length >> 1] > (1000 / target) * 0.6;
       if (steady) this.paced = now + 15000; // a little stutter that fewer pixels don't cure: leave it
       else if (busy) this.lowStreak += 2;
-      else { this.paced = now + 30000; this.lowStreak = 0; }
+      else if (target > 30) this.goCalm();
+      else this.lowStreak += 2; // not even 30: the scene is too much for this computer
       next = trial.scale;
     } else if (slow) {
       if (now < this.paced) return;
@@ -535,7 +555,7 @@ export class RenderCore {
       next = Math.max(this.preset.minScale, this.scale - (fps < target * 0.7 ? 0.15 : 0.08));
       this.lastDecrease = now;
       if (next < this.scale) this.trial = { fps, scale: this.scale };
-      else if (fps < target * 0.75) this.lowStreak++;
+      else if (fps < target * 0.75) { this.lowStreak++; if (this.lowStreak >= 2 && target > 30) this.goCalm(); }
     } else {
       this.lowStreak = 0;
       if (fps >= target * 0.97 && now - this.lastDecrease > 6000 && now > this.noRaise) {

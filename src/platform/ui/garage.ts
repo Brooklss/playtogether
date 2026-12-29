@@ -97,7 +97,6 @@ export function renderGarage(root: HTMLElement, profile: Profile, game: GameModu
     ),
     h('main', { class: 'garage-main' },
       h('section', { class: 'garage-panel panel' },
-        h('div', { class: 'vents', 'aria-hidden': 'true' }),
         h('div', { class: 'garage-head' }, banner, title, blurb),
         stats,
         body,

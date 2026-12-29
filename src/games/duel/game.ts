@@ -401,6 +401,8 @@ export class DuelGame implements GameInstance {
     this.newMatch(plan);
   }
 
+  inMenu() { return this.at !== 'fight'; }
+
   /** Start choosing (the line-up is on screen). `serial` is that of the match being prepared. */
   private openFlow(serial: number) {
     const { net, options } = this.ctx, host = net.isHost();

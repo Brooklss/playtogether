@@ -387,7 +387,7 @@ export class DuelView implements IDuelView {
     this.lights();
     this.place();
     this.air();
-    this.mirror?.render(this.scene, this.camera);
+    this.mirror?.render(this.scene, this.camera, this.shadows && this.key.shadow.needsUpdate);
   }
 
   /** Where the stage's lamp is in the picture, for the light that scatters from it. */

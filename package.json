@@ -11,6 +11,7 @@
     "build:racing-assets": "node scripts/build-racing-cars.mjs && node scripts/build-racing-textures.mjs",
     "build:duel-ahead": "node scripts/build-duel-ahead.mjs",
     "build": "tsc --noEmit && vite build",
+    "android": "npm run build && node scripts/build-android.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

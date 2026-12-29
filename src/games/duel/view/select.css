@@ -1,5 +1,5 @@
 .ds {
-  --gold: #ffda34;
+  --gold: #f6b73c;
   --night: #101331;
   --rail: clamp(76px, 12.5vh, 146px);
   --base: max(12px, env(safe-area-inset-bottom));
@@ -44,7 +44,7 @@
 .ds-roster {
   position: absolute; left: 50%; transform: translateX(-50%) skew(-6deg);
   width: min(92%, calc(10 * var(--rail))); bottom: var(--base); height: var(--rail);
-  display: grid; grid-template-columns: repeat(11,minmax(0,1fr)); gap: clamp(3px,.65vw,10px);
+  display: grid; grid-template-columns: repeat(12,minmax(0,1fr)); gap: clamp(3px,.65vw,10px);
 }
 .ds .ds-roster button {
   display: block; position: relative; padding: 0; min-width: 0; min-height: 0; height: 100%;

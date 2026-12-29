@@ -13,6 +13,7 @@ const skies: GameModule = {
   art: SKIES_ART,
   accent: '#ffd166',
   tags: ['Co-op', 'Adventure', 'Split-screen'],
+  phonePad: () => ({ move: 'stick', look: true, buttons: [{ i: 0, label: 'Jump', icon: 'jump', x: 84, y: 86, r: 50, main: true }, { i: 2, label: 'Dash', icon: 'dash', x: 184, y: 66, r: 38 }, { i: 1, label: 'Power', icon: 'spark', x: 158, y: 158, r: 38 }, { i: 4, label: 'Swap', icon: 'swap', x: 62, y: 181, r: 30 }] }),
   minPlayers: 1,
   maxPlayers: 2,
   stateRate: 20,

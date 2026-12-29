@@ -56,6 +56,9 @@ export async function startLan({ port = 8080, dist = 'dist', quiet = false } = {
   const server = createServer(async (req, res) => {
     try {
       const path = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname);
+      // Short addresses to type on a television's remote and on a phone.
+      if (/^\/tv\/?$/.test(path)) { res.writeHead(302, { location: '/?tv=1' }).end(); return; }
+      if (/^\/pad\/?$/.test(path)) { res.writeHead(302, { location: '/pad.html' }).end(); return; }
       let file = normalize(join(root, path));
       if (file !== root && !file.startsWith(root + sep)) { res.writeHead(403).end(); return; }
       let info = await stat(file).catch(() => null);
@@ -63,7 +66,7 @@ export async function startLan({ port = 8080, dist = 'dist', quiet = false } = {
       if (!info) { res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found'); return; }
       let body = await readFile(file);
       const type = TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
-      if (file.endsWith('index.html')) {
+      if (file.endsWith('.html')) {
         // Tell the page it is being served on the local network, and which address friends should open.
         const host = req.headers.host ?? '';
         const base = /^(localhost|127\.|\[::1\])/.test(host) || !host ? `http://${lanAddress()}:${server.address().port}/` : `http://${host}/`;
@@ -151,6 +154,7 @@ export async function startLan({ port = 8080, dist = 'dist', quiet = false } = {
   if (!quiet) {
     console.log('\n  PlayTogether on your Wi-Fi\n');
     console.log(`  Everyone on this Wi-Fi opens:   ${url}`);
+    console.log(`  On a television open:           ${url}tv   (phones then scan the code to play)`);
     console.log(`  On this computer you can also use: http://localhost:${at}/\n`);
     console.log('  If a friend cannot open it, allow Node.js through the firewall for private networks.');
     console.log('  Leave this window open while you play. Ctrl+C stops it.\n');

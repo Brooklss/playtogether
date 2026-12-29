@@ -19,6 +19,7 @@
  *  Touch:           a stick on the left, buttons on the right (touchpad.ts).
  *  Hold Tab:        the move list.
  */
+import { touchScreen } from '../../platform/input/touch';
 import { FIGHT_ACTIONS, FIGHT_DEFAULTS, fightBound, keyLabels, padLabels, type FightAction, type FightLabels, type FightSettings, type FightSlot } from '../../platform/input/fightbinds';
 import { anyPadButton, connectedPads, padDirs, padDown, padFamily, PadSeats, rumblePad, type PadDirs, type PadFamily, type PadLike } from '../../platform/input/pads';
 import { CALM, FEEL, Feel, NO_RAW, type Raw, type Situation } from './feel';
@@ -218,5 +219,5 @@ function typingInField(e: KeyboardEvent) {
 export function wantsTouch(mode: 'auto' | 'on' | 'off') {
   if (mode === 'on') return true;
   if (mode === 'off') return false;
-  return matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && !matchMedia('(pointer: fine)').matches);
+  return touchScreen();
 }
