@@ -56,7 +56,7 @@ export function openSettings(root: HTMLElement, d: SettingsDeps) {
   for (const i of [turnUrl, turnUser, turnCred]) i.addEventListener('change', saveTurn);
 
   const box = h('div', { class: 'panel modal settings' },
-    h('h2', { class: 'readout' }, 'Settings'),
+    h('div', { class: 'modal-head' }, h('h2', {}, 'Settings'), h('button', { class: 'icon-btn', 'aria-label': 'Close settings', title: 'Close', onclick: () => { saveTurn(); close(); } }, '\u2715')),
     h('h3', {}, 'Graphics'),
     setting('Quality', seg<QualitySetting>([['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], s.quality, (v) => { s.quality = v; commit(); }),
       `Auto picked "${d.detected}" for your GPU (${d.gpu.slice(0, 60)}). Shadows and detail changes apply from the next race.`),
@@ -95,7 +95,7 @@ export function openSettings(root: HTMLElement, d: SettingsDeps) {
     setting('TURN URL', turnUrl),
     setting('Username', turnUser),
     setting('Credential', turnCred),
-    h('button', { class: 'primary', onclick: () => { saveTurn(); close(); } }, 'Done'),
+    h('div', { class: 'modal-foot' }, h('button', { class: 'primary', onclick: () => { saveTurn(); close(); } }, 'Done')),
   );
   back.appendChild(box);
   back.addEventListener('click', (e) => { if (e.target === back) { saveTurn(); close(); } });

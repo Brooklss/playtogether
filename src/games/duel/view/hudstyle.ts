@@ -88,7 +88,7 @@ export const HUD_CSS = `
 .dl-top .dl-clock.out .dl-led polygon.on { fill:#ff464e; }
 .dl-top .dl-meter .mf { background:#ffdc37; }
 .dl-top .dl-lamps i { border-radius:1px; transform:rotate(45deg); }
-.dl-top .dl-lamps i::after { border-radius:1px; background:#ffda34; }
+.dl-top .dl-lamps i::after { border-radius:1px; background:#f6b73c; }
 /* ---------------------------------------------------------------- live graphics */
 .dl-combo { position:absolute; left:var(--el); top:118px; opacity:0; --sc:var(--c1); font-family:var(--display); text-transform:uppercase; white-space:nowrap; line-height:1; transition:opacity .18s; }
 .dl-combo.p2 { left:auto; right:var(--er); --sc:var(--c2); }

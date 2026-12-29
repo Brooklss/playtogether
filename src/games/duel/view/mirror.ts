@@ -24,7 +24,7 @@ export class FloorMirror {
   /** Part of the canvas's pixels, each way. */
   private scale: number;
   /** On Medium the picture is made every other frame. It stays in its place in the world meanwhile (the way into it is kept with it), so only what moves is a frame late in it. */
-  private everyOther: boolean; private turnNo = 0;
+  private everyOther: boolean;
 
   /** `hide`: what must not be in the picture (the floor itself). */
   constructor(private core: RenderCore, private u: StageUniforms, private hide: THREE.Object3D[]) {
@@ -34,15 +34,18 @@ export class FloorMirror {
     u.uPlanar.value = this.target.texture;
   }
 
-  /** Draw the picture for this frame. Call when the camera and everything else is in place. */
-  render(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+  /**
+   * Draw the picture for this frame. Call when the camera and everything else is in place.
+   * `busy`: this frame already draws the shadow picture. On Medium the two take turns: both in one frame and none in the next is a stutter.
+   */
+  render(scene: THREE.Scene, camera: THREE.PerspectiveCamera, busy = false) {
     const r = this.core.renderer, u = this.u, cam = this.cam;
     r.getDrawingBufferSize(this.size);
     const w = Math.max(64, Math.min(960, Math.round(this.size.x * this.scale))), h = Math.max(36, Math.round(w * this.size.y / Math.max(1, this.size.x)));
     if (w !== this.target.width || h !== this.target.height) this.target.setSize(w, h);
     this.eye.setFromMatrixPosition(camera.matrixWorld);
     if (this.eye.y <= 0.02) { u.uPlanarK.value = 0; return; }
-    if (this.everyOther && this.turnNo++ % 2 && u.uPlanarK.value > 0.5) return;
+    if (this.everyOther && busy && u.uPlanarK.value > 0.5) return;
 
     // The same camera, seen in the ground.
     this.turn.extractRotation(camera.matrixWorld);

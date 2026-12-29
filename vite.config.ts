@@ -10,6 +10,8 @@ export default defineConfig({
     target: 'es2022',
     chunkSizeWarningLimit: 900,
     rollupOptions: {
+      // The second page is the phone as a controller (src/pad).
+      input: ['index.html', 'pad.html'],
       output: {
         // Keep three.js in its own long-cached chunk.
         manualChunks(id: string) {

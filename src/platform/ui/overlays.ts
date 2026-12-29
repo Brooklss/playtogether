@@ -2,8 +2,7 @@
 import { h, clear } from './dom';
 import type { LoadingApi } from '../types';
 import { fullscreenButton } from './fullscreen';
-import { backdrop, gamePicture } from './background';
-import { faceOff, onAir, tipsFor } from './broadcast';
+import { Scene, onAir, tipsFor } from './broadcast';
 
 export class LoadingScreen implements LoadingApi {
   /** Increments on each `show()`, so callers can tell if someone else took over. */
@@ -17,47 +16,40 @@ export class LoadingScreen implements LoadingApi {
   private onCancel: (() => void) | null = null;
 
   private pct: HTMLElement;
-  private tab: HTMLElement;
-  private stage: HTMLDivElement;
+  private scene = new Scene('pair');
   private tips: string[] = [];
   private tipTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private root: HTMLElement) {
     this.title = h('h2', {}, 'Loading');
-    this.tab = h('span', { class: 'lt-tab' }, 'Coming up');
     this.bar = h('div');
-    this.pct = h('b', { class: 'pct' }, '0');
+    this.pct = h('span', { class: 'pct' }, '0%');
     this.detail = h('div', { class: 'muted', role: 'status' }, '');
     this.tip = h('div', { class: 'tip' }, '');
-    this.stage = h('div', { class: 'walkout' });
     this.cancel = h('button', { class: 'loading-cancel hidden', onclick: () => this.onCancel?.() }, 'Cancel');
     this.el = h('div', { class: 'loading hidden' },
-      backdrop('tunnel'),
-      this.stage,
-      h('div', { class: 'slate-card' },
-        h('div', { class: 'lower-third' }, h('div', { class: 'lt-top' }, this.tab), h('div', { class: 'lt-title' }, this.title)),
-        h('div', { class: 'load-row' }, h('div', { class: 'bar' }, this.bar), h('span', { class: 'count-slate' }, this.pct, h('i', {}, '%'))),
+      this.scene.el,
+      h('div', { class: 'load-card' },
+        this.title,
+        h('div', { class: 'load-row' }, h('div', { class: 'bar' }, this.bar), this.pct),
         h('div', { class: 'load-foot' }, this.detail, this.cancel),
+        this.tip,
       ),
-      h('div', { class: 'ticker' }, h('span', { class: 'ticker-tab' }, 'Tip'), this.tip),
     );
     root.appendChild(this.el);
   }
 
   show(title: string, onCancel?: () => void) {
     this.shows++;
-    const bout = onAir(), isGame = bout?.game.name === title;
+    const bout = onAir();
     this.title.textContent = title;
     this.title.classList.toggle('long', title.length > 13);
-    this.tab.textContent = isGame ? 'Coming up' : 'Stand by';
-    // The two who are about to play wait in the tunnel; a dark figure for whoever is still a surprise.
-    // Games without pictures of the players hang their own picture over the way out.
-    this.stage.replaceChildren(...(!isGame ? [] : [faceOff(bout!.game.id, bout!.a, bout!.b)
-      ?? h('div', { class: 'board' }, h('div', { class: 'board-screen' }, h('div', { class: 'board-pic' }, gamePicture(bout!.game)), h('i', { class: 'led' })))]));
+    // The two who are about to play; a dark figure for whoever is still a surprise.
+    if (bout) this.scene.show(bout.game, [bout.a, bout.b]);
     this.onCancel = onCancel ?? null;
     this.cancel.classList.toggle('hidden', !onCancel);
     this.progress(0, '');
-    this.tips = tipsFor(isGame ? bout!.game.id : undefined);
+    this.tips = tipsFor(bout?.game.id);
     this.nextTip();
     if (this.tipTimer) clearInterval(this.tipTimer);
     this.tipTimer = setInterval(() => this.nextTip(), 7000);
@@ -74,7 +66,7 @@ export class LoadingScreen implements LoadingApi {
   progress(f: number, detail?: string) {
     const p = Math.round(Math.max(0, Math.min(1, f)) * 100);
     this.bar.style.transform = `scaleX(${p / 100})`;
-    this.pct.textContent = String(p);
+    this.pct.textContent = `${p}%`;
     if (detail !== undefined) this.detail.textContent = detail;
   }
 
@@ -115,7 +107,7 @@ export function pauseMenu(root: HTMLElement, a: PauseActions, isHost: boolean, r
   const back = h('div', { class: 'modal-back' });
   const close = () => back.remove();
   const box = h('div', { class: 'panel pause' },
-    h('h2', { class: 'readout' }, roomCode ? 'Menu' : 'Paused'),
+    h('h2', {}, roomCode ? 'Menu' : 'Paused'),
     roomCode ? h('div', { class: 'muted' }, `Room ${roomCode}. The game keeps running for the others.`) : null,
     h('button', { class: 'primary', onclick: () => { close(); a.resume(); } }, 'Resume'),
     roomCode && a.invite ? h('button', { class: 'blue', onclick: () => a.invite!() }, 'Invite a friend') : null,

@@ -13,6 +13,7 @@
  *  "Up" also jumps, except where up means something else (vines, ropes, aiming).
  *  Of two opposite directions the one pressed last counts.
  */
+import { touchScreen } from '../../platform/input/touch';
 import { AIM, AIM_AT, ATTACK, CALL, D, JUMP, L, POWER, R, RESET, SKILL, U } from './sim/defs';
 
 export type Slot = 'solo' | 'p1' | 'p2';
@@ -190,5 +191,5 @@ export class RootInput {
 
 export function wantsTouch(setting: 'auto' | 'on' | 'off' = 'auto') {
   if (setting !== 'auto') return setting === 'on';
-  return matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && !matchMedia('(pointer: fine)').matches);
+  return touchScreen();
 }

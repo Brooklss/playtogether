@@ -10,6 +10,7 @@ const rootlight: GameModule = {
   art: ROOTLIGHT_ART,
   accent: '#a5e86a',
   tags: ['Co-op', 'Puzzle', '2D'],
+  phonePad: () => ({ move: 'dpad', buttons: [{ i: 0, label: 'Jump', icon: 'jump', x: 82, y: 84, r: 48, main: true }, { i: 2, label: 'Attack', icon: 'sword', x: 180, y: 70, r: 42 }, { i: 5, label: 'Skill', icon: 'star', x: 160, y: 156, r: 36 }, { i: 1, label: 'Power', icon: 'spark', x: 74, y: 180, r: 36 }, { i: 11, label: 'Call', icon: 'call', x: 250, y: 128, r: 28 }, { i: 4, label: 'Swap', icon: 'swap', x: 236, y: 198, r: 28 }], top: [{ i: 8, label: 'Reset' }] }),
   minPlayers: 1,
   maxPlayers: 2,
   stateRate: 0,

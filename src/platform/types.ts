@@ -11,6 +11,7 @@ import type { Input } from './input/input';
 import type { AudioManager } from './audio/audio';
 import type { AssetLoader } from './assets/loader';
 import type { Settings } from './storage';
+import type { PhoneLayout } from './pads/wire';
 
 /** A human player in the room (bots are a game-level concept). */
 export interface PlayerInfo {
@@ -96,6 +97,8 @@ export interface GameModule {
   training?: { label?: string; options: GameOptions };
   /** More ways to play alone that deserve a button of their own on the home page. They start like `training`. */
   soloEntries?: { label: string; icon?: string; options: GameOptions; /** How far the player has got: for the button, for a small one, and in full. */ progress?(): { text: string; short: string; full: string } }[];
+  /** The buttons for a phone that is used as a controller (pads/wire.ts), with the player's own button choices. Without it a phone shows a plain gamepad. */
+  phonePad?(settings: Settings): PhoneLayout;
   /**
    * Set by a game that draws its newest simulation step as it is and ignores the `alpha` given
    * to `render`: the platform then steps it evenly on 60 Hz screens (see `App.steadySteps`).
@@ -125,6 +128,8 @@ export interface GameInstance {
   serializeState(): Uint8Array | null;
   /** Clients: apply a snapshot received from the host. */
   applyState(state: Uint8Array): void;
+  /** The game shows a menu of its own that gamepads work in (phones then show OK and Back). */
+  inMenu?(): boolean;
   /** Free GPU memory, remove DOM, stop sounds. */
   dispose(): void;
 }

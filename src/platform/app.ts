@@ -24,6 +24,10 @@ import { LobbyScreen, defaultsFor } from './ui/lobby';
 import { LoadingScreen, Toasts, pauseMenu } from './ui/overlays';
 import { openSettings } from './ui/settings';
 import { shareInvite } from './ui/invite';
+import { openPads } from './ui/padhost';
+import { PadHost } from './pads/host';
+import { addRemote } from './pads/virtual';
+import { MENU_LAYOUT, PLAIN_LAYOUT, cleanScreenCode } from './pads/wire';
 import { h } from './ui/dom';
 import { toggleFullscreen } from './ui/fullscreen';
 import { NeedsReload, askSite, isLoadError, loadPatiently, noteReload, reloadFresh, takeResume, tidyAddress, type Resume } from './update';
@@ -56,6 +60,9 @@ function recallRoom(code: string): MyRoom | null {
     return null;
   }
 }
+
+/** Phones stay paired when the page is refreshed. */
+const PADS_KEY = 'pt.pads.v1';
 
 const soloCode = () => 'SOLO' + Math.floor(Math.random() * 1e6);
 
@@ -170,6 +177,11 @@ export class App {
     const preview = import.meta.env.DEV && new URLSearchParams(location.search).get('crownbreakers');
     if (preview) this.lastGameId = 'duel';
     const back = takeResume();
+    // On a television: straight to the code for the phones (the Wi-Fi server sends /tv here).
+    const tv = new URLSearchParams(location.search).has('tv');
+    let paired = '';
+    try { paired = cleanScreenCode(sessionStorage.getItem(PADS_KEY) ?? ''); } catch { /* storage blocked */ }
+    if (paired.length === 6) this.startPads(paired);
     if (back?.updated) this.toast('PlayTogether was updated, so the page refreshed itself.');
     if (code.length === 6) void this.enterRoom('join', code, this.lastGameId, back);
     else if (preview === 'fight') void this.enterRoom('solo', soloCode(), 'duel', null, { alone: 'cpu' });
@@ -178,6 +190,8 @@ export class App {
     else if (preview === 'menu') this.showMenu();
     else if (back?.room?.solo) void this.enterRoom('solo', soloCode(), back.room.gameId, back);
     else this.showMenu();
+    if (lanInfo()?.tv) { this.remote = addRemote(); Object.assign(window, { __remote: this.remote.key }); }
+    if (tv) this.openPads();
   }
 
   toast(msg: string, kind: 'info' | 'warn' | 'error' = 'info') {
@@ -203,6 +217,7 @@ export class App {
       join: (code) => void this.enterRoom('join', code, this.lastGameId),
       select: (id) => { this.lastGameId = id; },
       settings: () => this.openSettings(),
+      pads: () => this.openPads(),
       fullscreenRefused: () => this.toast('Your browser would not go full screen. Try Fn + F11.', 'warn'),
       garage: (id) => this.showGarage(id),
     }));
@@ -236,6 +251,36 @@ export class App {
       console.error(e);
       if (!closed) this.toast('The 3D preview could not load; your choices are still saved.', 'warn');
     });
+  }
+
+  // ------------------------------------------------------------------ phones as controllers
+
+  private pads: { host: PadHost; ready: Promise<unknown> } | null = null;
+  private padsLook = 0;
+  private remote: ReturnType<typeof addRemote> | null = null;
+
+  private startPads(code?: string) {
+    if (this.pads) return this.pads;
+    const host = new PadHost(this.makeTransport(false), code);
+    host.onJoin = (name, n) => { this.toast(`${name} is controller ${n}`); this.audio.sfx('join', 0.6); };
+    host.onLeave = (name) => this.toast(`Lost the phone of ${name}. It comes back by itself.`, 'warn');
+    const ready = host.open();
+    this.pads = { host, ready };
+    ready.then(() => { try { sessionStorage.setItem(PADS_KEY, host.code); } catch { /* storage blocked */ } }, () => { if (this.pads?.host === host) this.pads = null; void host.close(); });
+    addEventListener('pagehide', () => void host.close(), { once: true });
+    return this.pads;
+  }
+
+  private openPads() { const p = this.startPads(); openPads(this.root, p.host, p.ready); }
+
+  /** Which buttons the phones show: those of the game being played, or OK and Back. */
+  private updatePads(now: number) {
+    if (!this.pads || now - this.padsLook < 120) return;
+    this.padsLook = now;
+    const playing = this.game && !this.pauseEl && !this.input.inMenu && !this.game.inMenu?.();
+    this.remote?.show(!playing || !this.pads.host.list().length);
+    const game = this.gameModule && this.game ? this.gameModule : this.games.find((g) => g.id === this.lastGameId);
+    this.pads.host.show({ ...(playing ? this.gameModule?.phonePad?.(this.settings) ?? PLAIN_LAYOUT : MENU_LAYOUT), title: game?.name, accent: game?.accent });
   }
 
   private openSettings() {
@@ -608,6 +653,10 @@ export class App {
   private frame = (now: number) => {
     requestAnimationFrame(this.frame);
     this.lastRaf = performance.now();
+    // Fewer frames than the screen shows (a setting, or a computer that cannot keep up): whole screen
+    // frames are left out, evenly. Buttons are still read every time.
+    const every = 1000 / this.core.rate;
+    if (every > 17 && this.game && now - this.lastTime < every - 5) { this.input.update(); return; }
     this.tick(now, true);
   };
 
@@ -639,6 +688,7 @@ export class App {
     const began = performance.now();
     const dt = Math.min(0.25, Math.max(0, (now - this.lastTime) / 1000));
     this.lastTime = now;
+    this.updatePads(now);
     this.input.update();
     const game = this.game;
     if (game && !this.gameStarting) {

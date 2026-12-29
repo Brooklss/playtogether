@@ -90,7 +90,7 @@ Alone or online: WASD or arrows, J or the left mouse button for the weapon, and 
 
 Aiming: with the mouse, hold the button and point; the dots show where the arrow will fly. With keys, hold the weapon key and steer. On a gamepad, use the right stick. On a phone, hold **Bow** and pull. Burr can keep walking while aiming with the mouse, the right stick or a finger. The sword also cuts where the mouse points.
 
-**Graphics:** ⚙ Settings → Quality. *Auto* picks a preset for your GPU and smoothly lowers resolution or preset if the frame rate drops.
+**Graphics:** ⚙ Settings → Quality. *Auto* picks a preset for your GPU and smoothly lowers resolution or preset if the frame rate drops. A device that cannot hold 60 frames a second gets an even 30 instead of a jittery mix, and 60 is tried again later.
 
 ---
 

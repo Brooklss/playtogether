@@ -72,3 +72,12 @@ Because traffic falls back to encrypted HTTPS/WSS MQTT relays automatically, **p
 * `src/games/duel/net/protocol.ts`, `src/games/duel/net/sync.ts`: Crownbreakers' packets, and how host and guest stay together (prediction, events told exactly once, decisions that wait for the host). Tested over simulated bad lines in `tests/duel-online.test.ts`, which also runs whole rooms with people coming and going (`tests/duel/peers.ts`).
 
 To swap to another transport (e.g. your own WebSocket server), implement `Transport` and return it from `makeTransport()` in `src/platform/app.ts`.
+
+## Phones as controllers
+
+A screen can pair up to four phones (`src/platform/pads`). It opens a second room, `PAD<code>`, over the same kind of connection as the games (Wi-Fi server, online or tabs), and shows a QR code to `pad.html`, a small page without any game in it.
+
+- The phone sends its whole state on the `bin` channel: buttons held, sticks, and how often each button has been pressed. A lost message costs nothing, and a tap that fell into a gap is still seen.
+- `virtual.ts` adds each phone to `navigator.getGamepads()` (numbers 16 and up), so games and menus need no code for it.
+- The screen tells the phones which buttons to show: OK and Back in menus, and in a game what `GameModule.phonePad` returns. Places are in thumb units from the bottom right corner (`pads/wire.ts`), inside the arc a resting thumb covers; `tests/pads.test.ts` checks that no button is out of reach or stands alone.
+- On a television, `/tv` on the Wi-Fi server goes straight to the pairing code.
